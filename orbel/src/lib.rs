@@ -31,6 +31,8 @@
 mod app;
 mod conditional;
 mod config;
+#[cfg(feature = "sqlx")]
+mod database;
 mod extract;
 mod handler;
 pub mod input;
@@ -48,7 +50,7 @@ pub mod testing;
 
 pub use app::{Api, App};
 pub use conditional::Precondition;
-pub use config::{Config, ConfigError};
+pub use config::{Config, ConfigError, Secret};
 pub use extract::{Body, FromRequest, Path, Query, Target};
 pub use handler::Handler;
 pub use http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};

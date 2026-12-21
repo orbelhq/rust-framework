@@ -63,8 +63,8 @@ async fn update((): (), Body(input): Body<UpdateTicket>) -> Result<Resource<Opti
     Ok(Resource(seat))
 }
 
-async fn paged((): (), paging: Paging) -> Result<Page<u64>> {
-    Ok(Page::new(vec![paging.offset()], paging.meta(41)))
+async fn paged((): (), paging: Paging) -> Result<Page<i64>> {
+    Ok(Page::new(vec![paging.offset(), paging.limit()], paging.meta(41)))
 }
 
 fn client() -> std::result::Result<Client, orbel::RouteError> {
@@ -253,8 +253,8 @@ async fn refuses_a_body_over_a_megabyte() -> Test {
 
 #[tokio::test]
 async fn reads_the_page_of_a_list() -> Test {
-    let first = json!({ "data": [0], "meta": { "page": 1, "per_page": 20, "total": 41, "last_page": 3 } });
-    let second = json!({ "data": [5], "meta": { "page": 2, "per_page": 5, "total": 41, "last_page": 9 } });
+    let first = json!({ "data": [0, 20], "meta": { "page": 1, "per_page": 20, "total": 41, "last_page": 3 } });
+    let second = json!({ "data": [5, 5], "meta": { "page": 2, "per_page": 5, "total": 41, "last_page": 9 } });
 
     assert_eq!(client()?.get("/pages").await?.json::<Value>()?, first);
     assert_eq!(client()?.get("/pages?page=2&per_page=5").await?.json::<Value>()?, second);
