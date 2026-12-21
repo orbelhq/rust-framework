@@ -103,6 +103,7 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 | `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the headers of every answer and the request id |
 | `middleware.rs` | `Middleware` and `Next`, `Cors`, `Throttle`, localhost only in debug |
 | `config.rs`, `proxy.rs` | `Config` from `.env` and the environment; the client behind the trusted proxies |
+| `token.rs` | `Token` and its hash, `Bearer`; the application keeps its own sessions, users and passwords |
 | `database.rs` (feature `sqlx`) | The answer to an error of sqlx; the application owns its pool, its queries and its migrations |
 | `testing.rs` | `Client`: requests without a server |
 

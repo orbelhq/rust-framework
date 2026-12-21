@@ -19,6 +19,7 @@ All notable changes to this project are documented in this file. The format foll
 - `ETag`, `304` and `412`, a request id, safe default headers.
 - `Middleware`, `Cors` and `Throttle`; the client address behind `TRUSTED_PROXIES`.
 - `Config` from `.env` and the environment; `Api::run` with timeouts and a graceful stop; logs through `tracing`.
+- `Token`, a random secret of which only the hash is stored, and the extractor `Bearer`, which answers `401`.
 - Feature `sqlx`: an error of the database answers `500`, or `503` with `Retry-After` when no connection is free.
   `DATABASE_URL` is a `Secret`, which no log shows; `Paging` gives the `LIMIT` and `OFFSET` of a query.
 - `orbel::testing::Client`, requests without a server.
