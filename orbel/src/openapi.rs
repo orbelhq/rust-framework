@@ -3,5 +3,5 @@
 mod document;
 mod operation;
 
-pub(crate) use document::{Info, document};
+pub(crate) use document::document;
 pub use operation::Operation;

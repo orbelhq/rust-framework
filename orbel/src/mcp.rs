@@ -9,9 +9,9 @@ mod version;
 use serde_json::{Map, Value, json};
 
 use crate::extract::read_object;
-use crate::openapi::Info;
 use crate::reply::{NoContent, Reply, Response, Result};
 use crate::request::Request;
+use crate::router::{Route, RouteError};
 use message::{Message, Refusal};
 use tool::Tool;
 
@@ -33,10 +33,10 @@ const METHODS: [(&str, Method); 4] = [
     ("ping", |_, _| json!({})),
 ];
 
-/// The tools of the API, and its name.
+/// The tools of the API, and its name with its version.
 #[derive(Debug)]
 pub(crate) struct Toolbox {
-    info: Info,
+    identity: Value,
     tools: Vec<Tool>,
 }
 
@@ -48,9 +48,11 @@ pub(crate) enum Received {
 }
 
 impl Toolbox {
-    /// The operations of the document that a route marked as tools.
-    pub(crate) fn new(info: Info, openapi: &Value) -> Self {
-        Self { info, tools: tool::marked(openapi) }
+    /// The routes marked as tools, for the API that the document describes.
+    pub(crate) fn new(openapi: &Value, routes: &[Route]) -> std::result::Result<Self, RouteError> {
+        let identity = json!({ "name": openapi.pointer("/info/title"), "version": openapi.pointer("/info/version") });
+
+        Ok(Self { identity, tools: tool::marked(openapi, routes)? })
     }
 
     /// Tells whether the request is a message to the tools.
@@ -116,22 +118,18 @@ impl Toolbox {
     fn handshake(&self, message: &Message) -> Value {
         let version = version::agreed(message.text("protocolVersion").unwrap_or_default());
 
-        json!({ "protocolVersion": version, "capabilities": { "tools": {} }, "serverInfo": self.identity() })
+        json!({ "protocolVersion": version, "capabilities": { "tools": {} }, "serverInfo": self.identity })
     }
 
     /// The result with what every one carries: that it is complete, and who answers.
     fn signed(&self, mut result: Value) -> Value {
-        let identity = json!({ "io.modelcontextprotocol/serverInfo": self.identity() });
+        let identity = json!({ "io.modelcontextprotocol/serverInfo": self.identity });
 
         result.as_object_mut().into_iter().for_each(|members| {
             members
                 .extend([(String::from("resultType"), "complete".into()), (String::from("_meta"), identity.clone())]);
         });
         result
-    }
-
-    fn identity(&self) -> Value {
-        json!({ "name": self.info.title, "version": self.info.version })
     }
 }
 

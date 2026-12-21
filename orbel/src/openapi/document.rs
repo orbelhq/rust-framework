@@ -6,17 +6,11 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
 use super::operation::Operation;
+use crate::config::Config;
 use crate::router::Route;
 
-/// The title and the version of the API, as its document shows them.
-#[derive(Debug, Clone)]
-pub(crate) struct Info {
-    pub(crate) title: String,
-    pub(crate) version: String,
-}
-
 /// The `OpenAPI` document of the routes.
-pub(crate) fn document(info: &Info, routes: &[Route]) -> Value {
+pub(crate) fn document(config: &Config, routes: &[Route]) -> Value {
     let settings = SchemaSettings::draft2020_12().for_serialize().with(|settings| {
         settings.definitions_path = "/components/schemas".into();
     });
@@ -25,7 +19,7 @@ pub(crate) fn document(info: &Info, routes: &[Route]) -> Value {
 
     json!({
         "openapi": "3.1.1",
-        "info": { "title": info.title, "version": info.version },
+        "info": { "title": config.name, "version": config.version },
         "paths": paths,
         "components": {
             "schemas": schemas.take_definitions(true),

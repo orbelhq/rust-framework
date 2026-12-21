@@ -177,7 +177,7 @@ fn says_what_is_wrong_with_a_route() {
             .map(|error| error.to_string());
 
     assert_eq!(messages[0], "the path of the route `GET /users` is malformed");
-    assert_eq!(messages[1], "the route `GET /users` answers the same paths as another one");
+    assert_eq!(messages[1], "the route `GET /users` answers the same paths, or has the same tool name, as another one");
     assert_eq!(messages[2], "the handler of `GET /users` does not take one `Path` for each parameter of the path");
 }
 

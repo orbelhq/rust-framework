@@ -28,6 +28,8 @@ fn has_safe_defaults() -> Test {
 #[test]
 fn reads_each_variable() -> Test {
     let read = config(&[
+        ("APP_NAME", "Shop"),
+        ("APP_VERSION", "2.1.0"),
         ("APP_ENV", "local"),
         ("APP_DEBUG", "true"),
         ("HOST", "::1"),
@@ -38,6 +40,7 @@ fn reads_each_variable() -> Test {
     ])?;
 
     assert!(read.debug);
+    assert_eq!((read.name.as_str(), read.version.as_str()), ("Shop", "2.1.0"));
     assert_eq!(read.address.to_string(), "[::1]:9000");
     assert_eq!(read.log_level.as_str(), "DEBUG");
     assert_eq!(read.database_url, Some(Secret::new("postgres://api:s3cret@db/api")));

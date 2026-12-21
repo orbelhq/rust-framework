@@ -6,7 +6,7 @@ use crate::api::{Api, Core};
 use crate::config::Config;
 use crate::mcp::Toolbox;
 use crate::middleware::{LocalOnly, Middleware, SharedMiddleware};
-use crate::openapi::{Info, document};
+use crate::openapi::document;
 use crate::reply::{Response, Result, json};
 use crate::router::{Route, RouteError, Router, Tree};
 
@@ -26,22 +26,13 @@ use crate::router::{Route, RouteError, Router, Tree};
 pub struct App {
     config: Config,
     router: Router<()>,
-    info: Info,
 }
 
 impl App {
     /// An API without routes, but `GET /health`.
     #[must_use]
-    pub fn new(config: Config) -> Self {
-        let info = Info { title: String::from("API"), version: String::from("0.0.0") };
-
-        Self { config, router: Router::new(()), info }
-    }
-
-    /// Names the API in its `OpenAPI` document: `info("Shop API", env!("CARGO_PKG_VERSION"))`.
-    #[must_use]
-    pub fn info(self, title: impl Into<String>, version: impl Into<String>) -> Self {
-        Self { info: Info { title: title.into(), version: version.into() }, ..self }
+    pub const fn new(config: Config) -> Self {
+        Self { config, router: Router::new(()) }
     }
 
     /// Runs a middleware around every request, those that no route matches too. The first one added runs first.
@@ -68,14 +59,15 @@ impl App {
     ///
     /// The first route that can never answer as it is written.
     pub fn build(self) -> std::result::Result<Api, RouteError> {
-        let Self { config, router, info } = self;
+        let Self { config, router } = self;
         let (declared, routes) = router.into_parts();
-        let openapi = Arc::new(document(&info, &routes));
+        let openapi = Arc::new(document(&config, &routes));
+        let toolbox = Toolbox::new(&openapi, &routes)?;
         let middlewares = guard(&config).into_iter().chain(declared).collect();
         let shown = config.debug.then(|| documentation(&openapi));
         let tree = Tree::new(routes.into_iter().chain(shown.into_iter().flatten()))?;
 
-        Ok(Api::new(Core { config, middlewares, tree, toolbox: Toolbox::new(info, &openapi), openapi }))
+        Ok(Api::new(Core { config, middlewares, tree, toolbox, openapi }))
     }
 }
 

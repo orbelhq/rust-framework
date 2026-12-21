@@ -16,9 +16,9 @@ async fn latest((): ()) -> Result<Resource<&'static str>> {
 }
 
 fn client() -> std::result::Result<Client, orbel::RouteError> {
-    let routes = Router::new(()).get("/latest", latest).tool("Show the latest note");
+    let routes = Router::new(()).get("/latest", latest).mcp();
 
-    App::new(Config::default()).info("Notes", "1.2.3").routes(routes).build().map(Client::new)
+    App::new(Config { name: "Notes".into(), ..Config::default() }).routes(routes).build().map(Client::new)
 }
 
 /// Sends a message with these headers.
@@ -106,8 +106,23 @@ async fn refuses_the_page_of_another_site() -> Test {
 
 #[tokio::test]
 async fn needs_a_tool_to_answer() -> Test {
-    let api = App::new(Config::default()).routes(Router::new(()).tool("Nothing").get("/latest", latest)).build()?;
+    let api =
+        App::new(Config::default()).routes(Router::new(()).summary("Nothing").mcp().get("/latest", latest)).build()?;
 
     assert_eq!(Client::new(api).get("/mcp").await?.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[test]
+fn names_each_tool_once() -> Test {
+    let api = |path| {
+        App::new(Config::default()).routes(Router::new(()).get("/notes/latest", latest).mcp().get(path, latest).mcp())
+    };
+    let refused = api("/notes-latest").build().err().ok_or("built")?;
+
+    assert_eq!(
+        refused.to_string(),
+        "the route `GET /notes-latest` answers the same paths, or has the same tool name, as another one"
+    );
     Ok(())
 }

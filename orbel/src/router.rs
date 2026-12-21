@@ -49,8 +49,10 @@ pub(crate) struct Route {
     taken: usize,
     answer: Answer,
     describe: fn(&mut Operation<'_>),
-    /// What an agent reads of the route, once it is a tool.
-    tool: Option<String>,
+    /// What the route does, in a few words.
+    summary: Option<String>,
+    /// Tells whether an agent can call it.
+    tool: bool,
     middlewares: Vec<SharedMiddleware>,
 }
 
@@ -95,18 +97,35 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
         let state = self.state.clone();
         let answer: Answer = Arc::new(move |request| handler.call(state.clone(), request));
         let (path, taken, describe) = (path.to_owned(), H::PARAMETERS, H::describe);
-        self.routes.push(Route { method, path, taken, answer, describe, tool: None, middlewares: Vec::new() });
+        self.routes.push(Route {
+            method,
+            path,
+            taken,
+            answer,
+            describe,
+            summary: None,
+            tool: false,
+            middlewares: Vec::new(),
+        });
         self
     }
 
-    /// Makes the route declared just before a tool of `POST /mcp`, for AI agents. `description` tells an agent what the
-    /// route does; it is also the summary of the route in the `OpenAPI` document.
+    /// Says what the route declared just before does, for the `OpenAPI` document and the AI agents:
+    /// `summary("List the users")`.
+    #[must_use]
+    pub fn summary(mut self, summary: &str) -> Self {
+        self.routes.last_mut().into_iter().for_each(|route| route.summary = Some(summary.to_owned()));
+        self
+    }
+
+    /// Makes the route declared just before a tool of `POST /mcp`, for AI agents, which read its
+    /// [`summary`](Self::summary).
     ///
     /// A call goes through the middlewares, the extractors and the handler of the route, as its HTTP request does, with
     /// the `Authorization` of the agent.
     #[must_use]
-    pub fn tool(mut self, description: &str) -> Self {
-        self.routes.last_mut().into_iter().for_each(|route| route.tool = Some(description.to_owned()));
+    pub fn mcp(mut self) -> Self {
+        self.routes.last_mut().into_iter().for_each(|route| route.tool = true);
         self
     }
 
@@ -171,7 +190,11 @@ impl Route {
     }
 
     pub(crate) fn summary(&self) -> Option<&str> {
-        self.tool.as_deref()
+        self.summary.as_deref()
+    }
+
+    pub(crate) const fn is_tool(&self) -> bool {
+        self.tool
     }
 
     pub(crate) fn describe(&self, operation: &mut Operation<'_>) {

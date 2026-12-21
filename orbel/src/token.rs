@@ -90,7 +90,9 @@ impl Bearer {
     /// The `401` of a token that is unknown or expired: the client cannot tell which.
     #[must_use]
     pub fn refused() -> Problem {
-        unauthorized("The token is invalid or has expired.", HeaderValue::from_static("Bearer error=\"invalid_token\""))
+        let challenge = "Bearer error=\"invalid_token\", error_description=\"The token is invalid or expired.\"";
+
+        unauthorized("The token is invalid or expired.", HeaderValue::from_static(challenge))
     }
 }
 
