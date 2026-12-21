@@ -3,11 +3,13 @@
 The single source of rules for every agent and every human. `CLAUDE.md`, `.github/copilot-instructions.md` and
 `.cursor/rules/project.mdc` only point here: never copy a rule into them.
 
-This is the core of the Orbel framework for Rust: the library crate `orbel` and the checker `orbel-check`.
+This is the core of the Orbel framework for Rust: the library crate `orbel`, its derive macros `orbel-macros` and the
+checker `orbel-check`.
 Application code never lives here: it lives in a project started from the skeleton `orbelhq/rust`, whose
 `cargo xtask check` runs the same `orbel-check`.
 
-The crate `orbel` has no public API yet. Add a module only when a task asks for it: no placeholder, no empty layer.
+Work starts from the branch of the version, `0.x`, and pull requests target it. Add a module only when a task asks for
+it: no placeholder, no empty layer.
 
 ## Verify
 
@@ -87,6 +89,30 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
   `axum` or `tower`.
 - Files use `name.rs` next to `name/`, never `mod.rs` (clippy `mod_module_files`).
 - Dependencies are explicit: a function receives what it uses. No global mutable state.
+
+### Modules of `orbel`
+
+| File of `orbel/src/` | Holds |
+| --- | --- |
+| `app.rs` | `App`, which declares the versions and the middlewares; `Api`, which answers a request |
+| `server.rs` | `Api::run` and `Api::serve`: HTTP/1.1 with timeouts and a graceful stop |
+| `router.rs`, `router/tree.rs`, `path.rs` | `Router<S>` with the state of a domain, the tree of its routes, `Accept-Version` |
+| `handler.rs`, `extract.rs` | `Handler` for async functions of up to three extractors: `Path`, `Query`, `Body`, `Paging`, `Target` |
+| `input.rs` | `Input`, its types of fields (`Field`), their rules (`Rule`) and presence (`T`, `Option<T>`, `Patch<T>`) |
+| `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |
+| `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the headers of every answer and the request id |
+| `middleware.rs` | `Middleware` and `Next`, `Cors`, `Throttle`, localhost only in debug |
+| `config.rs`, `proxy.rs` | `Config` from `.env` and the environment; the client behind the trusted proxies |
+| `testing.rs` | `Client`: requests without a server |
+
+A request goes through: request id and log span, `GET /health`, the middlewares of the app, the version, the tree of
+routes, the middlewares of the route, its extractors in order, the handler, the `ETag`, the default headers.
+
+- A mistake in the declaration of a route is a `RouteError` of `App::build`, at start, never an error of a request.
+- A type of field that Orbel does not bring is an implementation of `Field`; `orbel-macros` only writes calls to the
+  public API of `orbel::input`, so that everything it derives can be written by hand.
+- A line that only an integration test runs in part, and a unit test in part, counts as missed: cover the whole function
+  in one of them.
 
 ## Code
 

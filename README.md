@@ -3,11 +3,69 @@
 The core of Orbel, a micro-framework for JSON APIs, in Rust. Orbel also exists in PHP and Go; every core speaks the
 same HTTP contract and keeps the idioms of its language.
 
-This repository holds the rules, the checker and the tooling. The crate `orbel` has no public API yet.
+Version 0.x is under development: the API may change, and the crate is not published on crates.io yet. Start a project
+from the skeleton, [orbelhq/rust](https://github.com/orbelhq/rust).
+
+## A Quick Example
+
+The type of a field says what the client must send, and `#[input(...)]` adds the rules:
+
+```rust
+#[derive(Debug, Input)]
+pub struct CreateUser {
+    #[input(email, max = 254)]
+    pub email: String,
+    #[input(max = 80)]
+    pub name: String,
+}
+```
+
+A handler is an async function. It receives the state of its router, then what it reads from the request:
+
+```rust
+async fn create(users: Users, target: Target, Body(input): Body<CreateUser>) -> Result<Created<UserResponse>> {
+    let user = users.create(input).map_err(refusal)?;
+
+    Ok(Created::new(target.member(user.id), user.into()))
+}
+```
+
+A route is one line, and each version has its own:
+
+```rust
+let users = Router::new(users).get("/users", list).post("/users", create).get("/users/{id}", show);
+let api = App::new(Config::load(Path::new(".env"))?)
+    .middleware(Throttle::new(60, Duration::from_secs(60)))
+    .version(1, users)
+    .build()?;
+
+api.run().await?;
+```
+
+`POST /v1/users` answers `201` with `{"data": {...}}` and a `Location` header, an invalid body answers `422` with every
+wrong field, and an unknown path `404`, all as RFC 9457 problem details. A `GET` answers an `ETag`: a handler that takes
+a `Precondition` answers `412` when the client changes a version that it has not seen.
+
+## What It Does
+
+| Part | What you get |
+| --- | --- |
+| Routing | Versions by path or `Accept-Version`, nested routers, `405` with `Allow`, `HEAD`, `OPTIONS`; a wrong route stops the start |
+| Input | JSON bodies up to 1 MB and query strings, read into your types, `Patch<T>` for a field that can be cleared |
+| Answers | `Resource`, `Created`, `Page`, `NoContent`, `ETag` and `304`, safe headers by default |
+| Middlewares | Your own, `Cors`, and `Throttle` with the client behind `TRUSTED_PROXIES` |
+| Server | HTTP/1.1 on Tokio and Hyper, timeouts, a graceful stop on `SIGTERM`, `GET /health` |
+| Tests | `orbel::testing::Client`: requests without a server |
+
+Not there yet: storage and databases, sessions, cache, uploads, OpenAPI, MCP, gzip, deprecated versions, and the
+commands of the `orbel` CLI.
+
+## This Repository
 
 | Path | Holds |
 | --- | --- |
 | `orbel/` | The library crate `orbel` |
+| `orbel-macros/` | `#[derive(Input)]` and `#[derive(Choice)]`, re-exported by `orbel` |
 | `orbel-check/` | The strict rules and the tasks of `cargo xtask`, shared with the skeleton `orbelhq/rust` |
 | `xtask/` | `cargo xtask <task>` |
 

@@ -8,7 +8,19 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
-- Workspace with the crate `orbel` (no public API yet), the checker `orbel-check` and `cargo xtask`.
+- `App`, `Router` and `Api`: versions by path or `Accept-Version`, nested routers with their own state and middlewares,
+  `404`, `405` with `Allow`, `HEAD`, `OPTIONS`, `GET /health`. A route that can never answer is a `RouteError` at start.
+- Handlers as async functions of a state and up to three extractors: `Path`, `Query`, `Body`, `Paging`, `Target`,
+  `Precondition`, or your own `FromRequest`.
+- `#[derive(Input)]` and `#[derive(Choice)]`: typed fields with the rules `email`, `url`, `min`, `max`, `Patch<T>` for a
+  field that a client may clear, and a `422` with every wrong field.
+- `Resource`, `Created`, `Page` (`Page::cut` cuts it out of a list in memory), `NoContent`, and errors as RFC 9457
+  problem details with `Problem`.
+- `ETag`, `304` and `412`, a request id, safe default headers.
+- `Middleware`, `Cors` and `Throttle`; the client address behind `TRUSTED_PROXIES`.
+- `Config` from `.env` and the environment; `Api::run` with timeouts and a graceful stop; logs through `tracing`.
+- `orbel::testing::Client`, requests without a server.
+- Workspace with the crate `orbel`, the checker `orbel-check` and `cargo xtask`.
 - Strict rules: cyclomatic complexity 3, 8 statements, 20 lines, nesting 1, 2 constructor parameters, no vague
   name, no lint suppression, private modules below the crate root, application layer without HTTP, pinned
   configuration.

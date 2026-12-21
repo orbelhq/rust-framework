@@ -11,5 +11,27 @@ repository.workspace = true
 readme.workspace = true
 authors.workspace = true
 
+[dependencies]
+bytes.workspace = true
+dotenvy.workspace = true
+form_urlencoded.workspace = true
+futures-util.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+ipnet.workspace = true
+orbel-macros.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
+tracing-subscriber.workspace = true
+
 [lints]
 workspace = true

@@ -3,7 +3,7 @@ updates:
   # The workflows pin each action to a commit SHA; Dependabot moves the pins forward.
   - package-ecosystem: github-actions
     directory: /
-    target-branch: main
+    target-branch: 0.x
     schedule:
       interval: weekly
     groups:
@@ -14,7 +14,7 @@ updates:
 
   - package-ecosystem: cargo
     directory: /
-    target-branch: main
+    target-branch: 0.x
     schedule:
       interval: weekly
     groups:
