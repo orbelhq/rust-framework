@@ -47,6 +47,7 @@ mod request;
 mod router;
 mod server;
 pub mod testing;
+mod token;
 
 pub use app::{Api, App};
 pub use conditional::Precondition;
@@ -62,3 +63,4 @@ pub use problem::Problem;
 pub use reply::{Created, NoContent, Reply, Resource, Response, Result};
 pub use request::Request;
 pub use router::{RouteError, Router};
+pub use token::{Bearer, Token};
