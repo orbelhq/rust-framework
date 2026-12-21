@@ -1,0 +1,96 @@
+//! The sessions of the clients: a token that only the client knows, and the values kept for it in the cache.
+
+mod claim;
+mod guard;
+mod store;
+
+use std::fmt;
+
+use hmac::digest::Key;
+use hmac::{Hmac, KeyInit, Mac};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use sha2::Sha256;
+
+use crate::extract::FromRequest;
+use crate::problem::Problem;
+use crate::reply::Result;
+use crate::request::Request;
+use crate::token::hexadecimal;
+
+pub(crate) use guard::SessionGuard;
+pub use store::Sessions;
+
+/// The session of a signed-in client: its token, and the values given to [`Sessions::start`].
+///
+/// A handler takes it as an argument on a route declared with
+/// [`Router::require_session`](crate::Router::require_session). Its `Debug` hides the token.
+///
+/// ```
+/// use orbel::{Resource, Result, Router, Session};
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Serialize, Deserialize)]
+/// struct Account {
+///     name: String,
+/// }
+///
+/// async fn me((): (), session: Session<Account>) -> Result<Resource<String>> {
+///     Ok(Resource(session.values.name))
+/// }
+///
+/// let router = Router::new(()).get("/me", me).require_session();
+/// ```
+#[derive(Clone)]
+pub struct Session<T> {
+    token: String,
+    /// What the API knows of the client.
+    pub values: T,
+}
+
+impl<T> Session<T> {
+    /// The token of the session, to give to the client once: it sends it as `Authorization: Bearer <token>`.
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// The token that a browser sends in `X-CSRF-Token` with the session cookie, on every request that changes
+    /// something: an HMAC-SHA256 of the token of the session.
+    #[must_use]
+    pub fn csrf_token(&self) -> String {
+        let mut key = Key::<Hmac<Sha256>>::default();
+        // The 64 digits of a token fill the block of SHA-256.
+        key.iter_mut().zip(self.token.bytes()).for_each(|(place, byte)| *place = byte);
+
+        hexadecimal(&Hmac::<Sha256>::new(&key).chain_update("csrf").finalize().into_bytes())
+    }
+}
+
+impl<T: DeserializeOwned> FromRequest for Session<T> {
+    async fn from_request(request: &mut Request) -> Result<Self> {
+        let found = request.extensions().get::<Session<Value>>().cloned();
+        let Session { token, values } = found
+            .ok_or_else(|| Problem::internal("a route whose handler takes a `Session` needs `.require_session()`"))?;
+
+        Ok(Self { token, values: serde_json::from_value(values).map_err(Problem::internal)? })
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Session<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Session").field("values", &self.values).finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Session;
+
+    #[test]
+    fn has_the_csrf_token_of_every_orbel_framework() {
+        let session = Session { token: "0123456789abcdef".repeat(4), values: () };
+
+        assert_eq!(session.csrf_token(), "e75c9ea4e99b13623945756792bbd6326b72a89760d2a9868f6175e820cd2eff");
+    }
+}

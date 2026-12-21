@@ -17,6 +17,7 @@ use tokio::signal;
 use tokio::time::{sleep, timeout};
 
 use crate::api::Api;
+use crate::cache::Cache;
 use crate::handler::BoxFuture;
 
 /// How long a client may take to send the headers of a request, or to send the next request of its connection.
@@ -25,19 +26,26 @@ const HEADERS_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEADERS_BYTES: usize = 64 * 1024;
 /// How long the requests in flight have to finish once the server stops.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often the expired entries of the cache are removed.
+const PRUNE_INTERVAL: Duration = Duration::from_mins(15);
 /// The pause after a connection that the system refused, such as one beyond the open files it allows.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 
 impl Api {
-    /// Serves the API on the address of its configuration until an interrupt or, on Unix, a `SIGTERM`.
+    /// Serves the API on the address of its configuration until an interrupt or, on Unix, a `SIGTERM`. Meanwhile, it
+    /// removes the expired entries of the cache every 15 minutes.
     ///
     /// # Errors
     ///
     /// When the address cannot be listened on, or the signals cannot be received.
     pub async fn run(self) -> io::Result<()> {
         let listener = TcpListener::bind(self.config().address).await?;
+        let stop = stop_signal()?;
+        let pruning = tokio::spawn(Cache::new(&self.config().cache_path).prune_every(PRUNE_INTERVAL));
+        let served = self.serve(listener, stop).await;
+        pruning.abort();
 
-        self.serve(listener, stop_signal()?).await
+        served
     }
 
     /// Serves the API on `listener` until `stop` ends, then lets the requests in flight finish, for 10 seconds.

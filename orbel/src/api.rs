@@ -29,6 +29,7 @@ use crate::proxy;
 use crate::reply::{NoContent, Reply, Resource, Response, Result};
 use crate::request::Request;
 use crate::router::{Match, Tree};
+use crate::session::SessionGuard;
 
 /// An API ready to answer. Its clones share the same routes and state.
 #[derive(Clone)]
@@ -41,6 +42,7 @@ pub(crate) struct Core {
     pub(crate) tree: Tree,
     pub(crate) toolbox: Toolbox,
     pub(crate) openapi: Arc<Value>,
+    pub(crate) guard: SessionGuard,
 }
 
 /// Answers `GET /health`.
@@ -123,7 +125,10 @@ impl Core {
 impl Core {
     /// Answers a message of an AI agent.
     async fn serve_tools(&self, mut request: Request) -> Result<Response> {
-        match self.toolbox.receive(&mut request).await? {
+        let claim = self.guard.claim(&request);
+        let signed_in = self.guard.knows(claim).await?;
+
+        match self.toolbox.receive(&mut request, signed_in).await? {
             Received::Answered(answer) => answer,
             Received::Call(call) => self.call_tool(*call).await,
         }

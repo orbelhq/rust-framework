@@ -105,7 +105,8 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 | `config.rs`, `proxy.rs` | `Config` from `.env` and the environment; the client behind the trusted proxies |
 | `openapi.rs` | `Operation`, which `FromRequest::describe` and `Reply::describe` fill in, and the document of the routes |
 | `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
-| `token.rs` | `Token` and its hash, `Bearer`; the application keeps its own sessions, users and passwords |
+| `cache.rs` | `Cache`: one file for each key, written apart then renamed |
+| `session.rs`, `token.rs` | `Sessions` in the cache, `Session<T>` as an argument of a handler, the guard of `Router::require_session`; the application keeps its own users and passwords |
 | `database.rs` (feature `sqlx`) | The answer to an error of sqlx; the application owns its pool, its queries and its migrations |
 | `testing.rs` | `Client`: requests without a server |
 

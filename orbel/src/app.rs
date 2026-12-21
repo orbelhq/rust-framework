@@ -9,6 +9,7 @@ use crate::middleware::{LocalOnly, Middleware, SharedMiddleware};
 use crate::openapi::document;
 use crate::reply::{Response, Result, json};
 use crate::router::{Route, RouteError, Router, Tree};
+use crate::session::SessionGuard;
 
 /// An API being declared: its routes by version, and the middlewares around them.
 ///
@@ -61,18 +62,26 @@ impl App {
     pub fn build(self) -> std::result::Result<Api, RouteError> {
         let Self { config, router } = self;
         let (declared, routes) = router.into_parts();
-        let openapi = Arc::new(document(&config, &routes));
-        let toolbox = Toolbox::new(&openapi, &routes)?;
-        let middlewares = guard(&config).into_iter().chain(declared).collect();
+        let guard = SessionGuard::new(&config);
+        let (openapi, toolbox) = described(&config, &routes)?;
+        let middlewares = local_only(&config).into_iter().chain(declared).collect();
         let shown = config.debug.then(|| documentation(&openapi));
-        let tree = Tree::new(routes.into_iter().chain(shown.into_iter().flatten()))?;
+        let tree = Tree::new(routes.into_iter().map(|route| route.guarded(&guard)).chain(shown.into_iter().flatten()))?;
 
-        Ok(Api::new(Core { config, middlewares, tree, toolbox, openapi }))
+        Ok(Api::new(Core { config, middlewares, tree, toolbox, openapi, guard }))
     }
 }
 
+/// The document of the routes, and those that it describes to the agents.
+fn described(config: &Config, routes: &[Route]) -> std::result::Result<(Arc<Value>, Toolbox), RouteError> {
+    let openapi = Arc::new(document(config, routes));
+    let toolbox = Toolbox::new(&openapi, routes)?;
+
+    Ok((openapi, toolbox))
+}
+
 /// Refuses, in debug on a loopback address, a request of a web page that is not on localhost.
-fn guard(config: &Config) -> Option<SharedMiddleware> {
+fn local_only(config: &Config) -> Option<SharedMiddleware> {
     if config.debug && config.address.ip().is_loopback() { Some(Arc::new(LocalOnly)) } else { None }
 }
 

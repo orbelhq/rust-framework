@@ -1,6 +1,6 @@
 use bytes::Bytes;
 use http::StatusCode;
-use http::header::{CONTENT_TYPE, HeaderValue, LOCATION};
+use http::header::{CONTENT_TYPE, HeaderName, HeaderValue, LOCATION};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -28,6 +28,31 @@ pub trait Reply {
     fn describe(operation: &mut Operation<'_>) {
         operation.empty_answer(StatusCode::OK);
     }
+
+    /// The same answer with one more header, such as the `Set-Cookie` of a session.
+    ///
+    /// ```
+    /// use orbel::header::RETRY_AFTER;
+    /// use orbel::{Reply, Resource, Result};
+    ///
+    /// async fn progress((): ()) -> Result<impl Reply> {
+    ///     Ok(Resource("running").with_header(RETRY_AFTER, "5"))
+    /// }
+    /// # let router = orbel::Router::new(()).get("/progress", progress);
+    /// ```
+    fn with_header(self, name: HeaderName, value: impl Into<String>) -> WithHeader<Self>
+    where
+        Self: Sized,
+    {
+        WithHeader { reply: self, header: (name, value.into()) }
+    }
+}
+
+/// An answer with one more header, which [`Reply::with_header`] gives.
+#[derive(Debug, Clone)]
+pub struct WithHeader<R> {
+    reply: R,
+    header: (HeaderName, String),
 }
 
 /// A `200` with the value in `{"data": ...}`.
@@ -63,6 +88,20 @@ impl<T> Created<T> {
 impl Reply for Response {
     fn reply(self) -> Result<Response> {
         Ok(self)
+    }
+}
+
+impl<R: Reply> Reply for WithHeader<R> {
+    fn reply(self) -> Result<Response> {
+        let (name, value) = self.header;
+        let mut response = self.reply.reply()?;
+        response.headers_mut().append(name, HeaderValue::try_from(value).map_err(Problem::internal)?);
+
+        Ok(response)
+    }
+
+    fn describe(operation: &mut Operation<'_>) {
+        R::describe(operation);
     }
 }
 

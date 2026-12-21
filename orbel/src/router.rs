@@ -11,6 +11,7 @@ use crate::middleware::{Endpoint, Middleware, SharedMiddleware};
 use crate::openapi::Operation;
 use crate::reply::{Response, Result};
 use crate::request::Request;
+use crate::session::SessionGuard;
 
 pub use tree::RouteError;
 pub(crate) use tree::{Match, Tree};
@@ -53,6 +54,8 @@ pub(crate) struct Route {
     summary: Option<String>,
     /// Tells whether an agent can call it.
     tool: bool,
+    /// Tells whether it answers only a client that has a session.
+    private: bool,
     middlewares: Vec<SharedMiddleware>,
 }
 
@@ -105,6 +108,7 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
             describe,
             summary: None,
             tool: false,
+            private: false,
             middlewares: Vec::new(),
         });
         self
@@ -126,6 +130,17 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
     #[must_use]
     pub fn mcp(mut self) -> Self {
         self.routes.last_mut().into_iter().for_each(|route| route.tool = true);
+        self
+    }
+
+    /// Answers the route declared just before only to a client that has a session, with `Authorization: Bearer <token>`
+    /// or, with `SESSION_COOKIE=true`, the session cookie: `401` otherwise.
+    ///
+    /// Its handler reads the [`Session`](crate::Session). A request of the cookie that changes something sends the CSRF
+    /// token of the session in `X-CSRF-Token`, `403` otherwise. An agent sees the tool only when it has a session.
+    #[must_use]
+    pub fn require_session(mut self) -> Self {
+        self.routes.last_mut().into_iter().for_each(|route| route.private = true);
         self
     }
 
@@ -175,6 +190,12 @@ impl Route {
         self
     }
 
+    /// The route behind the guard when it needs a session, after its own middlewares.
+    pub(crate) fn guarded(mut self, guard: &SessionGuard) -> Self {
+        self.middlewares.extend(self.private.then(|| -> SharedMiddleware { Arc::new(guard.clone()) }));
+        self
+    }
+
     pub(crate) fn middlewares(&self) -> &[SharedMiddleware] {
         &self.middlewares
     }
@@ -197,8 +218,16 @@ impl Route {
         self.tool
     }
 
+    pub(crate) const fn is_private(&self) -> bool {
+        self.private
+    }
+
     pub(crate) fn describe(&self, operation: &mut Operation<'_>) {
         (self.describe)(operation);
+
+        if self.private {
+            operation.secured();
+        }
     }
 
     async fn respond(&self, request: Request) -> Result<Response> {

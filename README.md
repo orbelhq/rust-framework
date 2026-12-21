@@ -56,12 +56,13 @@ a `Precondition` answers `412` when the client changes a version that it has not
 | Middlewares | Your own, `Cors`, and `Throttle` with the client behind `TRUSTED_PROXIES` |
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
 | MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP |
-| Tokens | `Bearer` reads the token of the client, `Token` makes one and hashes it: your table of sessions keeps the hash |
+| Cache | JSON values in `storage/cache`, shared by every process of the API: `get`, `set`, `remember` |
+| Sessions | `Sessions` starts, rotates and ends them, stored as hashes; `.require_session()` after a route, whose handler takes `Session<T>`; a cookie with a CSRF token for browsers (`SESSION_COOKIE=true`) |
 | Database | With the feature `sqlx`, errors as `500` or `503`; `DATABASE_URL` that no log shows; your own pool and queries |
 | Server | HTTP/1.1 on Tokio and Hyper, timeouts, a graceful stop on `SIGTERM`, `GET /health` |
 | Tests | `orbel::testing::Client`: requests without a server |
 
-Not there yet: session cookies, cache, uploads, gzip, deprecated versions, and the commands of the `orbel`
+Not there yet: a store of sessions shared by several servers, uploads, gzip, deprecated versions, and the commands of the `orbel`
 CLI.
 
 ## This Repository

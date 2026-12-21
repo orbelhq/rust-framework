@@ -69,7 +69,7 @@ impl<'document> Operation<'document> {
         self.responses.insert(status.as_str().to_owned(), response);
     }
 
-    /// Asks for a bearer token.
+    /// Asks for the bearer token of a session.
     pub(crate) fn secured(&mut self) {
         self.members.insert(String::from("security"), json!([{ "bearer": [] }]));
         self.refusal(StatusCode::UNAUTHORIZED);

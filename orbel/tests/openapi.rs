@@ -5,8 +5,8 @@ use std::error::Error;
 use orbel::openapi::Operation;
 use orbel::testing::Client;
 use orbel::{
-    Api, App, Bearer, Body, Choice, Config, Created, FromRequest, Input, NoContent, Page, Paging, Patch, Path,
-    Precondition, Query, Reply, Request, Resource, Response, Result, Router, StatusCode, Target,
+    Api, App, Body, Choice, Config, Created, FromRequest, Input, NoContent, Page, Paging, Patch, Path, Precondition,
+    Query, Reply, Request, Resource, Response, Result, Router, StatusCode, Target,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -93,7 +93,7 @@ async fn create((): (), target: Target, Body(input): Body<WriteTicket>) -> Resul
     Ok(Created::new(target.member(1), read.into()))
 }
 
-async fn show((): (), _: Bearer, Path(id): Path<u64>) -> Result<Resource<TicketResponse>> {
+async fn show((): (), Path(id): Path<u64>) -> Result<Resource<TicketResponse>> {
     Ok(Resource(ticket(id)))
 }
 
@@ -106,7 +106,8 @@ async fn raw((): (), Path(_): Path<String>) -> Result<Response> {
 }
 
 fn api(debug: bool) -> std::result::Result<Api, orbel::RouteError> {
-    let tickets = Router::new(()).get("", list).post("", create).get("/{id}", show).delete("/{id}", remove);
+    let tickets =
+        Router::new(()).get("", list).post("", create).get("/{id}", show).require_session().delete("/{id}", remove);
     let routes = Router::new(()).nest("/tickets", tickets);
 
     App::new(Config { name: "Tickets".into(), version: "2.1.0".into(), debug, ..Config::default() })
@@ -219,12 +220,12 @@ async fn shows_the_document_in_debug_only() -> Test {
 
 #[tokio::test]
 async fn answers_the_routes_that_it_describes() -> Test {
-    let client = Client::new(api(false)?).with_header("authorization".parse()?, "Bearer x".parse()?);
+    let client = Client::new(api(false)?);
     let created = client.post("/v1/tickets", &json!({ "email": "a@b.dev", "type": ["vip"] })).await?;
 
     assert_eq!(created.status(), StatusCode::CREATED);
     assert_eq!(client.get("/v1/tickets?sort=-id&name=a").await?.at("/data/0/id")?, 2);
-    assert_eq!(client.get("/v1/tickets/7").await?.at("/data")?, json!({ "id": 7, "seat": null }));
+    assert_eq!(client.get("/v1/tickets/7").await?.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(client.delete("/v1/tickets/7").await?.status(), StatusCode::NO_CONTENT);
     assert_eq!(client.get("/logo/raw").await?.status(), StatusCode::NO_CONTENT);
     Ok(())

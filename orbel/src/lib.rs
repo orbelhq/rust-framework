@@ -30,6 +30,7 @@
 
 mod api;
 mod app;
+mod cache;
 mod conditional;
 mod config;
 #[cfg(feature = "sqlx")]
@@ -49,11 +50,13 @@ mod reply;
 mod request;
 mod router;
 mod server;
+mod session;
 pub mod testing;
 mod token;
 
 pub use api::Api;
 pub use app::App;
+pub use cache::Cache;
 pub use conditional::Precondition;
 pub use config::{Config, ConfigError, Secret};
 pub use extract::{Body, FromRequest, Path, Query, Target};
@@ -64,7 +67,7 @@ pub use middleware::{Cors, Middleware, Next, Throttle};
 pub use orbel_macros::{Choice, Input};
 pub use page::{Meta, Page, Paging};
 pub use problem::Problem;
-pub use reply::{Created, NoContent, Reply, Resource, Response, Result};
+pub use reply::{Created, NoContent, Reply, Resource, Response, Result, WithHeader};
 pub use request::Request;
 pub use router::{RouteError, Router};
-pub use token::{Bearer, Token};
+pub use session::{Session, Sessions};

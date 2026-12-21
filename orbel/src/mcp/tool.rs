@@ -27,6 +27,8 @@ pub(super) struct Tool {
     path: String,
     /// The names of the parameters of the query string.
     query: Vec<String>,
+    /// Tells whether its route needs a session.
+    private: bool,
 }
 
 /// The request of a tool, ready for its route.
@@ -75,7 +77,12 @@ impl Tool {
             "inputSchema": arguments(openapi, operation), "annotations": hints
         });
 
-        Self { name, definition, method, path, query: names(operation, "query") }
+        Self { name, definition, method, path, query: names(operation, "query"), private: route.is_private() }
+    }
+
+    /// Tells whether the sender of the message may know the tool.
+    pub(super) const fn is_open(&self, message: &Message) -> bool {
+        message.signed_in || !self.private
     }
 
     /// The request that the arguments write; `None` when a parameter of the path has no value.
