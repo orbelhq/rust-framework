@@ -15,7 +15,7 @@ pub use rule::Rule;
 pub use shape::Shape;
 pub use slot::{Patch, Slot};
 
-/// The input of an endpoint, read from the JSON body by [`Body`](crate::Body) or from the query string by
+/// The input of an endpoint, read from the JSON body by [`Json`](crate::Json) or from the query string by
 /// [`Query`](crate::Query). Every wrong field is reported at once, in a `422`.
 ///
 /// The type of a field says whether it must be sent: `T` is required, [`Option<T>`] may be missing, and

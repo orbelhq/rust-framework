@@ -1,10 +1,11 @@
+use std::convert::Infallible;
 use std::fmt::Display;
 
+use axum::extract::FromRequestParts;
+use http::request::Parts;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 
-use super::FromRequest;
-use crate::reply::Result;
-use crate::request::Request;
+use crate::openapi::Describe;
 
 /// The characters that a segment of a path cannot hold as they are.
 const RESERVED: &AsciiSet = &CONTROLS
@@ -38,8 +39,12 @@ pub(crate) fn encoded_segment(text: &str) -> String {
     utf8_percent_encode(text, RESERVED).to_string()
 }
 
-impl FromRequest for Target {
-    async fn from_request(request: &mut Request) -> Result<Self> {
-        Ok(Self(request.target().to_owned()))
+impl<S: Sync> FromRequestParts<S> for Target {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        Ok(Self(parts.uri.path().to_owned()))
     }
 }
+
+impl Describe for Target {}

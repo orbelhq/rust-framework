@@ -1,25 +1,29 @@
 use std::str::FromStr;
 
+use axum::extract::FromRequestParts;
 use http::StatusCode;
+use http::request::Parts;
 use serde_json::{Value, json};
 
-use super::FromRequest;
 use crate::input::{Fields, Input, Shape};
-use crate::openapi::Operation;
+use crate::openapi::{Describe, Operation};
 use crate::page::Paging;
 use crate::problem::Problem;
 use crate::reply::Result;
-use crate::request::Request;
 
 /// The validated query string. A wrong field answers `422` with every error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Query<T>(pub T);
 
-impl<T: Input + Send> FromRequest for Query<T> {
-    async fn from_request(request: &mut Request) -> Result<Self> {
-        Fields::from_query(request.query()).read().map(Self)
-    }
+impl<T: Input, S: Sync> FromRequestParts<S> for Query<T> {
+    type Rejection = Problem;
 
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
+        Fields::from_query(parts.uri.query().unwrap_or_default()).read().map(Self)
+    }
+}
+
+impl<T: Input> Describe for Query<T> {
     fn describe(operation: &mut Operation<'_>) {
         Shape::of::<T>().into_query().for_each(|parameter| operation.parameter(parameter));
         operation.refusal(StatusCode::UNPROCESSABLE_ENTITY);
@@ -27,15 +31,19 @@ impl<T: Input + Send> FromRequest for Query<T> {
 }
 
 /// Reads `?page=` and `?per_page=`; a page out of range answers `400`.
-impl FromRequest for Paging {
-    async fn from_request(request: &mut Request) -> Result<Self> {
-        paging(request.query()).ok_or_else(|| {
+impl<S: Sync> FromRequestParts<S> for Paging {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
+        paging(parts.uri.query().unwrap_or_default()).ok_or_else(|| {
             let detail = format!("Send page from 1, and per_page from 1 to {}.", Self::MAX_SIZE);
 
             Problem::new(StatusCode::BAD_REQUEST, detail)
         })
     }
+}
 
+impl Describe for Paging {
     fn describe(operation: &mut Operation<'_>) {
         let size = json!({ "type": "integer", "minimum": 1, "maximum": Self::MAX_SIZE, "default": Self::DEFAULT_SIZE });
 

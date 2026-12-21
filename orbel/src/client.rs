@@ -1,11 +1,42 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
+use axum::extract::{ConnectInfo, FromRequestParts, Request};
 use http::HeaderMap;
+use http::request::Parts;
 use ipnet::IpNet;
+
+use crate::openapi::Describe;
+use crate::problem::Problem;
+
+/// The address of the client: that of the connection, or the one that the trusted proxies forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientIp(pub IpAddr);
+
+impl<S: Sync> FromRequestParts<S> for ClientIp {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Problem> {
+        parts.extensions.get().copied().ok_or_else(|| Problem::internal("the server gave no address of the client"))
+    }
+}
+
+impl Describe for ClientIp {}
+
+/// Attaches its [`ClientIp`] to the request, when the server gave the address of the connection.
+pub(crate) fn identified(mut request: Request, trusted: &[IpNet]) -> Request {
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|ConnectInfo(peer)| peer.ip());
+
+    if let Some(peer) = peer {
+        let client = ClientIp(client(peer, request.headers(), trusted));
+        request.extensions_mut().insert(client);
+    }
+
+    request
+}
 
 /// The address of the client: the peer of the connection or, behind trusted proxies, the last address of
 /// `X-Forwarded-For` that is not one of them. A client cannot forge it: only what the trusted proxies added is read.
-pub(crate) fn client(peer: IpAddr, headers: &HeaderMap, trusted: &[IpNet]) -> IpAddr {
+fn client(peer: IpAddr, headers: &HeaderMap, trusted: &[IpNet]) -> IpAddr {
     let mut client = peer.to_canonical();
     let mut hops = hops(headers).into_iter();
 

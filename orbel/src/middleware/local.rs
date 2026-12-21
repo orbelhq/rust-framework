@@ -1,26 +1,25 @@
 use std::net::IpAddr;
 
+use axum::extract::Request;
+use axum::middleware::Next;
+use axum::response::Response;
 use http::StatusCode;
+use http::header::HOST;
 use http::uri::Authority;
 
-use super::{Middleware, Next};
 use crate::problem::Problem;
-use crate::reply::{Response, Result};
-use crate::request::Request;
+use crate::reply::Result;
 
 /// Answers `421` to a request whose `Host` is not this computer. In debug on a loopback address, a page of another
 /// site whose name was rebound to 127.0.0.1 can then never read the API nor the causes of its errors.
-#[derive(Debug)]
-pub(crate) struct LocalOnly;
+pub(crate) async fn local_only(request: Request, next: Next) -> Result<Response> {
+    let host = request.headers().get(HOST).and_then(|host| host.to_str().ok());
 
-impl Middleware for LocalOnly {
-    async fn handle(&self, request: Request, next: Next<'_>) -> Result<Response> {
-        if !request.header("host").is_some_and(is_local) {
-            return Err(Problem::new(StatusCode::MISDIRECTED_REQUEST, "This API only answers on localhost."));
-        }
-
-        Ok(next.run(request).await)
+    if !host.is_some_and(is_local) {
+        return Err(Problem::new(StatusCode::MISDIRECTED_REQUEST, "This API only answers on localhost."));
     }
+
+    Ok(next.run(request).await)
 }
 
 fn is_local(host: &str) -> bool {

@@ -8,16 +8,17 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
-- `App`, `Router` and `Api`: versions by path or `Accept-Version`, nested routers with their own state and middlewares,
+- `App`, `Router` and `Api` on Axum: versions by path or `Accept-Version`, nested routers with their own state and layers,
   `404`, `405` with `Allow`, `HEAD`, `OPTIONS`, `GET /health`. A route that can never answer is a `RouteError` at start.
-- Handlers as async functions of a state and up to three extractors: `Path`, `Query`, `Body`, `Paging`, `Target`,
-  `Precondition`, or your own `FromRequest`.
+- Handlers of Axum, of up to four extractors: `State`, `Path`, `Query`, `Json`, `Paging`, `Target`, `Precondition`,
+  `ClientIp`, or your own, which implements `openapi::Describe` too.
 - `#[derive(Input)]` and `#[derive(Choice)]`: typed fields with the rules `email`, `url`, `min`, `max`, `Patch<T>` for a
   field that a client may clear, and a `422` with every wrong field.
 - `Resource`, `Created`, `Page` (`Page::cut` cuts it out of a list in memory), `NoContent`, and errors as RFC 9457
   problem details with `Problem`.
 - `ETag`, `304` and `412`, a request id, safe default headers.
-- `Middleware`, `Cors` and `Throttle`; the client address behind `TRUSTED_PROXIES`.
+- `App::layer` and `Router::layer` take any layer of tower; `cors` and `Throttle` are two; the client address behind
+  `TRUSTED_PROXIES`.
 - `Config` from `.env` and the environment; `Api::run` with timeouts and a graceful stop; logs through `tracing`.
 - `Cache`: JSON values kept for a while in the files of `CACHE_PATH`, with `remember`; `Api::run` prunes it every 15
   minutes. An `io::Error` answers `500`.
@@ -25,7 +26,6 @@ All notable changes to this project are documented in this file. The format foll
   seconds. `Router::require_session` answers `401` without `Authorization: Bearer <token>`, and the handler takes a
   `Session<T>`. With `SESSION_COOKIE=true`, a browser sends the cookie `__Host-orbel_session` instead, with
   `X-CSRF-Token` on a request that changes something. They replace `Token` and `Bearer`.
-- `Reply::with_header` adds a header to any answer, such as `Set-Cookie`.
 - An OpenAPI 3.1 document written from the types of the handlers: `Api::openapi`, and `GET /openapi.json` in debug. The
   JSON of an answer derives `schemars::JsonSchema`; `APP_NAME` and `APP_VERSION` name the API, `Router::summary` says what a
   route does.

@@ -14,18 +14,18 @@
 //! ```
 
 use std::error::Error;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{Ipv4Addr, SocketAddr};
 
-use bytes::Bytes;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::ConnectInfo;
 use http::header::{CONTENT_TYPE, HOST, HeaderMap, HeaderName, HeaderValue};
 use http::{Method, Request, StatusCode};
-use http_body_util::Full;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tower::ServiceExt;
 
 use crate::api::Api;
-use crate::reply::Response;
 
 /// A client of the API at 127.0.0.1.
 #[derive(Debug, Clone)]
@@ -36,7 +36,7 @@ pub struct Client {
 
 /// What the API answered.
 #[derive(Debug, Clone)]
-pub struct Answer(Response);
+pub struct Answer(http::Response<Bytes>);
 
 impl Client {
     /// A client of `api`, which sends the header `Host: localhost`.
@@ -107,12 +107,14 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// None today: the result lets a test write `client.send(...).await?` as for the other methods.
+    /// When the body of the answer is a stream that fails.
     pub async fn send(&self, mut request: Request<Bytes>) -> Result<Answer, Box<dyn Error>> {
         let own = std::mem::replace(request.headers_mut(), self.headers.clone());
         request.headers_mut().extend(own);
+        request.extensions_mut().get_or_insert(ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))));
+        let (head, body) = self.api.clone().into_service().oneshot(request.map(Body::from)).await?.into_parts();
 
-        Ok(Answer(self.api.handle(request.map(Full::new), IpAddr::from(Ipv4Addr::LOCALHOST)).await))
+        Ok(Answer(http::Response::from_parts(head, to_bytes(body, usize::MAX).await?)))
     }
 }
 

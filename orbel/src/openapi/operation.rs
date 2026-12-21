@@ -1,42 +1,37 @@
 use std::borrow::Cow;
-use std::collections::VecDeque;
 
 use http::StatusCode;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde_json::{Map, Value, json};
 
 /// The description of one route in the `OpenAPI` document, which the extractors and the answer of its handler fill in.
-///
-/// ```
-/// use orbel::openapi::Operation;
-/// use orbel::{FromRequest, Request, Result};
-/// use serde_json::json;
-///
-/// struct Language(Option<String>);
-///
-/// impl FromRequest for Language {
-///     async fn from_request(request: &mut Request) -> Result<Self> {
-///         Ok(Self(request.header("accept-language").map(str::to_owned)))
-///     }
-///
-///     fn describe(operation: &mut Operation<'_>) {
-///         operation.parameter(json!({ "name": "Accept-Language", "in": "header", "schema": { "type": "string" } }));
-///     }
-/// }
-/// ```
 #[derive(Debug)]
 pub struct Operation<'document> {
     schemas: &'document mut SchemaGenerator,
-    /// The schemas of the parameters of the path, in the order of the handler.
-    path: VecDeque<Value>,
+    path: PathParameters,
     parameters: Vec<Value>,
     responses: Map<String, Value>,
     members: Map<String, Value>,
 }
 
+/// The schemas of the parameters of the path, as the type inside [`Path`](crate::Path) gives them.
+#[derive(Debug)]
+enum PathParameters {
+    /// Of a tuple or of a single value, in the order of the path.
+    Ordered(Vec<Value>),
+    /// Of a struct, by the names of its fields.
+    Named(Map<String, Value>),
+}
+
 impl<'document> Operation<'document> {
     pub(super) fn new(schemas: &'document mut SchemaGenerator) -> Self {
-        Self { schemas, path: VecDeque::new(), parameters: Vec::new(), responses: Map::new(), members: Map::new() }
+        Self {
+            schemas,
+            path: PathParameters::Ordered(Vec::new()),
+            parameters: Vec::new(),
+            responses: Map::new(),
+            members: Map::new(),
+        }
     }
 
     /// The JSON Schema of a type: a reference to the components of the document when the type has a name.
@@ -75,9 +70,11 @@ impl<'document> Operation<'document> {
         self.refusal(StatusCode::UNAUTHORIZED);
     }
 
-    /// Adds the schema of the next parameter of the path, whose name the route knows.
-    pub(crate) fn path_parameter(&mut self, schema: Value) {
-        self.path.push_back(schema);
+    /// Sets the parameters of the path: the fields of a struct, the values of a tuple, or a single value.
+    pub(crate) fn path_parameters<T: JsonSchema>(&mut self) {
+        let several = PathParameters::several(&T::json_schema(self.schemas).to_value());
+
+        self.path = several.unwrap_or_else(|| PathParameters::Ordered(vec![self.schema::<T>()]));
     }
 
     /// Sets the schema of the JSON body, which may be missing when it has no required field.
@@ -88,21 +85,56 @@ impl<'document> Operation<'document> {
         self.members.insert(String::from("requestBody"), body);
     }
 
-    /// The Operation Object, with the names of the parameters of the path.
-    pub(super) fn finish<'name>(mut self, names: impl Iterator<Item = &'name str>) -> Map<String, Value> {
-        let path = names.zip(self.path.drain(..)).map(|(name, schema)| in_path(name, &schema));
-        let parameters: Vec<Value> = path.chain(self.parameters.drain(..)).collect();
+    /// The Operation Object, with the names of the parameters of the path; `None` when the handler does not take them.
+    pub(super) fn finish(mut self, names: &[&str]) -> Option<Map<String, Value>> {
+        let mut parameters = self.path.named(names)?;
+        parameters.append(&mut self.parameters);
         let failure = self.problem("Any other error");
         self.responses.insert(String::from("default"), failure);
         self.members.insert(String::from("parameters"), parameters.into());
         self.members.insert(String::from("responses"), self.responses.into());
-        self.members
+
+        Some(self.members)
     }
 
     fn problem(&mut self, description: &str) -> Value {
         let schema = self.schema::<ProblemDetails>();
 
         json!({ "description": description, "content": { "application/problem+json": { "schema": schema } } })
+    }
+}
+
+impl PathParameters {
+    /// The parameters that a tuple or a struct of this schema holds, `None` for a single value.
+    fn several(schema: &Value) -> Option<Self> {
+        let values = schema.get("prefixItems").and_then(Value::as_array).cloned().map(Self::Ordered);
+        let fields = || schema.get("properties").and_then(Value::as_object).cloned().map(Self::Named);
+
+        values.or_else(fields)
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Ordered(schemas) => schemas.len(),
+            Self::Named(fields) => fields.len(),
+        }
+    }
+
+    /// The parameters of a path that has these names, `None` when it has others.
+    fn named(&self, names: &[&str]) -> Option<Vec<Value>> {
+        if names.len() != self.len() {
+            return None;
+        }
+
+        names.iter().enumerate().map(|(place, name)| Some(in_path(name, self.schema(place, name)?))).collect()
+    }
+
+    /// The schema of the parameter at a place of the path.
+    fn schema(&self, place: usize, name: &str) -> Option<&Value> {
+        match self {
+            Self::Ordered(schemas) => schemas.get(place),
+            Self::Named(fields) => fields.get(name),
+        }
     }
 }
 

@@ -1,7 +1,8 @@
 # Orbel for Rust
 
 The core of Orbel, a micro-framework for JSON APIs, in Rust. Orbel also exists in PHP and Go; every core speaks the
-same HTTP contract and keeps the idioms of its language.
+same HTTP contract and keeps the idioms of its language. In Rust, it stands on [Axum](https://github.com/tokio-rs/axum)
+and [tower](https://github.com/tower-rs/tower): a handler is one of Axum, a middleware is a layer of tower.
 
 Version 0.x is under development: the API may change, and the crate is not published on crates.io yet. Start a project
 from the skeleton, [orbelhq/rust](https://github.com/orbelhq/rust).
@@ -20,10 +21,15 @@ pub struct CreateUser {
 }
 ```
 
-A handler is an async function. It receives the state of its router, then what it reads from the request:
+A handler is one of Axum: an async function of up to four extractors. `State` gives it the state of its router, and what
+reads the body comes last:
 
 ```rust
-async fn create(users: Users, target: Target, Body(input): Body<CreateUser>) -> Result<Created<UserResponse>> {
+async fn create(
+    State(users): State<Users>,
+    target: Target,
+    Json(input): Json<CreateUser>,
+) -> Result<Created<UserResponse>> {
     let user = users.create(input).map_err(refusal)?;
 
     Ok(Created::new(target.member(user.id), user.into()))
@@ -33,9 +39,9 @@ async fn create(users: Users, target: Target, Body(input): Body<CreateUser>) -> 
 A route is one line, and each version has its own:
 
 ```rust
-let users = Router::new(users).get("/users", list).post("/users", create).get("/users/{id}", show);
+let users = Router::new().get("/users", list).post("/users", create).get("/users/{id}", show).with_state(users);
 let api = App::new(Config::load(Path::new(".env"))?)
-    .middleware(Throttle::new(60, Duration::from_secs(60)))
+    .layer(Throttle::new(60, Duration::from_secs(60)))
     .version(1, users)
     .build()?;
 
@@ -53,7 +59,7 @@ a `Precondition` answers `412` when the client changes a version that it has not
 | Routing | Versions by path or `Accept-Version`, nested routers, `405` with `Allow`, `HEAD`, `OPTIONS`; a wrong route stops the start |
 | Input | JSON bodies up to 1 MB and query strings, read into your types, `Patch<T>` for a field that can be cleared |
 | Answers | `Resource`, `Created`, `Page`, `NoContent`, `ETag` and `304`, safe headers by default |
-| Middlewares | Your own, `Cors`, and `Throttle` with the client behind `TRUSTED_PROXIES` |
+| Middlewares | Any layer of tower, your own with `axum::middleware::from_fn`, `cors`, and `Throttle` with the client behind `TRUSTED_PROXIES` |
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
 | MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP |
 | Cache | JSON values in `storage/cache`, shared by every process of the API: `get`, `set`, `remember` |

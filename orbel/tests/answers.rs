@@ -3,10 +3,11 @@
 use std::error::Error;
 use std::panic::resume_unwind;
 
+use orbel::axum::response::{IntoResponse, Response};
 use orbel::testing::{Answer, Client};
 use orbel::{
-    App, Config, Created, NoContent, Page, Paging, Path, Precondition, Problem, Reply, Resource, Response, Result,
-    Router, StatusCode, Target, header,
+    App, Config, Created, NoContent, Page, Paging, Path, Precondition, Problem, Resource, Result, Router, StatusCode,
+    Target, header,
 };
 use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
@@ -24,52 +25,50 @@ impl Serialize for Unwritable {
     }
 }
 
-async fn show((): ()) -> Result<Resource<&'static str>> {
+async fn show() -> Result<Resource<&'static str>> {
     Ok(Resource("Ada"))
 }
 
-async fn create((): (), target: Target) -> Result<Created<&'static str>> {
+async fn create(target: Target) -> Result<Created<&'static str>> {
     Ok(Created::new(target.member("ada l/1"), "Ada"))
 }
 
-async fn misplaced((): ()) -> Result<Created<&'static str>> {
+async fn misplaced() -> Result<Created<&'static str>> {
     Ok(Created::new(String::from("\n"), "Ada"))
 }
 
-async fn change((): (), precondition: Precondition) -> Result<NoContent> {
+async fn change(precondition: Precondition) -> Result<NoContent> {
     precondition.check(&"Ada").map(|()| NoContent)
 }
 
-async fn list((): ()) -> Result<Page<String>> {
+async fn list() -> Result<Page<String>> {
     Ok(Page::new(vec![1, 2], Paging::default().meta(0)).map(|number| format!("n{number}")))
 }
 
-async fn signed_in((): ()) -> Result<Response> {
-    let mut response = Resource("token").reply()?;
-    response.headers_mut().insert(header::SET_COOKIE, header::HeaderValue::from_static("session=1"));
-    Ok(response)
+async fn signed_in() -> Response {
+    ([(header::SET_COOKIE, "session=1")], Resource("token")).into_response()
 }
 
-async fn unwritable((): ()) -> Result<Resource<Unwritable>> {
+async fn unwritable() -> Result<Resource<Unwritable>> {
     Ok(Resource(Unwritable))
 }
 
-async fn conflict((): ()) -> Result<NoContent> {
+async fn conflict() -> Result<NoContent> {
     let problem = Problem::new(StatusCode::CONFLICT, "Already published.").with_extension("field", "slug");
 
     Err(problem.with_extension("status", 200).with_header(header::RETRY_AFTER, 60.into()))
 }
 
-async fn refused((): ()) -> Result<NoContent> {
+async fn refused() -> Result<NoContent> {
     Err(Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."))
 }
 
-async fn odd((): ()) -> Result<NoContent> {
+async fn odd() -> Result<NoContent> {
     Err(Problem::new(StatusCode::from_u16(599).map_err(Problem::internal)?, "Odd."))
 }
 
 /// Unwinds as a bug in a handler does, with a payload of each kind.
-async fn panicking((): (), Path(kind): Path<String>) -> Result<NoContent> {
+async fn panicking(Path(kind): Path<String>) -> Result<NoContent> {
     match kind.as_str() {
         "text" => resume_unwind(Box::new("broken")),
         "string" => resume_unwind(Box::new(kind)),
@@ -78,15 +77,12 @@ async fn panicking((): (), Path(kind): Path<String>) -> Result<NoContent> {
 }
 
 fn client(debug: bool) -> std::result::Result<Client, orbel::RouteError> {
-    let users = Router::new(()).get("/user", show).post("/user", create).patch("/user", change).get("/users", list);
-    let errors = Router::new(()).get("/unwritable", unwritable).get("/conflict", conflict).get("/refused", refused);
-    let rest = Router::new(())
-        .get("/session", signed_in)
-        .get("/misplaced", misplaced)
-        .get("/odd", odd)
-        .get("/created", create);
+    let users = Router::new().get("/user", show).post("/user", create).patch("/user", change).get("/users", list);
+    let errors = Router::new().get("/unwritable", unwritable).get("/conflict", conflict).get("/refused", refused);
+    let rest =
+        Router::new().get("/session", signed_in).get("/misplaced", misplaced).get("/odd", odd).get("/created", create);
     let config = Config { debug, ..Config::default() };
-    let router = users.merge(errors).merge(rest).merge(Router::new(()).get("/panics/{kind}", panicking));
+    let router = users.merge(errors).merge(rest).merge(Router::new().get("/panics/{kind}", panicking));
 
     App::new(config).version(1, router).build().map(Client::new)
 }
@@ -131,7 +127,7 @@ async fn sets_safe_headers_on_every_answer() -> Test {
         assert_eq!(answer.header("x-content-type-options"), Some("nosniff"));
         assert_eq!(answer.header("content-security-policy"), Some("default-src 'none'; frame-ancestors 'none'"));
         assert_eq!(answer.header("referrer-policy"), Some("no-referrer"));
-        assert!(answer.header("x-request-id").is_some_and(|id| id.parse::<u64>().is_ok()));
+        assert!(answer.header("x-request-id").is_some_and(|id| id.len() == 36));
     }
 
     Ok(())

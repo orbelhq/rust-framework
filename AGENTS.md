@@ -94,24 +94,27 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 
 | File of `orbel/src/` | Holds |
 | --- | --- |
-| `app.rs`, `api.rs` | `App`, which declares the versions and the middlewares; `Api`, which answers a request |
-| `server.rs` | `Api::run` and `Api::serve`: HTTP/1.1 with timeouts and a graceful stop |
-| `router.rs`, `router/tree.rs`, `path.rs` | `Router<S>` with the state of a domain, the tree of its routes, `Accept-Version` |
-| `handler.rs`, `extract.rs` | `Handler` for async functions of up to three extractors: `Path`, `Query`, `Body`, `Paging`, `Target` |
+| `app.rs`, `api.rs` | `App`, which declares the versions and the middlewares; `Api`, the whole as one service of tower |
+| `server.rs` | `Api::run` and `Api::serve`: `axum-server` with the timeouts that `axum::serve` cannot set, and a graceful stop |
+| `router.rs`, `router/paths.rs`, `version.rs` | `Router<S>`: the routes of Axum with what describes them, the check of their paths, `Accept-Version` |
+| `handler.rs`, `extract.rs` | What describes a handler of Axum of up to four extractors; `Path`, `Query`, `Json`, `Paging`, `Target`, whose rejections are a `Problem` |
 | `input.rs` | `Input`, its types of fields (`Field`), their rules (`Rule`) and presence (`T`, `Option<T>`, `Patch<T>`) |
 | `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |
-| `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the headers of every answer and the request id |
-| `middleware.rs` | `Middleware` and `Next`, `Cors`, `Throttle`, localhost only in debug |
-| `config.rs`, `proxy.rs` | `Config` from `.env` and the environment; the client behind the trusted proxies |
-| `openapi.rs` | `Operation`, which `FromRequest::describe` and `Reply::describe` fill in, and the document of the routes |
+| `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the layers of tower-http around every request: id, log, headers |
+| `middleware.rs` | `cors` on tower-http, `Throttle`, localhost only in debug |
+| `config.rs`, `client.rs` | `Config` from `.env` and the environment; `ClientIp`, behind the trusted proxies |
+| `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes |
 | `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
 | `cache.rs` | `Cache`: one file for each key, written apart then renamed |
 | `session.rs`, `token.rs` | `Sessions` in the cache, `Session<T>` as an argument of a handler, the guard of `Router::require_session`; the application keeps its own users and passwords |
 | `database.rs` (feature `sqlx`) | The answer to an error of sqlx; the application owns its pool, its queries and its migrations |
 | `testing.rs` | `Client`: requests without a server |
 
-A request goes through: request id and log span, `GET /health`, the middlewares of the app, the version, the tree of
-routes, the middlewares of the route, its extractors in order, the handler, the `ETag`, the default headers.
+A request goes through: request id and log span, `GET /health`, the client address, the version, the layers of the app,
+the router of Axum, the layers of the route, its extractors in order, the handler, the `ETag`, the default headers.
+
+- HTTP belongs to Axum, tower and tower-http: use what they bring before you write a part of it, and never a trait of
+  Orbel where they have one.
 
 - A mistake in the declaration of a route is a `RouteError` of `App::build`, at start, never an error of a request.
 - What an extractor reads or an answer holds, its `describe` says in the OpenAPI document: change both together.

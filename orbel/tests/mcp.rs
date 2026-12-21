@@ -3,12 +3,16 @@
 use std::error::Error;
 
 use http::Request;
+use orbel::axum::extract::Request as Incoming;
+use orbel::axum::middleware::{Next, from_fn};
+use orbel::axum::response::Response;
 use orbel::testing::{Answer, Client};
 use orbel::{
-    App, Body, Config, Created, Input, Middleware, Next, NoContent, Page, Paging, Path, Problem, Query, Resource,
-    Response, Result, Router, StatusCode, Target,
+    App, Config, Created, Input, Json, NoContent, Page, Paging, Path, Problem, Query, Resource, Result, Router,
+    StatusCode, Target,
 };
 use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 type Test = std::result::Result<(), Box<dyn Error>>;
@@ -30,56 +34,44 @@ struct WriteNote {
 }
 
 /// A key with a schema of its own, which the document keeps in its components.
-#[derive(Debug, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct Key(String);
 
-impl std::str::FromStr for Key {
-    type Err = std::convert::Infallible;
-
-    fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
-        Ok(Self(text.to_owned()))
-    }
-}
-
-async fn list((): (), Query(query): Query<ListNotes>, paging: Paging) -> Result<Page<String>> {
+async fn list(Query(query): Query<ListNotes>, paging: Paging) -> Result<Page<String>> {
     Ok(Page::cut(query.tag.unwrap_or_default(), paging))
 }
 
-async fn create((): (), target: Target, Body(input): Body<WriteNote>) -> Result<Created<String>> {
+async fn create(target: Target, Json(input): Json<WriteNote>) -> Result<Created<String>> {
     Ok(Created::new(target.member(1), input.text))
 }
 
-async fn show((): (), Path(Key(key)): Path<Key>) -> Result<Resource<String>> {
+async fn show(Path(Key(key)): Path<Key>) -> Result<Resource<String>> {
     Ok(Resource(key))
 }
 
-async fn remove((): (), Path(_): Path<u64>) -> Result<NoContent> {
+async fn remove(Path(_): Path<u64>) -> Result<NoContent> {
     Ok(NoContent)
 }
 
-async fn latest((): ()) -> Result<Resource<&'static str>> {
+async fn latest() -> Result<Resource<&'static str>> {
     Ok(Resource("latest"))
 }
 
 /// Closes a path, whatever leads to it.
-struct Closed(&'static str);
-
-impl Middleware for Closed {
-    async fn handle(&self, request: orbel::Request, next: Next<'_>) -> Result<Response> {
-        if request.path() == self.0 {
-            return Err(Problem::new(StatusCode::FORBIDDEN, "Closed."));
-        }
-
-        Ok(next.run(request).await)
+async fn closed(request: Incoming, next: Next) -> Result<Response> {
+    if request.uri().path() == "/v1/notes/9" {
+        return Err(Problem::new(StatusCode::FORBIDDEN, "Closed."));
     }
+
+    Ok(next.run(request).await)
 }
 
 fn client() -> std::result::Result<Client, orbel::RouteError> {
-    let notes = Router::new(())
-        .get("", list)
+    let notes = Router::new()
+        .get("/", list)
         .summary("List the notes")
         .mcp()
-        .post("", create)
+        .post("/", create)
         .summary("Write a note")
         .mcp()
         .get("/{key}", show)
@@ -90,9 +82,9 @@ fn client() -> std::result::Result<Client, orbel::RouteError> {
         .mcp()
         .get("/latest", latest);
     let config = Config { name: "Notes".into(), version: "1.2.3".into(), ..Config::default() };
-    let app = App::new(config).middleware(Closed("/v1/notes/9"));
+    let app = App::new(config).layer(from_fn(closed));
 
-    app.version(1, Router::new(()).nest("/notes", notes)).build().map(Client::new)
+    app.version(1, Router::new().nest("/notes", notes)).build().map(Client::new)
 }
 
 /// Sends a message as a client of the current version does.

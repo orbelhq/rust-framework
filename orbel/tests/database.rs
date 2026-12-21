@@ -9,16 +9,16 @@ use serde_json::Value;
 
 type Test = std::result::Result<(), Box<dyn Error>>;
 
-async fn busy((): ()) -> Result<NoContent> {
+async fn busy() -> Result<NoContent> {
     Err(sqlx::Error::PoolTimedOut)?
 }
 
-async fn broken((): ()) -> Result<NoContent> {
+async fn broken() -> Result<NoContent> {
     Err(sqlx::Error::Protocol(String::from("secret detail")))?
 }
 
 async fn answer(path: &str) -> std::result::Result<Answer, Box<dyn Error>> {
-    let routes = Router::new(()).get("/busy", busy).get("/broken", broken);
+    let routes = Router::new().get("/busy", busy).get("/broken", broken);
 
     Client::new(App::new(Config::default()).routes(routes).build()?).get(path).await
 }

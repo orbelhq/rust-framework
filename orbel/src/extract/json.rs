@@ -1,38 +1,38 @@
 use std::time::Duration;
 
-use bytes::Bytes;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{FromRequest, Request};
 use http::StatusCode;
 use http::header::CONTENT_TYPE;
-use http_body_util::{BodyExt, Collected, LengthLimitError, Limited};
 use serde_json::{Map, Value};
 use tokio::time::timeout;
 
-use super::FromRequest;
-use crate::handler::BoxFuture;
 use crate::input::{Fields, Input, Shape};
-use crate::openapi::Operation;
+use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
 use crate::reply::Result;
-use crate::request::{BoxError, Incoming, Request};
 
-/// The largest body read, 1 MB.
-const MAX_BYTES: usize = 1 << 20;
 /// How long a client may take to send its body.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The validated JSON body.
+/// The validated JSON body: the last argument of a handler, as Axum asks of what reads the body.
 ///
-/// An unreadable body answers `400`, one that is not JSON `415`, one over 1 MB `413`, one
-/// that takes more than 30 seconds `408`, and a wrong field `422` with every error. A request without a body is an
-/// empty object.
+/// An unreadable body answers `400`, one that is not JSON `415`, one over 1 MB `413`, one that takes more than 30
+/// seconds `408`, and a wrong field `422` with every error. A request without a body is an empty object. The layer
+/// [`DefaultBodyLimit`](axum::extract::DefaultBodyLimit) of Axum gives a route another limit than 1 MB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Body<T>(pub T);
+pub struct Json<T>(pub T);
 
-impl<T: Input + Send> FromRequest for Body<T> {
-    async fn from_request(request: &mut Request) -> Result<Self> {
+impl<T: Input, S: Send + Sync> FromRequest<S> for Json<T> {
+    type Rejection = Problem;
+
+    async fn from_request(request: Request, _: &S) -> Result<Self> {
         Fields::from_json(read_object(request).await?).read().map(Self)
     }
+}
 
+impl<T: Input> Describe for Json<T> {
     fn describe(operation: &mut Operation<'_>) {
         operation.body(&Shape::of::<T>().into_body());
         operation.refusal(StatusCode::UNPROCESSABLE_ENTITY);
@@ -40,36 +40,29 @@ impl<T: Input + Send> FromRequest for Body<T> {
 }
 
 /// The object of the JSON body, empty without a body.
-pub(crate) async fn read_object(request: &mut Request) -> Result<Map<String, Value>> {
-    let media = request.header(CONTENT_TYPE.as_str()).map(essence);
+pub(crate) async fn read_object(request: Request) -> Result<Map<String, Value>> {
+    let declared = request.headers().get(CONTENT_TYPE).map(|media| essence(media.to_str().unwrap_or_default()));
 
     // A declared type that is not JSON is refused even without a body: a form of another site always declares one.
-    if media.as_deref().is_some_and(|media| !is_json(media)) {
+    if declared.as_deref().is_some_and(|media| !is_json(media)) {
         return Err(unsupported_media());
     }
 
-    let content = read(request.take_body()).await?;
-
-    object(&content, media.is_some())
+    object(&read(request).await?, declared.is_some())
 }
 
-async fn read(body: Incoming) -> Result<Bytes> {
+async fn read(request: Request) -> Result<Bytes> {
     let late = |_| Problem::new(StatusCode::REQUEST_TIMEOUT, "The request body took too long to arrive.");
 
-    timeout(READ_TIMEOUT, limited(body)).await.map_err(late)?.map(Collected::to_bytes).map_err(unreadable)
+    timeout(READ_TIMEOUT, Bytes::from_request(request, &())).await.map_err(late)?.map_err(unreadable)
 }
 
-/// The body, or an error beyond the most bytes read.
-fn limited(body: Incoming) -> BoxFuture<'static, std::result::Result<Collected<Bytes>, BoxError>> {
-    Box::pin(Limited::new(body, MAX_BYTES).collect())
-}
-
-fn unreadable(error: BoxError) -> Problem {
-    if error.is::<LengthLimitError>() {
-        return Problem::new(StatusCode::PAYLOAD_TOO_LARGE, "The request body is larger than 1 MB.");
+fn unreadable(rejection: BytesRejection) -> Problem {
+    if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        return Problem::new(StatusCode::PAYLOAD_TOO_LARGE, "The request body is too large.");
     }
 
-    Problem::new(StatusCode::BAD_REQUEST, "The request body could not be read.").with_cause(error)
+    Problem::new(StatusCode::BAD_REQUEST, "The request body could not be read.").with_cause(rejection)
 }
 
 /// The object of a JSON body, empty without a body. `declared` tells whether the client said that it is JSON.

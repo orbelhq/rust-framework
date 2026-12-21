@@ -14,6 +14,8 @@ authors = ["Orbel contributors"]
 [workspace.dependencies]
 orbel-check = { path = "orbel-check" }
 orbel-macros = { path = "orbel-macros", version = "0.1.0" }
+axum = { version = "0.8.9", default-features = false, features = ["json", "tokio"] }
+axum-server = { version = "0.9.2", default-features = false }
 base64 = "0.22.1"
 bytes = "1.12.2"
 dotenvy = "0.15.7"
@@ -22,10 +24,8 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 getrandom = { version = "0.4.4", features = ["std"] }
 hmac = "0.13.0"
 http = "1.6.0"
-http-body-util = "0.1.5"
-hyper = { version = "1.13.1", features = ["http1", "server"] }
-hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "tokio"] }
 ipnet = "2.12.3"
+matchit = "0.8.4"
 percent-encoding = "2.3.2"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 quote = "1.0.47"
@@ -38,6 +38,8 @@ syn = { version = "3.0.10", features = ["full", "visit", "parsing", "printing"] 
 tempfile = "3.27.0"
 tokio = { version = "1.55.0", features = ["macros", "net", "rt", "signal", "time"] }
 toml = "1.2.3"
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["catch-panic", "cors", "normalize-path", "request-id", "set-header", "trace"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt"] }
 

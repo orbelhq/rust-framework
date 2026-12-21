@@ -96,15 +96,15 @@ impl Sessions {
     /// `SESSION_COOKIE=true`:
     ///
     /// ```
-    /// use orbel::header::SET_COOKIE;
-    /// use orbel::{NoContent, Reply, Result, Sessions};
+    /// use orbel::header::{HeaderName, SET_COOKIE};
+    /// use orbel::{NoContent, Result, Router, Sessions, State};
     ///
-    /// async fn sign_in(sessions: Sessions) -> Result<impl Reply> {
+    /// async fn sign_in(State(sessions): State<Sessions>) -> Result<([(HeaderName, String); 1], NoContent)> {
     ///     let session = sessions.start(String::from("Ada")).await?;
     ///
-    ///     Ok(NoContent.with_header(SET_COOKIE, sessions.cookie(&session)))
+    ///     Ok(([(SET_COOKIE, sessions.cookie(&session))], NoContent))
     /// }
-    /// # let router = orbel::Router::new(Sessions::new(&orbel::Config::default())).post("/sessions", sign_in);
+    /// # let router: Router = Router::new().post("/", sign_in).with_state(Sessions::new(&orbel::Config::default()));
     /// ```
     #[must_use]
     pub fn cookie<T>(&self, session: &Session<T>) -> String {

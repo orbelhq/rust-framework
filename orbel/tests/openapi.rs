@@ -1,12 +1,16 @@
 //! The document of an API, written from the types of its handlers.
 
+use std::convert::Infallible;
 use std::error::Error;
 
-use orbel::openapi::Operation;
+use orbel::axum::extract::FromRequestParts;
+use orbel::axum::http::request::Parts;
+use orbel::axum::response::{IntoResponse, Response};
+use orbel::openapi::{Describe, Operation};
 use orbel::testing::Client;
 use orbel::{
-    Api, App, Body, Choice, Config, Created, FromRequest, Input, NoContent, Page, Paging, Patch, Path, Precondition,
-    Query, Reply, Request, Resource, Response, Result, Router, StatusCode, Target,
+    Api, App, Choice, Config, Created, Input, Json, NoContent, Page, Paging, Patch, Path, Precondition, Query,
+    Resource, Result, Router, StatusCode, Target,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -68,11 +72,15 @@ struct TicketResponse {
 /// An extractor that asks for a header.
 struct Shop;
 
-impl FromRequest for Shop {
-    async fn from_request(_: &mut Request) -> Result<Self> {
+impl<S: Sync> FromRequestParts<S> for Shop {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(_: &mut Parts, _: &S) -> std::result::Result<Self, Infallible> {
         Ok(Self)
     }
+}
 
+impl Describe for Shop {
     fn describe(operation: &mut Operation<'_>) {
         operation.parameter(json!({ "name": "X-Shop", "in": "header", "schema": { "type": "string" } }));
     }
@@ -82,37 +90,37 @@ const fn ticket(id: u64) -> TicketResponse {
     TicketResponse { id, seat: None }
 }
 
-async fn list((): (), Query(query): Query<ListTickets>, paging: Paging, _: Shop) -> Result<Page<TicketResponse>> {
+async fn list(Query(query): Query<ListTickets>, paging: Paging, _: Shop) -> Result<Page<TicketResponse>> {
     Ok(Page::cut(vec![ticket(query.name.map_or(0, |_| 1) + query.sort as u64)], paging))
 }
 
-async fn create((): (), target: Target, Body(input): Body<WriteTicket>) -> Result<Created<Value>> {
+async fn create(target: Target, Json(input): Json<WriteTicket>) -> Result<Created<Value>> {
     let numbers = (input.seats, input.rate, input.row, input.number, input.weight);
     let read = format!("{:?}", (input.email, input.site, input.kinds, input.paid, input.extra, numbers));
 
     Ok(Created::new(target.member(1), read.into()))
 }
 
-async fn show((): (), Path(id): Path<u64>) -> Result<Resource<TicketResponse>> {
+async fn show(Path(id): Path<u64>) -> Result<Resource<TicketResponse>> {
     Ok(Resource(ticket(id)))
 }
 
-async fn remove((): (), Path(_): Path<u64>, _: Precondition) -> Result<NoContent> {
+async fn remove(Path(_): Path<u64>, _: Precondition) -> Result<NoContent> {
     Ok(NoContent)
 }
 
-async fn raw((): (), Path(_): Path<String>) -> Result<Response> {
-    NoContent.reply()
+async fn raw(Path(_): Path<String>) -> Response {
+    NoContent.into_response()
 }
 
 fn api(debug: bool) -> std::result::Result<Api, orbel::RouteError> {
     let tickets =
-        Router::new(()).get("", list).post("", create).get("/{id}", show).require_session().delete("/{id}", remove);
-    let routes = Router::new(()).nest("/tickets", tickets);
+        Router::new().get("/", list).post("/", create).get("/{id}", show).require_session().delete("/{id}", remove);
+    let routes = Router::new().nest("/tickets", tickets);
 
     App::new(Config { name: "Tickets".into(), version: "2.1.0".into(), debug, ..Config::default() })
         .version(1, routes)
-        .routes(Router::new(()).get("/{file}/raw", raw))
+        .routes(Router::new().get("/{file}/raw", raw))
         .build()
 }
 

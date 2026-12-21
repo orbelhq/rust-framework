@@ -1,13 +1,15 @@
+use axum::extract::Request;
 use http::Method;
-use http::header::{COOKIE as COOKIES, HeaderMap};
+use http::header::{AUTHORIZATION, COOKIE as COOKIES, HeaderMap, HeaderName};
 
 use super::Session;
-use crate::request::Request;
 use crate::token::sha256;
 
 /// The session cookie. The `__Host-` prefix binds it to this host, over HTTPS and on every path: no subdomain can set
 /// it.
 pub(super) const COOKIE: &str = "__Host-orbel_session";
+
+const CSRF_TOKEN: HeaderName = HeaderName::from_static("x-csrf-token");
 
 /// The methods that change nothing: a request of the cookie needs no CSRF token.
 const SAFE: [Method; 3] = [Method::GET, Method::HEAD, Method::OPTIONS];
@@ -24,7 +26,7 @@ pub(crate) struct Claim {
 impl Claim {
     /// The bearer token of the request.
     pub(super) fn bearer(request: &Request) -> Option<Self> {
-        let token = request.header("authorization").and_then(bearer_token)?;
+        let token = header(request, &AUTHORIZATION).and_then(bearer_token)?;
 
         Some(Self { token: token.to_owned(), csrf: None })
     }
@@ -32,7 +34,7 @@ impl Claim {
     /// The session cookie of the request.
     pub(super) fn cookie(request: &Request) -> Option<Self> {
         let token = cookie_token(request.headers())?;
-        let sent = request.header("x-csrf-token").unwrap_or_default();
+        let sent = header(request, &CSRF_TOKEN).unwrap_or_default();
         let changes = !SAFE.contains(request.method());
 
         Some(Self { token: token.to_owned(), csrf: changes.then(|| sent.to_owned()) })
@@ -43,6 +45,11 @@ impl Claim {
     pub(super) fn is_proven<T>(&self, session: &Session<T>) -> bool {
         self.csrf.as_deref().is_none_or(|sent| sha256(sent) == sha256(&session.csrf_token()))
     }
+}
+
+/// The first value of a header, when it is visible ASCII.
+fn header<'request>(request: &'request Request, name: &HeaderName) -> Option<&'request str> {
+    request.headers().get(name)?.to_str().ok()
 }
 
 /// The token after the scheme, whose case does not matter (RFC 9110).

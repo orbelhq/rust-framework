@@ -11,12 +11,12 @@ type Test = std::result::Result<(), Box<dyn Error>>;
 
 const CURRENT: &str = "2026-07-28";
 
-async fn latest((): ()) -> Result<Resource<&'static str>> {
+async fn latest() -> Result<Resource<&'static str>> {
     Ok(Resource("latest"))
 }
 
 fn client() -> std::result::Result<Client, orbel::RouteError> {
-    let routes = Router::new(()).get("/latest", latest).mcp();
+    let routes = Router::new().get("/latest", latest).mcp();
 
     App::new(Config { name: "Notes".into(), ..Config::default() }).routes(routes).build().map(Client::new)
 }
@@ -107,7 +107,7 @@ async fn refuses_the_page_of_another_site() -> Test {
 #[tokio::test]
 async fn needs_a_tool_to_answer() -> Test {
     let api =
-        App::new(Config::default()).routes(Router::new(()).summary("Nothing").mcp().get("/latest", latest)).build()?;
+        App::new(Config::default()).routes(Router::new().summary("Nothing").mcp().get("/latest", latest)).build()?;
 
     assert_eq!(Client::new(api).get("/mcp").await?.status(), StatusCode::NOT_FOUND);
     Ok(())
@@ -116,7 +116,7 @@ async fn needs_a_tool_to_answer() -> Test {
 #[test]
 fn names_each_tool_once() -> Test {
     let api = |path| {
-        App::new(Config::default()).routes(Router::new(()).get("/notes/latest", latest).mcp().get(path, latest).mcp())
+        App::new(Config::default()).routes(Router::new().get("/notes/latest", latest).mcp().get(path, latest).mcp())
     };
     let refused = api("/notes-latest").build().err().ok_or("built")?;
 

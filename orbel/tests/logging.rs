@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use orbel::testing::Client;
-use orbel::{App, Config, NoContent, Problem, Resource, Result, Router};
+use orbel::{App, Config, NoContent, Problem, Resource, Result, Router, State};
 use tracing_subscriber::fmt::MakeWriter;
 
 type Test = std::result::Result<(), Box<dyn Error>>;
@@ -38,11 +38,11 @@ impl Log {
     }
 }
 
-async fn show(state: &'static str) -> Result<Resource<&'static str>> {
+async fn show(State(state): State<&'static str>) -> Result<Resource<&'static str>> {
     Ok(Resource(state))
 }
 
-async fn fail(_: &'static str) -> Result<NoContent> {
+async fn fail() -> Result<NoContent> {
     Err(Problem::internal("disk full"))
 }
 
@@ -51,7 +51,7 @@ async fn log_of(path: &str) -> std::result::Result<String, Box<dyn Error>> {
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(tracing::Level::DEBUG);
     let _guard = tracing::subscriber::set_default(subscriber.with_writer(log.clone()).finish());
-    let router = Router::new("Ada").get("/user", show).get("/fail", fail);
+    let router = Router::new().get("/user", show).get("/fail", fail).with_state("Ada");
     let client = Client::new(App::new(Config::default()).routes(router).build()?);
     client.with_header("x-request-id".parse()?, "req-1".parse()?).get(path).await?;
 
