@@ -1,0 +1,3 @@
+#!/bin/sh
+# Installed by `cargo xtask hooks`. CI runs the same `cargo xtask check`: skipping this hook only moves the failure to CI.
+exec cargo xtask check

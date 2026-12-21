@@ -1,0 +1,82 @@
+fn complex(left: bool, right: bool) -> u8 {
+    if left && right {
+        return 1;
+    }
+    while left {
+        break;
+    }
+    0
+}
+
+fn guarded(code: Option<u16>) -> u8 {
+    match code {
+        Some(value) if value > 400 => 2,
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+fn looping(limit: u32) -> u32 {
+    let Some(start) = limit.checked_sub(1) else { return 0 };
+    for step in 0..start {
+        loop {
+            break;
+        }
+    }
+    start
+}
+
+fn crowded() -> u32 {
+    let first = 1;
+    let second = 2;
+    let third = 3;
+    let fourth = 4;
+    let fifth = 5;
+    let sixth = 6;
+    let seventh = 7;
+    let eighth = 8;
+    first + second + third + fourth + fifth + sixth + seventh + eighth
+}
+
+fn long() -> u32 {
+    let total = 0;
+    // 1
+    // 2
+    // 3
+    // 4
+    // 5
+    // 6
+    // 7
+    // 8
+    // 9
+    // 10
+    // 11
+    // 12
+    // 13
+    // 14
+    // 15
+    // 16
+    // 17
+    // 18
+    // 19
+    total
+}
+
+fn blocks() -> u32 {
+    let inner = { { 1 } };
+    let later = async { unsafe { 2 } };
+    let fixed = const { 3 };
+    let tried = try { 4 };
+    let closures = |left: u32| move |right: u32| left + right;
+    fn nested(depth: u32) -> u32 {
+        depth
+    }
+    inner
+}
+
+trait Shape {
+    fn measured(&self, width: u32) -> u32 {
+        if width > 1 { if width > 2 { return 2 } }
+        width
+    }
+}

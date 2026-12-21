@@ -1,0 +1,5 @@
+# Pinned by orbel-check: the strict rules refuse any other content.
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "llvm-tools", "rustfmt"]
+profile = "minimal"

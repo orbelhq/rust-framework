@@ -1,0 +1,44 @@
+use std::fmt::Display as DisplayHelper;
+
+mod utils {}
+
+struct UserData {
+    temp_value: u8,
+}
+
+enum Status {
+    FooBar,
+}
+
+union Bits {
+    tmp: u8,
+}
+
+trait Manager {
+    fn manager_of(&self) -> u8;
+}
+
+type Items = Vec<u8>;
+
+const MAX_ITEMS: usize = 1;
+
+static DATA: u8 = 0;
+
+fn data<Item, const BAZ: usize>(item: u8) -> u8 {
+    let helper = item;
+    let closure = |util: u8| util;
+    helper
+}
+
+impl UserData {
+    const ITEM_LIMIT: u8 = 1;
+    type Temp = u8;
+}
+
+impl Iterator for UserData {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        None
+    }
+}

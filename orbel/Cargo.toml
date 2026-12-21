@@ -1,0 +1,15 @@
+[package]
+name = "orbel"
+description = "A micro-framework for JSON APIs"
+keywords = ["api", "framework", "http", "json", "web"]
+categories = ["web-programming::http-server"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true

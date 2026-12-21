@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main, '[0-9]+.x']
+  pull_request:
+  # A new advisory fails the audit even when no code changed: the weekly run reports it.
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run; branch runs always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml names the Rust version and its components.
+      - name: Rust
+        run: rustup toolchain install
+
+      - name: Tools of the check
+        run: cargo install --locked cargo-audit@0.23.0 cargo-llvm-cov@0.9.4
+
+      # The same command as on a laptop and in the pre-push hook.
+      - name: cargo xtask check
+        run: cargo xtask check
+
+  single-commit:
+    name: Single commit
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The pull request holds exactly one commit
+        env:
+          COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          if [ "$COMMITS" -ne 1 ]; then
+            echo "::error::Squash this pull request into one commit (it has $COMMITS)."
+            exit 1
+          fi

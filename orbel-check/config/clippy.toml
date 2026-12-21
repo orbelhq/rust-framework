@@ -1,0 +1,4 @@
+# Pinned by orbel-check: the strict rules refuse any other content.
+too-many-lines-threshold = 20
+too-many-arguments-threshold = 4
+disallowed-names = ["data", "item", "items", "temp", "tmp", "helper", "helpers", "manager", "managers", "util", "utils", "foo", "bar", "baz"]

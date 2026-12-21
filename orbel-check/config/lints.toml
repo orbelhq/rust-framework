@@ -1,0 +1,33 @@
+# The [workspace.lints] table of Cargo.toml, pinned by orbel-check.
+[rust]
+missing_debug_implementations = "deny"
+missing_docs = "deny"
+unreachable_pub = "deny"
+unsafe_code = "forbid"
+unused = { level = "deny", priority = -1 }
+unused_qualifications = "deny"
+
+[clippy]
+all = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+exit = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+let_underscore_must_use = "deny"
+mod_module_files = "deny"
+panic = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_used = "deny"
+# A duplicate deep in the dependency tree cannot be fixed by this repository.
+multiple_crate_versions = "allow"
+# Conflicts with the rustc lint unreachable_pub, which this table keeps.
+redundant_pub_crate = "allow"

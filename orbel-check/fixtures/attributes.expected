@@ -1,0 +1,8 @@
+1: the attribute `allow` is refused: fix the cause instead
+3: the attribute `expect` is refused: fix the cause instead
+6: the attribute `warn` is refused: fix the cause instead
+7: the attribute `path` is refused: fix the cause instead
+10: the attribute `allow` is refused: fix the cause instead
+14: the attribute `ignore` is refused: fix the cause instead
+17: `macro_rules!` is refused: the strict rules cannot read what it holds
+21: `include!` is refused: the strict rules cannot read what it holds

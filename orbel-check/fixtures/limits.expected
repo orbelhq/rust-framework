@@ -1,0 +1,9 @@
+1: `complex`: cyclomatic complexity 4 is over the limit of 3
+11: `guarded`: cyclomatic complexity 4 is over the limit of 3
+19: `looping`: cyclomatic complexity 4 is over the limit of 3
+19: `looping`: nesting depth 2 is over the limit of 1
+29: `crowded`: statements 9 is over the limit of 8
+41: `long`: lines 21 is over the limit of 20
+65: `blocks`: statements 12 is over the limit of 8
+65: `blocks`: nesting depth 2 is over the limit of 1
+78: `measured`: nesting depth 2 is over the limit of 1
