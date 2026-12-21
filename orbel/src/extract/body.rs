@@ -9,7 +9,8 @@ use tokio::time::timeout;
 
 use super::FromRequest;
 use crate::handler::BoxFuture;
-use crate::input::{Fields, Input};
+use crate::input::{Fields, Input, Shape};
+use crate::openapi::Operation;
 use crate::problem::Problem;
 use crate::reply::Result;
 use crate::request::{BoxError, Incoming, Request};
@@ -40,6 +41,11 @@ impl<T: Input + Send> FromRequest for Body<T> {
         let fields = object(&content, media.is_some())?;
 
         Fields::from_json(fields).read().map(Self)
+    }
+
+    fn describe(operation: &mut Operation<'_>) {
+        operation.body(&Shape::of::<T>().into_body());
+        operation.refusal(StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
 

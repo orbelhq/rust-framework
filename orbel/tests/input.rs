@@ -5,19 +5,20 @@ use std::error::Error;
 use orbel::input::Field;
 use orbel::testing::{Answer, Client};
 use orbel::{App, Body, Choice, Config, Input, Page, Paging, Patch, Query, Resource, Result, Router, StatusCode};
+use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 type Test = std::result::Result<(), Box<dyn Error>>;
 
-#[derive(Debug, Choice, Serialize)]
+#[derive(Debug, Choice, Serialize, JsonSchema)]
 enum Sort {
     #[choice("-id")]
     NewestFirst,
     Name,
 }
 
-#[derive(Debug, Input, Serialize)]
+#[derive(Debug, Input, Serialize, JsonSchema)]
 struct Everything {
     #[input(email, max = 20)]
     email: String,

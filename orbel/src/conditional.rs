@@ -2,9 +2,11 @@ use bytes::Bytes;
 use http::header::{CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MATCH, IF_NONE_MATCH};
 use http::{Method, StatusCode};
 use serde::Serialize;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::extract::FromRequest;
+use crate::openapi::Operation;
 use crate::problem::Problem;
 use crate::reply::{Response, Result, enveloped};
 use crate::request::Request;
@@ -55,6 +57,14 @@ impl FromRequest for Precondition {
         let headers = request.headers();
 
         Ok(Self { if_match: list(headers, &IF_MATCH), if_none_match: list(headers, &IF_NONE_MATCH) })
+    }
+
+    fn describe(operation: &mut Operation<'_>) {
+        for name in ["If-Match", "If-None-Match"] {
+            operation.parameter(json!({ "name": name, "in": "header", "schema": { "type": "string" } }));
+        }
+
+        operation.refusal(StatusCode::PRECONDITION_FAILED);
     }
 }
 

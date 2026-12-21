@@ -1,9 +1,12 @@
 use bytes::Bytes;
 use http::StatusCode;
 use http::header::{CONTENT_TYPE, HeaderValue, LOCATION};
+use schemars::JsonSchema;
 use serde::Serialize;
+use serde_json::{Value, json};
 
-use crate::page::Page;
+use crate::openapi::Operation;
+use crate::page::{Meta, Page};
 use crate::problem::Problem;
 
 /// The answer to a request: its status, its headers and its whole body.
@@ -20,6 +23,11 @@ pub trait Reply {
     ///
     /// A 500 when the value cannot be written as JSON.
     fn reply(self) -> Result<Response>;
+
+    /// Describes the answer for the `OpenAPI` document: a `200` of any body by default.
+    fn describe(operation: &mut Operation<'_>) {
+        operation.empty_answer(StatusCode::OK);
+    }
 }
 
 /// A `200` with the value in `{"data": ...}`.
@@ -65,29 +73,60 @@ impl Reply for NoContent {
 
         Ok(response)
     }
-}
 
-impl<T: Serialize> Reply for Resource<T> {
-    fn reply(self) -> Result<Response> {
-        enveloped(&self.0).map(json)
+    fn describe(operation: &mut Operation<'_>) {
+        operation.empty_answer(StatusCode::NO_CONTENT);
     }
 }
 
-impl<T: Serialize> Reply for Created<T> {
+impl<T: Serialize + JsonSchema> Reply for Resource<T> {
     fn reply(self) -> Result<Response> {
-        let mut response = enveloped(&self.resource).map(json)?;
+        json(&Envelope { resource: &self.0 })
+    }
+
+    fn describe(operation: &mut Operation<'_>) {
+        let schema = envelope(&operation.schema::<T>());
+
+        operation.answer(StatusCode::OK, &schema);
+    }
+}
+
+impl<T: Serialize + JsonSchema> Reply for Created<T> {
+    fn reply(self) -> Result<Response> {
+        let mut response = json(&Envelope { resource: &self.resource })?;
         let location = HeaderValue::try_from(self.location).map_err(Problem::internal)?;
         *response.status_mut() = StatusCode::CREATED;
         response.headers_mut().insert(LOCATION, location);
 
         Ok(response)
     }
+
+    fn describe(operation: &mut Operation<'_>) {
+        let schema = envelope(&operation.schema::<T>());
+
+        operation.answer(StatusCode::CREATED, &schema);
+    }
 }
 
-impl<T: Serialize> Reply for Page<T> {
+impl<T: Serialize + JsonSchema> Reply for Page<T> {
     fn reply(self) -> Result<Response> {
-        encoded(&self).map(json)
+        json(&self)
     }
+
+    fn describe(operation: &mut Operation<'_>) {
+        let (records, meta) = (operation.schema::<Vec<T>>(), operation.schema::<Meta>());
+        let properties = json!({ "data": records, "meta": meta });
+
+        operation.answer(
+            StatusCode::OK,
+            &json!({ "type": "object", "properties": properties, "required": ["data", "meta"] }),
+        );
+    }
+}
+
+/// The schema of `{"data": ...}`.
+fn envelope(resource: &Value) -> Value {
+    json!({ "type": "object", "properties": { "data": resource }, "required": ["data"] })
 }
 
 /// The JSON of a resource in its envelope, as a `GET` answers it.
@@ -99,8 +138,10 @@ fn encoded<T: Serialize>(body: &T) -> Result<Bytes> {
     serde_json::to_vec(body).map(Bytes::from).map_err(Problem::internal)
 }
 
-fn json(body: Bytes) -> Response {
-    let mut response = Response::new(body);
+/// A `200` with a value as JSON.
+pub(crate) fn json<T: Serialize>(body: &T) -> Result<Response> {
+    let mut response = Response::new(encoded(body)?);
     response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    response
+
+    Ok(response)
 }

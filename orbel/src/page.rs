@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::Serialize;
 
 /// The page that a list asks for, read from `?page=2&per_page=20`: page 1 of 20 records by default.
@@ -50,7 +51,7 @@ impl Default for Paging {
 }
 
 /// The position of a page in its list, answered as `meta`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Meta {
     /// The number of the page, from 1.
     pub page: u32,

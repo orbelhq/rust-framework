@@ -6,6 +6,7 @@ use http::header::{HeaderValue, WWW_AUTHENTICATE};
 use sha2::{Digest, Sha256};
 
 use crate::extract::FromRequest;
+use crate::openapi::Operation;
 use crate::problem::Problem;
 use crate::reply::Result;
 use crate::request::Request;
@@ -98,6 +99,10 @@ impl FromRequest for Bearer {
         let token = request.header("authorization").and_then(bearer_token).map(|text| Token(text.to_owned()));
 
         token.map(Self).ok_or_else(|| unauthorized("A bearer token is required.", HeaderValue::from_static("Bearer")))
+    }
+
+    fn describe(operation: &mut Operation<'_>) {
+        operation.secured();
     }
 }
 

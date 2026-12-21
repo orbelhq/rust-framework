@@ -1,0 +1,232 @@
+//! The document of an API, written from the types of its handlers.
+
+use std::error::Error;
+
+use orbel::openapi::Operation;
+use orbel::testing::Client;
+use orbel::{
+    Api, App, Bearer, Body, Choice, Config, Created, FromRequest, Input, NoContent, Page, Paging, Patch, Path,
+    Precondition, Query, Reply, Request, Resource, Response, Result, Router, StatusCode, Target,
+};
+use schemars::JsonSchema;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+type Test = std::result::Result<(), Box<dyn Error>>;
+
+#[derive(Debug, Choice)]
+enum Sort {
+    Name,
+    #[choice("-id")]
+    NewestFirst,
+}
+
+#[derive(Debug, Input)]
+struct ListTickets {
+    #[input(max = 80)]
+    name: Option<String>,
+    sort: Sort,
+}
+
+#[derive(Debug, Input)]
+struct WriteTicket {
+    #[input(email)]
+    email: String,
+    #[input(url)]
+    site: Patch<String>,
+    #[input(min = 1, max = 9)]
+    seats: Option<u32>,
+    #[input(name = "type", max = 3)]
+    kinds: Option<Vec<Kind>>,
+    rate: Option<f64>,
+    paid: Option<bool>,
+    row: Option<i32>,
+    number: Option<i64>,
+    weight: Option<u64>,
+    extra: Option<Value>,
+}
+
+/// A type of field that the application brings.
+#[derive(Debug)]
+struct Kind;
+
+impl orbel::input::Field for Kind {
+    const EXPECTED: &'static str = "must be a kind of ticket";
+
+    fn from_text(_: &str) -> Option<Self> {
+        Some(Self)
+    }
+}
+
+/// The public JSON of a ticket.
+#[derive(Serialize, JsonSchema)]
+struct TicketResponse {
+    id: u64,
+    seat: Option<String>,
+}
+
+/// An extractor that asks for a header.
+struct Shop;
+
+impl FromRequest for Shop {
+    async fn from_request(_: &mut Request) -> Result<Self> {
+        Ok(Self)
+    }
+
+    fn describe(operation: &mut Operation<'_>) {
+        operation.parameter(json!({ "name": "X-Shop", "in": "header", "schema": { "type": "string" } }));
+    }
+}
+
+const fn ticket(id: u64) -> TicketResponse {
+    TicketResponse { id, seat: None }
+}
+
+async fn list((): (), Query(query): Query<ListTickets>, paging: Paging, _: Shop) -> Result<Page<TicketResponse>> {
+    Ok(Page::cut(vec![ticket(query.name.map_or(0, |_| 1) + query.sort as u64)], paging))
+}
+
+async fn create((): (), target: Target, Body(input): Body<WriteTicket>) -> Result<Created<Value>> {
+    let numbers = (input.seats, input.rate, input.row, input.number, input.weight);
+    let read = format!("{:?}", (input.email, input.site, input.kinds, input.paid, input.extra, numbers));
+
+    Ok(Created::new(target.member(1), read.into()))
+}
+
+async fn show((): (), _: Bearer, Path(id): Path<u64>) -> Result<Resource<TicketResponse>> {
+    Ok(Resource(ticket(id)))
+}
+
+async fn remove((): (), Path(_): Path<u64>, _: Precondition) -> Result<NoContent> {
+    Ok(NoContent)
+}
+
+async fn raw((): (), Path(_): Path<String>) -> Result<Response> {
+    NoContent.reply()
+}
+
+fn api(debug: bool) -> std::result::Result<Api, orbel::RouteError> {
+    let tickets = Router::new(()).get("", list).post("", create).get("/{id}", show).delete("/{id}", remove);
+    let routes = Router::new(()).nest("/tickets", tickets);
+
+    App::new(Config { debug, ..Config::default() })
+        .info("Tickets", "2.1.0")
+        .version(1, routes)
+        .routes(Router::new(()).get("/{file}/raw", raw))
+        .build()
+}
+
+/// The part of the document that `pointer` names.
+fn part(pointer: &str) -> std::result::Result<Value, Box<dyn Error>> {
+    Ok(api(false)?.openapi().pointer(pointer).cloned().ok_or_else(|| format!("nothing at {pointer}"))?)
+}
+
+#[test]
+fn names_the_api_and_its_operations() -> Test {
+    assert_eq!(part("/openapi")?, "3.1.1");
+    assert_eq!(part("/info")?, json!({ "title": "Tickets", "version": "2.1.0" }));
+    assert_eq!(part("/paths/~1v1~1tickets~1{id}/delete/operationId")?, "delete_v1_tickets_by_id");
+    assert_eq!(part("/paths/~1v1~1tickets~1{id}/delete/tags")?, json!(["tickets"]));
+    Ok(())
+}
+
+#[test]
+fn describes_the_body() -> Test {
+    let schema = "/paths/~1v1~1tickets/post/requestBody/content/application~1json/schema";
+    let properties = json!({
+        "email": { "type": "string", "minLength": 1, "format": "email" },
+        "site": { "anyOf": [{ "type": "string", "minLength": 1, "format": "uri" }, { "type": "null" }] },
+        "seats": { "type": "integer", "format": "uint32", "minimum": 1, "maximum": 9 },
+        "type": {
+            "type": "array", "items": { "type": "string", "description": "must be a kind of ticket" }, "maxItems": 3
+        },
+        "rate": { "type": "number" },
+        "paid": { "type": "boolean" },
+        "row": { "type": "integer", "format": "int32" },
+        "number": { "type": "integer", "format": "int64" },
+        "weight": { "type": "integer", "format": "uint64", "minimum": 0 },
+        "extra": {}
+    });
+
+    assert_eq!(part(schema)?, json!({ "type": "object", "properties": properties, "required": ["email"] }));
+    assert_eq!(part("/paths/~1v1~1tickets/post/requestBody/required")?, true);
+    Ok(())
+}
+
+#[test]
+fn describes_the_parameters() -> Test {
+    let sort = json!({ "type": "string", "enum": ["name", "-id"] });
+    let name = json!({ "type": "string", "minLength": 1, "maxLength": 80 });
+    let size = json!({ "type": "integer", "minimum": 1, "maximum": 100, "default": 20 });
+    let expected = json!([
+        { "name": "name", "in": "query", "required": false, "schema": name },
+        { "name": "sort", "in": "query", "required": true, "schema": sort },
+        { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+        { "name": "per_page", "in": "query", "schema": size },
+        { "name": "X-Shop", "in": "header", "schema": { "type": "string" } }
+    ]);
+
+    assert_eq!(part("/paths/~1v1~1tickets/get/parameters")?, expected);
+    Ok(())
+}
+
+#[test]
+fn names_the_parameters_of_the_path() -> Test {
+    let number = json!({ "type": "integer", "format": "uint64", "minimum": 0 });
+    let member = part("/paths/~1v1~1tickets~1{id}/get/parameters")?;
+
+    assert_eq!(member, json!([{ "name": "id", "in": "path", "required": true, "schema": number }]));
+    Ok(())
+}
+
+/// The statuses that an operation answers.
+fn statuses(operation: &str) -> std::result::Result<Vec<String>, Box<dyn Error>> {
+    let responses = part(&format!("{operation}/responses"))?;
+
+    Ok(responses.as_object().into_iter().flatten().map(|(status, _)| status.clone()).collect())
+}
+
+#[test]
+fn describes_the_answers() -> Test {
+    let shown = part("/paths/~1v1~1tickets~1{id}/get/responses/200/content/application~1json/schema")?;
+    let ticket = json!({ "$ref": "#/components/schemas/TicketResponse" });
+
+    assert_eq!(shown, json!({ "type": "object", "properties": { "data": ticket }, "required": ["data"] }));
+    assert_eq!(part("/components/schemas/TicketResponse/properties/id/type")?, "integer");
+    assert_eq!(part("/components/schemas/Problem/required")?, json!(["type", "title", "status"]));
+    assert_eq!(part("/paths/~1v1~1tickets~1{id}/get/security")?, json!([{ "bearer": [] }]));
+    Ok(())
+}
+
+#[test]
+fn lists_the_statuses_of_each_operation() -> Test {
+    assert_eq!(statuses("/paths/~1v1~1tickets/get")?, ["200", "400", "422", "default"]);
+    assert_eq!(statuses("/paths/~1v1~1tickets/post")?, ["201", "422", "default"]);
+    assert_eq!(statuses("/paths/~1v1~1tickets~1{id}/get")?, ["200", "401", "default"]);
+    assert_eq!(statuses("/paths/~1v1~1tickets~1{id}/delete")?, ["204", "412", "default"]);
+    assert_eq!(statuses("/paths/~1{file}~1raw/get")?, ["200", "default"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn shows_the_document_in_debug_only() -> Test {
+    let shown = Client::new(api(true)?).get("/openapi.json").await?;
+
+    assert_eq!(shown.json::<Value>()?, *api(true)?.openapi());
+    assert_eq!(shown.at("/paths/~1openapi.json")?, Value::Null);
+    assert_eq!(Client::new(api(false)?).get("/openapi.json").await?.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_the_routes_that_it_describes() -> Test {
+    let client = Client::new(api(false)?).with_header("authorization".parse()?, "Bearer x".parse()?);
+    let created = client.post("/v1/tickets", &json!({ "email": "a@b.dev", "type": ["vip"] })).await?;
+
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(client.get("/v1/tickets?sort=-id&name=a").await?.at("/data/0/id")?, 2);
+    assert_eq!(client.get("/v1/tickets/7").await?.at("/data")?, json!({ "id": 7, "seat": null }));
+    assert_eq!(client.delete("/v1/tickets/7").await?.status(), StatusCode::NO_CONTENT);
+    assert_eq!(client.get("/logo/raw").await?.status(), StatusCode::NO_CONTENT);
+    Ok(())
+}

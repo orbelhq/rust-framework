@@ -17,6 +17,7 @@ pub(crate) fn expand(declared: &DeriveInput) -> Result<TokenStream> {
     let ident = &declared.ident;
     let locals: Vec<Ident> = (0..fields.len()).map(|index| format_ident!("field_{index}")).collect();
     let takes = fields.iter().map(InputField::take);
+    let shapes = fields.iter().map(InputField::shape);
     let members = fields.iter().map(|field| &field.field.ident);
 
     Ok(quote! {
@@ -25,6 +26,10 @@ pub(crate) fn expand(declared: &DeriveInput) -> Result<TokenStream> {
             fn read(fields: &mut ::orbel::input::Fields) -> ::core::option::Option<Self> {
                 #(let #locals = #takes;)*
                 ::core::option::Option::Some(Self { #(#members: #locals?),* })
+            }
+
+            fn describe(shape: &mut ::orbel::input::Shape) {
+                #(#shapes;)*
             }
         }
     })
@@ -68,10 +73,24 @@ impl<'input> InputField<'input> {
 
     /// The expression that takes the field from the request.
     fn take(&self) -> TokenStream {
+        let arguments = self.arguments();
+
+        quote!(fields.take::#arguments)
+    }
+
+    /// The expression that adds the field to the schema of the input.
+    fn shape(&self) -> TokenStream {
+        let arguments = self.arguments();
+
+        quote!(shape.field::#arguments)
+    }
+
+    /// The type of the field, its name and its rules.
+    fn arguments(&self) -> TokenStream {
         let Self { field, name, rules } = self;
         let kind = &field.ty;
 
-        quote!(fields.take::<#kind>(#name, &[#(#rules),*]))
+        quote!(<#kind>(#name, &[#(#rules),*]))
     }
 }
 
@@ -110,6 +129,7 @@ mod tests {
 
         assert!(code.contains("impl :: orbel :: Input for User"));
         assert!(code.contains(&format!("fields . take :: < String > (\"email\" , & {rules})")));
+        assert!(code.contains(&format!("shape . field :: < String > (\"email\" , & {rules})")));
         assert!(code.contains("Some (Self { email : field_0 ? })"));
         Ok(())
     }
