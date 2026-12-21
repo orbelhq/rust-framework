@@ -24,7 +24,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::app::Api;
+use crate::api::Api;
 use crate::reply::Response;
 
 /// A client of the API at 127.0.0.1.

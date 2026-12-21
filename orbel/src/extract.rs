@@ -13,8 +13,10 @@ use crate::reply::Result;
 use crate::request::Request;
 
 pub use body::Body;
+pub(crate) use body::read_object;
 pub use query::Query;
 pub use target::Target;
+pub(crate) use target::encoded_segment;
 
 /// An argument that a handler reads from the request.
 ///

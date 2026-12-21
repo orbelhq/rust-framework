@@ -54,6 +54,7 @@ fn operation(route: &Route, schemas: &mut SchemaGenerator) -> Map<String, Value>
     members.insert(String::from("operationId"), id(route.method(), route.path()).into());
     members
         .insert(String::from("tags"), route.path().split('/').find(|word| names_a_domain(word)).into_iter().collect());
+    members.extend(route.summary().map(|summary| (String::from("summary"), summary.into())));
     members
 }
 

@@ -29,8 +29,13 @@ impl Target {
     /// [`Created::new`](crate::Created::new).
     #[must_use]
     pub fn member(&self, key: impl Display) -> String {
-        format!("{}/{}", self.0, utf8_percent_encode(&key.to_string(), RESERVED))
+        format!("{}/{}", self.0, encoded_segment(&key.to_string()))
     }
+}
+
+/// The text as one segment of a path.
+pub(crate) fn encoded_segment(text: &str) -> String {
+    utf8_percent_encode(text, RESERVED).to_string()
 }
 
 impl FromRequest for Target {

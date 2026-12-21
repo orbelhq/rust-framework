@@ -536,6 +536,7 @@ dependencies = [
 name = "orbel"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bytes",
  "dotenvy",
  "form_urlencoded",

@@ -49,6 +49,8 @@ pub(crate) struct Route {
     taken: usize,
     answer: Answer,
     describe: fn(&mut Operation<'_>),
+    /// What an agent reads of the route, once it is a tool.
+    tool: Option<String>,
     middlewares: Vec<SharedMiddleware>,
 }
 
@@ -93,7 +95,18 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
         let state = self.state.clone();
         let answer: Answer = Arc::new(move |request| handler.call(state.clone(), request));
         let (path, taken, describe) = (path.to_owned(), H::PARAMETERS, H::describe);
-        self.routes.push(Route { method, path, taken, answer, describe, middlewares: Vec::new() });
+        self.routes.push(Route { method, path, taken, answer, describe, tool: None, middlewares: Vec::new() });
+        self
+    }
+
+    /// Makes the route declared just before a tool of `POST /mcp`, for AI agents. `description` tells an agent what the
+    /// route does; it is also the summary of the route in the `OpenAPI` document.
+    ///
+    /// A call goes through the middlewares, the extractors and the handler of the route, as its HTTP request does, with
+    /// the `Authorization` of the agent.
+    #[must_use]
+    pub fn tool(mut self, description: &str) -> Self {
+        self.routes.last_mut().into_iter().for_each(|route| route.tool = Some(description.to_owned()));
         self
     }
 
@@ -155,6 +168,10 @@ impl Route {
 
     pub(crate) fn path(&self) -> &str {
         &self.path
+    }
+
+    pub(crate) fn summary(&self) -> Option<&str> {
+        self.tool.as_deref()
     }
 
     pub(crate) fn describe(&self, operation: &mut Operation<'_>) {
