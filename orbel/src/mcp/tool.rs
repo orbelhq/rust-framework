@@ -1,16 +1,17 @@
 use std::collections::HashSet;
 
-use bytes::Bytes;
-use http::header::TRANSFER_ENCODING;
-use http::header::{ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue, IF_MATCH, IF_NONE_MATCH};
-use http::{Method, Uri};
-use http_body_util::{BodyExt, Full};
+use axum::body::{Body, Bytes};
+use axum::extract::Request;
+use http::header::{
+    ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue, IF_MATCH, IF_NONE_MATCH, TRANSFER_ENCODING,
+};
+use http::{Extensions, Method, StatusCode, Uri};
 use serde_json::{Map, Value, json};
 
 use super::message::Message;
+use super::sender::Sender;
+use crate::client::ClientIp;
 use crate::extract::encoded_segment;
-use crate::reply::Response;
-use crate::request::{Incoming, Request};
 use crate::router::{Route, RouteError};
 
 /// The headers of the message that say nothing of the request of its tool.
@@ -24,21 +25,12 @@ pub(super) struct Tool {
     /// The tool as `tools/list` shows it.
     pub(super) definition: Value,
     method: Method,
-    path: String,
+    /// The path of the route, as it was declared.
+    pub(super) path: String,
     /// The names of the parameters of the query string.
     query: Vec<String>,
     /// Tells whether its route needs a session.
     private: bool,
-}
-
-/// The request of a tool, ready for its route.
-#[derive(Debug)]
-pub(crate) struct Call {
-    /// The id of the message, which its answer repeats.
-    pub(crate) id: Option<Value>,
-    /// The path of the route, as it was declared: no argument may lead to another one.
-    pub(crate) route: String,
-    pub(crate) request: Request,
 }
 
 /// The tools among the routes, with their arguments as the `OpenAPI` document describes them.
@@ -86,15 +78,16 @@ impl Tool {
     }
 
     /// The request that the arguments write; `None` when a parameter of the path has no value.
-    pub(super) fn call(&self, message: &Message, request: &Request) -> Option<Call> {
+    pub(super) fn call(&self, message: &Message, sender: &Sender) -> Option<Request> {
         let mut arguments = message.arguments();
         let target = self.target(&mut arguments)?;
-        let mut inner = http::Request::new(content(arguments));
-        *inner.uri_mut() = target;
-        *inner.method_mut() = self.method.clone();
-        *inner.headers_mut() = forwarded(request);
+        let mut request = Request::new(content(arguments));
+        *request.uri_mut() = target;
+        *request.method_mut() = self.method.clone();
+        *request.headers_mut() = forwarded(&sender.headers);
+        request.extensions_mut().extend(sender.client.map(attached).unwrap_or_default());
 
-        Some(Call { id: message.id.clone(), route: self.path.clone(), request: Request::new(inner, request.client()) })
+        Some(request)
     }
 
     /// The path and the query string, with the arguments that they take.
@@ -108,10 +101,15 @@ impl Tool {
 }
 
 /// The body of the arguments that neither the path nor the query string took.
-fn content(arguments: Map<String, Value>) -> Incoming {
-    let body = if arguments.is_empty() { Bytes::new() } else { Value::from(arguments).to_string().into() };
+fn content(arguments: Map<String, Value>) -> Body {
+    if arguments.is_empty() { Body::empty() } else { Body::from(Value::from(arguments).to_string()) }
+}
 
-    Full::new(body).map_err(Into::into).boxed_unsync()
+/// What a request carries of its client.
+fn attached(client: ClientIp) -> Extensions {
+    let mut extensions = Extensions::new();
+    extensions.insert(client);
+    extensions
 }
 
 /// An argument as the pairs of a query string.
@@ -139,8 +137,8 @@ fn texts(value: &Value) -> Vec<String> {
 }
 
 /// The headers of the message that its request keeps, such as `Authorization`.
-fn forwarded(request: &Request) -> HeaderMap {
-    let mut headers = request.headers().clone();
+fn forwarded(sent: &HeaderMap) -> HeaderMap {
+    let mut headers = sent.clone();
 
     for name in OWN_HEADERS {
         headers.remove(name);
@@ -201,20 +199,12 @@ fn resolved(openapi: &Value, schema: &Value) -> Value {
 }
 
 /// The answer of a route as the result of its tool. An error is a result too, so that the agent can correct itself.
-pub(super) fn outcome(response: &Response) -> Value {
-    let content = json!([{ "type": "text", "text": shown(response) }]);
-    let failed = Value::from(response.status().as_u16() >= 400);
-    let structured = serde_json::from_slice(response.body()).ok().map(|body| ("structuredContent", body));
+pub(super) fn outcome(status: StatusCode, body: &Bytes) -> Value {
+    let text = if body.is_empty() { status.to_string() } else { String::from_utf8_lossy(body).into_owned() };
+    let content = json!([{ "type": "text", "text": text }]);
+    let failed = Value::from(status.as_u16() >= 400);
+    let structured = serde_json::from_slice(body).ok().map(|body| ("structuredContent", body));
     let members = [("content", content), ("isError", failed)].into_iter().chain(structured);
 
     members.map(|(name, value)| (name.to_owned(), value)).collect::<Map<_, _>>().into()
-}
-
-/// The body as text, or the status when there is none.
-fn shown(response: &Response) -> String {
-    if response.body().is_empty() {
-        return response.status().to_string();
-    }
-
-    String::from_utf8_lossy(response.body()).into_owned()
 }

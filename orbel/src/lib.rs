@@ -3,9 +3,11 @@
 //! A route is one line, its handler a short async function: the framework validates the input, shapes the answer and
 //! formats every error as RFC 9457 problem details.
 //!
+//! It stands on [Axum](axum): a handler is one of Axum, a middleware is a layer of tower.
+//!
 //! ```
 //! use orbel::testing::Client;
-//! use orbel::{App, Body, Config, Created, Input, Result, Router, Target};
+//! use orbel::{App, Config, Created, Input, Json, Router, Target};
 //!
 //! #[derive(Debug, Input)]
 //! struct CreateGreeting {
@@ -13,13 +15,13 @@
 //!     name: String,
 //! }
 //!
-//! async fn create((): (), target: Target, Body(input): Body<CreateGreeting>) -> Result<Created<String>> {
-//!     Ok(Created::new(target.member(1), format!("Hello {}", input.name)))
+//! async fn create(target: Target, Json(input): Json<CreateGreeting>) -> Created<String> {
+//!     Created::new(target.member(1), format!("Hello {}", input.name))
 //! }
 //!
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-//! let api = App::new(Config::default()).version(1, Router::new(()).post("/greetings", create)).build()?;
+//! let api = App::new(Config::default()).version(1, Router::new().post("/greetings", create)).build()?;
 //! let created = Client::new(api).post("/v1/greetings", &serde_json::json!({ "name": "Ada" })).await?;
 //!
 //! assert_eq!(created.header("location"), Some("/v1/greetings/1"));
@@ -31,6 +33,7 @@
 mod api;
 mod app;
 mod cache;
+mod client;
 mod conditional;
 mod config;
 #[cfg(feature = "sqlx")]
@@ -43,31 +46,31 @@ mod middleware;
 pub mod openapi;
 mod outgoing;
 mod page;
-mod path;
 mod problem;
-mod proxy;
 mod reply;
-mod request;
 mod router;
 mod server;
 mod session;
 pub mod testing;
 mod token;
+mod version;
 
 pub use api::Api;
 pub use app::App;
+pub use axum;
+pub use axum::extract::State;
 pub use cache::Cache;
+pub use client::ClientIp;
 pub use conditional::Precondition;
 pub use config::{Config, ConfigError, Secret};
-pub use extract::{Body, FromRequest, Path, Query, Target};
-pub use handler::Handler;
-pub use http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+pub use extract::{Json, Path, Query, Target};
+pub use handler::DescribeHandler;
+pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 pub use input::{Input, Patch};
-pub use middleware::{Cors, Middleware, Next, Throttle};
+pub use middleware::{Throttle, cors};
 pub use orbel_macros::{Choice, Input};
 pub use page::{Meta, Page, Paging};
 pub use problem::Problem;
-pub use reply::{Created, NoContent, Reply, Resource, Response, Result, WithHeader};
-pub use request::Request;
+pub use reply::{Created, NoContent, Resource, Result};
 pub use router::{RouteError, Router};
 pub use session::{Session, Sessions};

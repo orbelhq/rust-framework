@@ -1,9 +1,11 @@
 use std::error::Error;
+use std::sync::Arc;
 use std::{fmt, io};
 
-use bytes::Bytes;
+use axum::body::Body;
+use axum::response::{IntoResponse, Response};
+use http::StatusCode;
 use http::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
-use http::{Response, StatusCode};
 use serde_json::{Map, Value};
 
 /// The reason phrases of RFC 9110 that the `http` crate still writes as RFC 7231 did.
@@ -88,24 +90,16 @@ impl Problem {
         self.0.status
     }
 
-    /// The answer of the problem. An internal error is logged here; `debug` shows its cause to the client.
-    pub(crate) fn into_response(self, debug: bool) -> Response<Bytes> {
-        self.log();
-
-        let body = Value::Object(self.document(debug)).to_string();
-        let mut response = Response::new(Bytes::from(body));
-        *response.status_mut() = self.0.status;
-        *response.headers_mut() = self.0.headers;
-        response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/problem+json"));
-        response
-    }
-
     fn log(&self) {
         if self.0.status.is_server_error() {
             let (status, cause) = (self.0.status.as_u16(), self.source().map(tracing::field::display));
 
             tracing::error!(status, cause, "{self}");
         }
+    }
+
+    fn body(&self, debug: bool) -> Body {
+        Body::from(Value::Object(self.document(debug)).to_string())
     }
 
     fn document(&self, debug: bool) -> Map<String, Value> {
@@ -123,6 +117,31 @@ impl Problem {
 
         self.0.detail.clone().or(cause)
     }
+}
+
+/// The answer of the problem, which never shows its cause. An internal error is logged here.
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        self.log();
+
+        let mut response = Response::new(self.body(false));
+        *response.status_mut() = self.0.status;
+        response.headers_mut().clone_from(&self.0.headers);
+        response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/problem+json"));
+        response.extensions_mut().insert(Arc::new(self));
+        response
+    }
+}
+
+/// Shows the cause of a problem to the client, in debug only.
+pub(crate) fn with_shown_cause(mut response: Response) -> Response {
+    let shown = response.extensions().get::<Arc<Problem>>().map(|problem| problem.body(true));
+
+    if let Some(body) = shown {
+        *response.body_mut() = body;
+    }
+
+    response
 }
 
 impl fmt::Display for Problem {

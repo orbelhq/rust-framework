@@ -4,9 +4,9 @@ use std::error::Error;
 use std::path::Path;
 use std::{fs, io};
 
-use orbel::header::SET_COOKIE;
+use orbel::header::{HeaderName, SET_COOKIE};
 use orbel::testing::{Answer, Client};
-use orbel::{App, Config, NoContent, Reply, Resource, Result, RouteError, Router, Session, Sessions, StatusCode};
+use orbel::{App, Config, NoContent, Resource, Result, RouteError, Router, Session, Sessions, State, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -17,44 +17,47 @@ const FORGED: &str = "The X-CSRF-Token header is missing or does not match the s
 type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
 type Test = Outcome<()>;
 
+/// An answer that sets the session cookie.
+type WithCookie<T> = ([(HeaderName, String); 1], T);
+
 /// What the client needs to use the session.
-fn credentials(sessions: &Sessions, session: &Session<String>) -> impl Reply + use<> {
+fn credentials(sessions: &Sessions, session: &Session<String>) -> WithCookie<Resource<Value>> {
     let shown = json!({ "token": session.token(), "csrf": session.csrf_token() });
 
-    Resource(shown).with_header(SET_COOKIE, sessions.cookie(session))
+    ([(SET_COOKIE, sessions.cookie(session))], Resource(shown))
 }
 
-async fn sign_in(sessions: Sessions) -> Result<impl Reply> {
+async fn sign_in(State(sessions): State<Sessions>) -> Result<WithCookie<Resource<Value>>> {
     let session = sessions.start(String::from("Ada")).await?;
 
     Ok(credentials(&sessions, &session))
 }
 
-async fn me(_: Sessions, session: Session<String>) -> Result<Resource<String>> {
+async fn me(session: Session<String>) -> Result<Resource<String>> {
     Ok(Resource(session.values))
 }
 
 /// Reads values that the session does not hold.
-async fn count(_: Sessions, session: Session<u64>) -> Result<Resource<u64>> {
+async fn count(session: Session<u64>) -> Result<Resource<u64>> {
     Ok(Resource(session.values))
 }
 
-async fn rotate(sessions: Sessions, session: Session<String>) -> Result<impl Reply> {
+async fn rotate(State(sessions): State<Sessions>, session: Session<String>) -> Result<WithCookie<Resource<Value>>> {
     let rotated = sessions.rotate(session).await?;
 
     Ok(credentials(&sessions, &rotated))
 }
 
-async fn sign_out(sessions: Sessions, session: Session<String>) -> Result<impl Reply> {
+async fn sign_out(State(sessions): State<Sessions>, session: Session<String>) -> Result<WithCookie<NoContent>> {
     sessions.end(&session).await?;
 
-    Ok(NoContent.with_header(SET_COOKIE, sessions.expired_cookie()))
+    Ok(([(SET_COOKIE, sessions.expired_cookie())], NoContent))
 }
 
 /// The client of an API that keeps its sessions at `cache_path`.
 fn client(cache_path: &Path, session_cookie: bool) -> std::result::Result<Client, RouteError> {
     let config = Config { cache_path: cache_path.into(), session_cookie, ..Config::default() };
-    let routes = Router::new(Sessions::new(&config))
+    let routes = Router::new()
         .post("/sessions", sign_in)
         .put("/sessions", rotate)
         .require_session()
@@ -68,7 +71,8 @@ fn client(cache_path: &Path, session_cookie: bool) -> std::result::Result<Client
         .require_session()
         .get("/open", me)
         .summary("A route that forgot the session")
-        .mcp();
+        .mcp()
+        .with_state(Sessions::new(&config));
 
     App::new(config).routes(routes).build().map(Client::new)
 }

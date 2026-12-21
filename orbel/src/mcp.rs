@@ -6,16 +6,24 @@ mod sender;
 mod tool;
 mod version;
 
+use std::sync::Arc;
+
+use axum::Extension;
+use axum::body::to_bytes;
+use axum::extract::{Request, State};
+use axum::response::{IntoResponse, Response};
+use http::{HeaderMap, StatusCode};
 use serde_json::{Map, Value, json};
+use tower::ServiceExt;
 
 use crate::extract::read_object;
-use crate::reply::{NoContent, Reply, Response, Result};
-use crate::request::Request;
-use crate::router::{Route, RouteError};
+use crate::problem::Problem;
+use crate::reply::Result;
+use crate::router::{Paths, Route, RouteError, Router};
+use crate::session::SessionGuard;
 use message::{Message, Refusal};
+use sender::Sender;
 use tool::Tool;
-
-pub(crate) use tool::Call;
 
 /// The path of the endpoint.
 const PATH: &str = "/mcp";
@@ -38,13 +46,50 @@ const METHODS: [(&str, Method); 4] = [
 pub(crate) struct Toolbox {
     identity: Value,
     tools: Vec<Tool>,
+    /// The paths of every route: no argument of a tool may lead to another one.
+    paths: Paths,
 }
 
 /// What a message leads to.
-#[derive(Debug)]
-pub(crate) enum Received {
-    Answered(Result<Response>),
-    Call(Box<Call>),
+enum Received {
+    Answered(Response),
+    Call(Request),
+}
+
+/// The endpoint: the tools, and the routes behind their middlewares, which answer a call.
+#[derive(Clone)]
+struct Endpoint {
+    toolbox: Arc<Toolbox>,
+    routes: axum::Router,
+}
+
+async fn receive(
+    State(endpoint): State<Endpoint>,
+    Extension(guard): Extension<SessionGuard>,
+    request: Request,
+) -> Result<Response> {
+    let sender = Sender::of(&request)?;
+    let signed_in = guard.knows(guard.claim(&request)).await?;
+    let message = match checked(read_object(request).await?, &sender.headers) {
+        Ok(message) => message.signed(signed_in),
+        Err(answer) => return Ok(*answer),
+    };
+
+    match endpoint.toolbox.answer(&message, &sender) {
+        Received::Answered(answer) => Ok(answer),
+        Received::Call(request) => endpoint.call(message.id.as_ref(), request).await,
+    }
+}
+
+impl Endpoint {
+    /// Sends the request of a tool through the middlewares again, so that one that guards a path sees that of the tool.
+    async fn call(self, id: Option<&Value>, request: Request) -> Result<Response> {
+        let response = self.routes.oneshot(request).await.map_err(Problem::internal)?;
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX).await.map_err(Problem::internal)?;
+
+        Ok(message::result(id, &self.toolbox.signed(tool::outcome(status, &body))))
+    }
 }
 
 impl Toolbox {
@@ -52,62 +97,50 @@ impl Toolbox {
     pub(crate) fn new(openapi: &Value, routes: &[Route]) -> std::result::Result<Self, RouteError> {
         let identity = json!({ "name": openapi.pointer("/info/title"), "version": openapi.pointer("/info/version") });
 
-        Ok(Self { identity, tools: tool::marked(openapi, routes)? })
+        Ok(Self { identity, tools: tool::marked(openapi, routes)?, paths: Paths::new(routes)? })
     }
 
-    /// Tells whether the request is a message to the tools.
-    pub(crate) fn serves(&self, path: &str) -> bool {
-        !self.tools.is_empty() && path == PATH
-    }
-
-    /// Reads a message, and answers it unless it calls a tool. A tool that needs a session exists only for a sender
-    /// that is signed in.
-    pub(crate) async fn receive(&self, request: &mut Request, signed_in: bool) -> Result<Received> {
-        sender::check(request)?;
-        let body = read_object(request).await?;
-
-        Ok(match checked(body, request) {
-            Ok(message) => self.answer(&message.signed(signed_in), request),
-            Err(answer) => Received::Answered(answer),
-        })
-    }
-
-    fn answer(&self, message: &Message, request: &Request) -> Received {
-        if message.is_notification() {
-            return Received::Answered(accepted());
+    /// The route of the endpoint, none without a tool. `routes` answers the calls.
+    pub(crate) fn into_router(self, routes: axum::Router) -> Router {
+        if self.tools.is_empty() {
+            return Router::new();
         }
 
-        if message.method == "tools/call" { self.call(message, request) } else { self.run(message) }
+        Router::new().post(PATH, receive).with_state(Endpoint { toolbox: Arc::new(self), routes })
+    }
+
+    /// Answers a message, unless it calls a tool. A tool that needs a session exists only for a signed-in sender.
+    fn answer(&self, message: &Message, sender: &Sender) -> Received {
+        if message.is_notification() {
+            return Received::Answered(StatusCode::ACCEPTED.into_response());
+        }
+
+        if message.method == "tools/call" { self.call(message, sender) } else { Received::Answered(self.run(message)) }
     }
 
     /// Answers a method that needs no route.
-    fn run(&self, message: &Message) -> Received {
+    fn run(&self, message: &Message) -> Response {
         let method = METHODS.iter().find(|(name, _)| *name == message.method).map(|(_, method)| method);
-        let answer = method.map_or_else(
+
+        method.map_or_else(
             || Refusal::unknown_method(&message.method).answer(message.id.as_ref()),
             |method| message::result(message.id.as_ref(), &self.signed(method(self, message))),
-        );
-
-        Received::Answered(answer)
+        )
     }
 
-    fn call(&self, message: &Message, request: &Request) -> Received {
+    fn call(&self, message: &Message, sender: &Sender) -> Received {
         let name = message.text("name").unwrap_or_default();
         let tool = self.tools.iter().find(|tool| tool.name == name && tool.is_open(message));
-        let call = tool.and_then(|tool| tool.call(message, request));
+        let call = tool.and_then(|tool| self.request(tool, message, sender));
 
-        call.map_or_else(
-            || Received::Answered(unusable(tool, name).answer(message.id.as_ref())),
-            |call| Received::Call(Box::new(call)),
-        )
+        call.map_or_else(|| Received::Answered(unusable(tool, name).answer(message.id.as_ref())), Received::Call)
     }
 
-    /// The answer to a call, from that of its route; `None` when its arguments lead to another route.
-    pub(crate) fn finish(&self, id: Option<&Value>, response: Option<&Response>) -> Result<Response> {
-        response.map_or_else(
-            || Refusal::arguments().answer(id),
-            |response| message::result(id, &self.signed(tool::outcome(response))),
-        )
+    /// The request of a tool; `None` when its arguments lead to no route, or to another one.
+    fn request(&self, tool: &Tool, message: &Message, sender: &Sender) -> Option<Request> {
+        let request = tool.call(message, sender)?;
+
+        self.paths.lead_to(request.uri().path(), &tool.path).then_some(request)
     }
 
     fn list(&self, message: &Message) -> Value {
@@ -146,24 +179,17 @@ fn discovery() -> Value {
 }
 
 /// The message of a body, or the answer to one that does not follow the protocol.
-fn checked(body: Map<String, Value>, request: &Request) -> std::result::Result<Message, Result<Response>> {
+fn checked(body: Map<String, Value>, headers: &HeaderMap) -> std::result::Result<Message, Box<Response>> {
     let message = Message::parse(body).map_err(|refusal| refusal.answer(None))?;
 
-    match version::check(request.headers(), &message) {
+    match version::check(headers, &message) {
         Ok(()) => Ok(message),
-        Err(refusal) => Err(refusal.answer(message.id.as_ref())),
+        Err(refusal) => Err(refusal.answer(message.id.as_ref()).into()),
     }
 }
 
-/// Why a tool cannot be called: it does not exist, or its path has a parameter without a value.
+/// Why a tool cannot be called: it does not exist, or its path has a parameter without a value, or a value that leads
+/// to another route.
 fn unusable(tool: Option<&Tool>, name: &str) -> Refusal {
     if tool.is_some() { Refusal::arguments() } else { Refusal::unknown_tool(name) }
-}
-
-/// The `202` of a notification, which has no answer.
-fn accepted() -> Result<Response> {
-    let mut response = NoContent.reply()?;
-    *response.status_mut() = http::StatusCode::ACCEPTED;
-
-    Ok(response)
 }

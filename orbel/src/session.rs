@@ -6,19 +6,20 @@ mod store;
 
 use std::fmt;
 
+use axum::extract::FromRequestParts;
 use hmac::digest::Key;
 use hmac::{Hmac, KeyInit, Mac};
+use http::request::Parts;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sha2::Sha256;
 
-use crate::extract::FromRequest;
+use crate::openapi::Describe;
 use crate::problem::Problem;
 use crate::reply::Result;
-use crate::request::Request;
 use crate::token::hexadecimal;
 
-pub(crate) use guard::SessionGuard;
+pub(crate) use guard::{SessionGuard, require};
 pub use store::Sessions;
 
 /// The session of a signed-in client: its token, and the values given to [`Sessions::start`].
@@ -27,7 +28,7 @@ pub use store::Sessions;
 /// [`Router::require_session`](crate::Router::require_session). Its `Debug` hides the token.
 ///
 /// ```
-/// use orbel::{Resource, Result, Router, Session};
+/// use orbel::{Resource, Router, Session};
 /// use serde::{Deserialize, Serialize};
 ///
 /// #[derive(Serialize, Deserialize)]
@@ -35,11 +36,11 @@ pub use store::Sessions;
 ///     name: String,
 /// }
 ///
-/// async fn me((): (), session: Session<Account>) -> Result<Resource<String>> {
-///     Ok(Resource(session.values.name))
+/// async fn me(session: Session<Account>) -> Resource<String> {
+///     Resource(session.values.name)
 /// }
 ///
-/// let router = Router::new(()).get("/me", me).require_session();
+/// let router: Router = Router::new().get("/me", me).require_session();
 /// ```
 #[derive(Clone)]
 pub struct Session<T> {
@@ -67,15 +68,19 @@ impl<T> Session<T> {
     }
 }
 
-impl<T: DeserializeOwned> FromRequest for Session<T> {
-    async fn from_request(request: &mut Request) -> Result<Self> {
-        let found = request.extensions().get::<Session<Value>>().cloned();
+impl<T: DeserializeOwned, S: Sync> FromRequestParts<S> for Session<T> {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
+        let found = parts.extensions.get::<Session<Value>>().cloned();
         let Session { token, values } = found
             .ok_or_else(|| Problem::internal("a route whose handler takes a `Session` needs `.require_session()`"))?;
 
         Ok(Self { token, values: serde_json::from_value(values).map_err(Problem::internal)? })
     }
 }
+
+impl<T> Describe for Session<T> {}
 
 impl<T: fmt::Debug> fmt::Debug for Session<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

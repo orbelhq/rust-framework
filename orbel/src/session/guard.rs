@@ -1,3 +1,7 @@
+use axum::Extension;
+use axum::extract::Request;
+use axum::middleware::Next;
+use axum::response::Response;
 use http::StatusCode;
 use http::header::{HeaderValue, WWW_AUTHENTICATE};
 use serde_json::Value;
@@ -5,10 +9,8 @@ use serde_json::Value;
 use super::claim::Claim;
 use super::{Session, Sessions};
 use crate::config::Config;
-use crate::middleware::{Middleware, Next};
 use crate::problem::Problem;
-use crate::reply::{Response, Result};
-use crate::request::Request;
+use crate::reply::Result;
 
 /// The answer to a wrong or expired token (RFC 6750): the client cannot tell which.
 const REFUSED: &str = "The token is invalid or expired.";
@@ -53,13 +55,12 @@ impl SessionGuard {
     }
 }
 
-impl Middleware for SessionGuard {
-    async fn handle(&self, mut request: Request, next: Next<'_>) -> Result<Response> {
-        let claim = self.claim(&request);
-        request.extensions_mut().insert(self.verified(claim).await?);
+/// Answers a request only with a session, that it gives to the handler. The API gives its guard to every request.
+pub(crate) async fn require(guard: Extension<SessionGuard>, mut request: Request, next: Next) -> Result<Response> {
+    let claim = guard.claim(&request);
+    request.extensions_mut().insert(guard.verified(claim).await?);
 
-        Ok(next.run(request).await)
-    }
+    Ok(next.run(request).await)
 }
 
 fn unauthorized(detail: &str, challenge: HeaderValue) -> Problem {

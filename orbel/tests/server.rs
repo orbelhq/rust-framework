@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::process::{self, Command};
 use std::time::Duration;
 
-use orbel::{App, Body, Config, Input, NoContent, Resource, Result, Router};
+use orbel::{App, Config, Input, Json, NoContent, Resource, Result, Router, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
@@ -21,17 +21,17 @@ const HEADERS_LIMIT: usize = 64 * 1024;
 #[derive(Debug, Input)]
 struct Nothing {}
 
-async fn slow(pause: Duration) -> Result<Resource<&'static str>> {
+async fn slow(State(pause): State<Duration>) -> Result<Resource<&'static str>> {
     sleep(pause).await;
     Ok(Resource("done"))
 }
 
-async fn read(_: Duration, Body(Nothing {}): Body<Nothing>) -> Result<NoContent> {
+async fn read(Json(Nothing {}): Json<Nothing>) -> Result<NoContent> {
     Ok(NoContent)
 }
 
 fn app(config: Config, pause: Duration) -> App {
-    App::new(config).routes(Router::new(pause).get("/slow", slow).post("/read", read))
+    App::new(config).routes(Router::new().get("/slow", slow).post("/read", read).with_state(pause))
 }
 
 /// A server, the sender that stops it, and its address.

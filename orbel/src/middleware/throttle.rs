@@ -1,15 +1,19 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
-use std::sync::{Mutex, PoisonError};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::extract::{Request, State};
+use axum::middleware::{FromFn, Next, from_fn_with_state};
+use axum::response::Response;
 use http::header::{HeaderName, HeaderValue, RETRY_AFTER};
 use http::{HeaderMap, StatusCode};
+use tower::Layer;
 
-use super::{Middleware, Next};
+use crate::client::ClientIp;
 use crate::problem::Problem;
-use crate::reply::{Response, Result};
-use crate::request::Request;
+use crate::reply::Result;
 
 /// The most clients counted apart in a window. Beyond it, the new ones share one count, so that a flood of addresses
 /// cannot grow the memory of the process without end.
@@ -28,19 +32,33 @@ const NETWORK_BITS: u32 = 64;
 ///
 /// let throttle = orbel::Throttle::new(60, Duration::from_mins(1));
 /// ```
-#[derive(Debug)]
+///
+/// Its clones share the same count.
+#[derive(Debug, Clone)]
 pub struct Throttle {
     requests: u32,
     /// The length of a window in seconds, 1 or more.
     seconds: u64,
-    counter: Mutex<Counter>,
+    counter: Arc<Mutex<Counter>>,
 }
 
 impl Throttle {
     /// A limit of `requests` in each `window`, counted in whole seconds, one at least.
     #[must_use]
     pub fn new(requests: u32, window: Duration) -> Self {
-        Self { requests, seconds: window.as_secs().max(1), counter: Mutex::default() }
+        Self { requests, seconds: window.as_secs().max(1), counter: Arc::default() }
+    }
+
+    async fn count(self, ClientIp(client): ClientIp, request: Request, next: Next) -> Result<Response> {
+        let usage = self.hit(client, unix_time());
+
+        if usage.count > usage.limit {
+            return Err(usage.refusal());
+        }
+
+        let mut response = next.run(request).await;
+        response.headers_mut().extend(usage.headers());
+        Ok(response)
     }
 
     /// Counts a request of the client at `now`, in seconds since the Unix epoch.
@@ -54,17 +72,16 @@ impl Throttle {
     }
 }
 
-impl Middleware for Throttle {
-    async fn handle(&self, request: Request, next: Next<'_>) -> Result<Response> {
-        let usage = self.hit(request.client(), unix_time());
+/// The function that [`Throttle`] runs around a service, as [`from_fn_with_state`] takes it.
+type Count = fn(State<Throttle>, ClientIp, Request, Next) -> Pin<Box<dyn Future<Output = Result<Response>> + Send>>;
 
-        if usage.count > usage.limit {
-            return Err(usage.refusal());
-        }
+impl<S> Layer<S> for Throttle {
+    type Service = FromFn<Count, Self, S, (State<Self>, ClientIp, Request)>;
 
-        let mut response = next.run(request).await;
-        response.headers_mut().extend(usage.headers());
-        Ok(response)
+    fn layer(&self, inner: S) -> Self::Service {
+        let count: Count = |State(throttle), client, request, next| Box::pin(throttle.count(client, request, next));
+
+        from_fn_with_state(self.clone(), count).layer(inner)
     }
 }
 

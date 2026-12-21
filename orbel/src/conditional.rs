@@ -1,15 +1,19 @@
-use bytes::Bytes;
-use http::header::{CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MATCH, IF_NONE_MATCH};
-use http::{Method, StatusCode};
+use std::convert::Infallible;
+
+use axum::body::{Body, HttpBody, to_bytes};
+use axum::extract::{FromRequestParts, Request};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use http::StatusCode;
+use http::header::{CONTENT_TYPE, ETAG, HeaderMap, HeaderName, IF_MATCH, IF_NONE_MATCH};
+use http::request::Parts;
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::extract::FromRequest;
-use crate::openapi::Operation;
+use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
-use crate::reply::{Response, Result, enveloped};
-use crate::request::Request;
+use crate::reply::{Result, enveloped};
 
 /// The bytes of a digest that an `ETag` keeps: 128 bits.
 const TAG_BYTES: usize = 16;
@@ -52,13 +56,17 @@ impl Precondition {
     }
 }
 
-impl FromRequest for Precondition {
-    async fn from_request(request: &mut Request) -> Result<Self> {
-        let headers = request.headers();
+impl<S: Sync> FromRequestParts<S> for Precondition {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> std::result::Result<Self, Infallible> {
+        let headers = &parts.headers;
 
         Ok(Self { if_match: list(headers, &IF_MATCH), if_none_match: list(headers, &IF_NONE_MATCH) })
     }
+}
 
+impl Describe for Precondition {
     fn describe(operation: &mut Operation<'_>) {
         for name in ["If-Match", "If-None-Match"] {
             operation.parameter(json!({ "name": name, "in": "header", "schema": { "type": "string" } }));
@@ -68,42 +76,30 @@ impl FromRequest for Precondition {
     }
 }
 
-/// The part of a `GET` or a `HEAD` that says which version the client already has.
-#[derive(Debug)]
-pub(crate) struct Validator {
-    if_none_match: Option<String>,
-}
+/// Adds its `ETag` to the `200` of a read, or answers `304` without a body when the client has this version. A body
+/// that is not whole in memory, such as a stream, has none.
+pub(crate) async fn answer(request: Request, next: Next) -> Result<Response> {
+    let known = list(request.headers(), &IF_NONE_MATCH);
+    let response = next.run(request).await;
+    let whole = response.body().size_hint().exact().and_then(|length| usize::try_from(length).ok());
 
-impl Validator {
-    /// `None` for a request that is no read.
-    pub(crate) fn of(request: &Request) -> Option<Self> {
-        let read = [Method::GET, Method::HEAD].contains(request.method());
-
-        read.then(|| Self { if_none_match: list(request.headers(), &IF_NONE_MATCH) })
-    }
-
-    /// Adds its `ETag` to a `200`, or answers `304` without a body when the client has this version.
-    pub(crate) fn answer(self, mut response: Response) -> Response {
-        if response.status() != StatusCode::OK {
-            return response;
-        }
-
-        let tag = entity_tag(response.body());
-        response.headers_mut().extend(HeaderValue::try_from(&tag).ok().map(|value| (ETAG, value)));
-
-        if self.has(&tag) { not_modified(response) } else { response }
-    }
-
-    fn has(&self, tag: &str) -> bool {
-        self.if_none_match.as_deref().is_some_and(|header| names(header, tag, Comparison::Weak))
+    match whole.filter(|_| response.status() == StatusCode::OK) {
+        Some(length) => tagged(response, length, known.as_deref()).await,
+        None => Ok(response),
     }
 }
 
-fn not_modified(mut response: Response) -> Response {
-    *response.status_mut() = StatusCode::NOT_MODIFIED;
-    *response.body_mut() = Bytes::new();
-    response.headers_mut().remove(CONTENT_TYPE);
-    response
+async fn tagged(response: Response, length: usize, known: Option<&str>) -> Result<Response> {
+    let (mut head, body) = response.into_parts();
+    let content = to_bytes(body, length).await.map_err(Problem::internal)?;
+    let tag = entity_tag(&content);
+
+    if known.is_some_and(|header| names(header, &tag, Comparison::Weak)) {
+        head.headers.remove(CONTENT_TYPE);
+        return Ok((StatusCode::NOT_MODIFIED, [(ETAG, tag)], head.headers).into_response());
+    }
+
+    Ok(([(ETAG, tag)], Response::from_parts(head, Body::from(content))).into_response())
 }
 
 /// How two tags compare (RFC 9110 §8.8.3.2): a strong comparison never matches a weak tag.

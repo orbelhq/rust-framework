@@ -1,7 +1,7 @@
+use axum::Json;
+use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
-
-use crate::reply::{Response, Result, json as json_answer};
 
 /// A JSON-RPC message of a client.
 #[derive(Debug)]
@@ -21,7 +21,7 @@ pub(super) struct Refusal {
 }
 
 impl Message {
-    pub(super) fn parse(mut body: Map<String, Value>) -> std::result::Result<Self, Refusal> {
+    pub(super) fn parse(mut body: Map<String, Value>) -> Result<Self, Refusal> {
         let method = body.get("method").and_then(Value::as_str).map(str::to_owned);
         let known = body.get("jsonrpc").is_some_and(|version| version == "2.0");
         let params = body.remove("params").as_mut().and_then(Value::as_object_mut).map(std::mem::take);
@@ -81,11 +81,8 @@ impl Refusal {
         refusal(StatusCode::OK, -32602, "Invalid arguments: send a valid value for each parameter of the path")
     }
 
-    pub(super) fn answer(self, id: Option<&Value>) -> Result<Response> {
-        let mut response = json_answer(&json!({ "jsonrpc": "2.0", "id": id, "error": self.error }))?;
-        *response.status_mut() = self.status;
-
-        Ok(response)
+    pub(super) fn answer(self, id: Option<&Value>) -> Response {
+        (self.status, Json(json!({ "jsonrpc": "2.0", "id": id, "error": self.error }))).into_response()
     }
 }
 
@@ -95,6 +92,6 @@ pub(super) fn refusal(status: StatusCode, code: i32, message: &str) -> Refusal {
 }
 
 /// The answer to a request that succeeded.
-pub(super) fn result(id: Option<&Value>, result: &Value) -> Result<Response> {
-    json_answer(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+pub(super) fn result(id: Option<&Value>, result: &Value) -> Response {
+    Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
 }

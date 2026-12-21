@@ -1,83 +1,117 @@
-use std::hash::{BuildHasher, RandomState};
+//! What every request goes through before the routes, and every answer after them.
 
+use std::any::Any;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::Request;
+use axum::middleware::{Next, from_fn};
+use axum::response::{IntoResponse, Response};
+use http::StatusCode;
 use http::header::{
-    AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, COOKIE, HeaderMap, HeaderName, HeaderValue,
+    AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, COOKIE, HeaderName, HeaderValue,
     REFERRER_POLICY, SET_COOKIE, VARY, X_CONTENT_TYPE_OPTIONS,
 };
-use http::{Method, StatusCode};
+use tower::util::BoxCloneSyncService;
+use tower::{ServiceBuilder, ServiceExt};
+use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
+use tower_http::set_header::SetResponseHeaderLayer;
+use tower_http::trace::TraceLayer;
+use tracing::Span;
 
-use crate::path::has_version;
-use crate::reply::Response;
-use crate::request::Request;
+use crate::problem::Problem;
+use crate::version::has_version;
+
+/// A whole API as one service of tower.
+pub(crate) type ApiService = BoxCloneSyncService<Request, Response, std::convert::Infallible>;
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 /// The most characters of a request id that a client gives.
 const MAX_ID_LENGTH: usize = 64;
 
-/// The headers of every answer, unless the handler or a middleware set another value.
-const DEFAULTS: [(HeaderName, HeaderValue); 3] = [
-    (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
-    (CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'")),
-    (REFERRER_POLICY, HeaderValue::from_static("no-referrer")),
-];
+/// Gives each request an id and a span in the log, and each answer its default headers, unless a handler set others.
+pub(crate) fn finished(routes: axum::Router) -> ApiService {
+    let trace = TraceLayer::new_for_http().make_span_with(span).on_request(()).on_failure(()).on_response(log);
+    let service = ServiceBuilder::new()
+        .map_request(without_unsafe_id)
+        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+        .layer(PropagateRequestIdLayer::x_request_id())
+        .layer(trace)
+        .layer(fixed(X_CONTENT_TYPE_OPTIONS, "nosniff"))
+        .layer(fixed(CONTENT_SECURITY_POLICY, "default-src 'none'; frame-ancestors 'none'"))
+        .layer(fixed(REFERRER_POLICY, "no-referrer"))
+        .layer(from_fn(finish))
+        .map_response(without_false_length)
+        .service(routes);
 
-/// What the answer to a request owes to it, read before the handler takes the request.
-#[derive(Debug)]
-pub(crate) struct Outgoing {
-    id: HeaderValue,
-    head: bool,
-    /// The request is signed: a shared cache never keeps its answer.
-    signed: bool,
-    /// The path has no version, so that `Accept-Version` chooses it.
-    unversioned: bool,
+    BoxCloneSyncService::new(service.map_response(IntoResponse::into_response))
 }
 
-impl Outgoing {
-    pub(crate) fn of(request: &Request) -> Self {
-        let headers = request.headers();
-
-        Self {
-            id: request_id(headers),
-            head: request.method() == Method::HEAD,
-            signed: headers.contains_key(AUTHORIZATION) || headers.contains_key(COOKIE),
-            unversioned: !has_version(request.path()),
-        }
-    }
-
-    /// The id of the request: that of its `X-Request-Id` header when it is safe to log, a new one otherwise.
-    pub(crate) const fn id(&self) -> &HeaderValue {
-        &self.id
-    }
-
-    pub(crate) fn finish(self, mut response: Response) -> Response {
-        let cache = self.cache_control(&response);
-        set_defaults(response.headers_mut(), cache);
-        response.headers_mut().insert(REQUEST_ID, self.id);
-
-        if self.unversioned {
-            response.headers_mut().append(VARY, HeaderValue::from_static("Accept-Version"));
-        }
-
-        if self.head { without_body(response) } else { response }
-    }
-
-    /// A client may keep an answer but checks its `ETag` before it uses it; a cookie or a `401` is never kept.
-    fn cache_control(&self, response: &Response) -> HeaderValue {
-        let secret = is_secret(response);
-
-        if secret {
-            return HeaderValue::from_static("no-store");
-        }
-
-        HeaderValue::from_static(if self.signed { "private, no-cache" } else { "no-cache" })
-    }
+fn fixed(name: HeaderName, value: &'static str) -> SetResponseHeaderLayer<HeaderValue> {
+    SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value))
 }
 
-/// Sets the headers of every answer that neither the handler nor a middleware set.
-fn set_defaults(headers: &mut HeaderMap, cache: HeaderValue) {
-    for (name, value) in DEFAULTS.into_iter().chain([(CACHE_CONTROL, cache)]) {
-        headers.entry(name).or_insert(value);
+/// The span of a request. Its query string stays out of the log, as it may hold a secret.
+fn span(request: &Request) -> Span {
+    let id = request.headers().get(REQUEST_ID).map(tracing::field::debug);
+
+    tracing::info_span!("request", id, method = %request.method(), path = request.uri().path())
+}
+
+fn log<B>(response: &http::Response<B>, duration: Duration, _: &Span) {
+    tracing::debug!(status = response.status().as_u16(), ?duration, "answered");
+}
+
+/// The answer to a panic of a handler: that of an internal error.
+pub(crate) fn panicked(panic: Box<dyn Any + Send>) -> Response<Body> {
+    let formatted = panic.downcast::<String>().map(|text| *text);
+    let text = formatted.or_else(literal_message).unwrap_or_else(|_| String::from("unknown"));
+
+    Problem::internal(format!("panic: {text}")).into_response()
+}
+
+/// The message of a panic without arguments.
+fn literal_message(panic: Box<dyn Any + Send>) -> Result<String, Box<dyn Any + Send>> {
+    panic.downcast::<&str>().map(|text| (*text).to_owned())
+}
+
+/// Removes a request id that is not safe in a log line: it is up to 64 letters, digits, dots, underscores or dashes.
+fn without_unsafe_id(mut request: Request) -> Request {
+    if request.headers().get(REQUEST_ID).is_some_and(|id| !is_safe_id(id.as_bytes())) {
+        request.headers_mut().remove(REQUEST_ID);
     }
+
+    request
+}
+
+fn is_safe_id(id: &[u8]) -> bool {
+    let length = (1..=MAX_ID_LENGTH).contains(&id.len());
+
+    length && id.iter().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
+}
+
+/// Sets the headers of an answer that depend on its request.
+async fn finish(request: Request, next: Next) -> Response {
+    let signed = [AUTHORIZATION, COOKIE].iter().any(|name| request.headers().contains_key(name));
+    let unversioned = !has_version(request.uri().path());
+    let mut response = next.run(request).await;
+    let cache = cache_control(&response, signed);
+    response.headers_mut().entry(CACHE_CONTROL).or_insert(cache);
+
+    if unversioned {
+        response.headers_mut().append(VARY, HeaderValue::from_static("Accept-Version"));
+    }
+
+    response
+}
+
+/// Removes the `Content-Length: 0` that Axum gives to a `204` and a `304`, which RFC 9110 (8.6) forbids.
+fn without_false_length(mut response: Response) -> Response {
+    if [StatusCode::NO_CONTENT, StatusCode::NOT_MODIFIED].contains(&response.status()) {
+        response.headers_mut().remove(CONTENT_LENGTH);
+    }
+
+    response
 }
 
 /// Tells whether the answer sets a cookie, or refuses the credentials of the client.
@@ -85,29 +119,12 @@ fn is_secret(response: &Response) -> bool {
     response.headers().contains_key(SET_COOKIE) || response.status() == StatusCode::UNAUTHORIZED
 }
 
-/// The answer to a `HEAD`: the headers of the `GET`, with the length of its body when it has one.
-fn without_body(response: Response) -> Response {
-    let (mut head, body) = response.into_parts();
-    let length = (!body.is_empty()).then(|| (CONTENT_LENGTH, HeaderValue::from(body.len())));
-    head.headers.extend(length);
+/// A client may keep an answer but checks its `ETag` before it uses it; a cookie or a `401` is never kept, and a shared
+/// cache never keeps the answer to a `signed` request.
+fn cache_control(response: &Response, signed: bool) -> HeaderValue {
+    if is_secret(response) {
+        return HeaderValue::from_static("no-store");
+    }
 
-    Response::from_parts(head, bytes::Bytes::new())
-}
-
-fn request_id(headers: &HeaderMap) -> HeaderValue {
-    let sent = headers.get(REQUEST_ID).filter(|id| is_safe_id(id.as_bytes()));
-
-    sent.cloned().unwrap_or_else(new_id)
-}
-
-/// Tells whether an id can go into a log line as it is: up to 64 letters, digits, dots, underscores or dashes.
-fn is_safe_id(id: &[u8]) -> bool {
-    let length = (1..=MAX_ID_LENGTH).contains(&id.len());
-
-    length && id.iter().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
-}
-
-/// A new id: unique, not secret. The keys of each `RandomState` are random and never the same twice.
-fn new_id() -> HeaderValue {
-    HeaderValue::from(RandomState::new().hash_one(REQUEST_ID.as_str()))
+    HeaderValue::from_static(if signed { "private, no-cache" } else { "no-cache" })
 }

@@ -3,40 +3,50 @@
 use std::error::Error;
 
 use orbel::testing::{Answer, Client};
-use orbel::{App, Config, NoContent, Path, Resource, Result, RouteError, Router, StatusCode, Target};
+use orbel::{App, Config, NoContent, Path, Resource, Result, RouteError, Router, State, StatusCode, Target};
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 type Test = std::result::Result<(), Box<dyn Error>>;
 
-async fn named(name: &'static str) -> Result<Resource<&'static str>> {
+async fn named(State(name): State<&'static str>) -> Result<Resource<&'static str>> {
     Ok(Resource(name))
 }
 
-async fn show(_: &'static str, Path(id): Path<u64>) -> Result<Resource<u64>> {
+async fn show(Path(id): Path<u64>) -> Result<Resource<u64>> {
     Ok(Resource(id))
 }
 
-async fn comment(_: &'static str, Path(post): Path<String>, Path(id): Path<u8>) -> Result<Resource<Value>> {
+async fn comment(Path((post, id)): Path<(String, u8)>) -> Result<Resource<Value>> {
     Ok(Resource(json!([post, id])))
 }
 
-async fn place(_: &'static str, Path(row): Path<u8>, Path(seat): Path<u8>, target: Target) -> Result<Resource<Value>> {
-    Ok(Resource(json!([row, seat, target.member(1)])))
+/// The parameters of a path, by their names.
+#[derive(Deserialize, JsonSchema)]
+struct Place {
+    seat: u8,
+    row: u8,
 }
 
-async fn remove(_: &'static str, Path(_): Path<u64>) -> Result<NoContent> {
+async fn place(Path(place): Path<Place>, target: Target) -> Result<Resource<Value>> {
+    Ok(Resource(json!([place.row, place.seat, target.member(1)])))
+}
+
+async fn remove(Path(_): Path<u64>) -> Result<NoContent> {
     Ok(NoContent)
 }
 
 fn client() -> std::result::Result<Client, RouteError> {
-    let users = Router::new("users").get("/users", named).post("/users", named).put("/users", named);
-    let user = Router::new("user").get("/users/{id}", show).patch("/users/{id}", show).delete("/users/{id}", remove);
-    let fixed = Router::new("me").get("/users/me", named).get("/users/{id}/avatar", show);
-    let posts = Router::new("posts").get("/{post}/comments/{id}", comment).get("/rows/{row}/{seat}", place);
+    let users = Router::new().get("/users", named).post("/users", named).put("/users", named).with_state("users");
+    let user = Router::new().get("/users/{id}", show).patch("/users/{id}", show).delete("/users/{id}", remove);
+    let fixed = Router::new().get("/users/me", named).get("/users/{id}/avatar", show).with_state("me");
+    let posts = Router::new().get("/{post}/comments/{id}", comment).get("/rows/{row}/{seat}", place);
     let first = users.merge(user).merge(fixed).nest("/posts", posts);
-    let app = App::new(Config::default()).version(1, first).version(2, Router::new("second").get("/users", named));
+    let second = Router::new().get("/users", named).with_state("second");
+    let app = App::new(Config::default()).version(1, first).version(2, second);
 
-    app.routes(Router::new("home").get("/", named)).build().map(Client::new)
+    app.routes(Router::new().get("/", named).with_state("home")).build().map(Client::new)
 }
 
 fn shown(answer: &Answer) -> serde_json::Result<Value> {
@@ -100,7 +110,7 @@ async fn refuses_a_method_that_the_path_does_not_take() -> Test {
     let refused = client()?.delete("/v1/users").await?;
 
     assert_eq!(refused.status(), StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(refused.header("allow"), Some("GET, POST, PUT, HEAD, OPTIONS"));
+    assert_eq!(refused.header("allow"), Some("GET,HEAD,POST,PUT"));
     assert_eq!(refused.at("/detail")?, "Method DELETE is not allowed on \"/v1/users\".");
     Ok(())
 }
@@ -110,7 +120,7 @@ async fn names_the_methods_of_a_path_to_options() -> Test {
     let options = client()?.send(bare_request("OPTIONS", "/v1/users/7")?).await?;
 
     assert_eq!(options.status(), StatusCode::NO_CONTENT);
-    assert_eq!(options.header("allow"), Some("DELETE, GET, PATCH, HEAD, OPTIONS"));
+    assert_eq!(options.header("allow"), Some("GET,HEAD,PATCH,DELETE"));
     Ok(())
 }
 
@@ -154,19 +164,34 @@ async fn varies_by_version_when_the_path_has_none() -> Test {
     Ok(())
 }
 
+/// Why an API refuses these routes.
+fn refusal(router: Router<&'static str>) -> Option<RouteError> {
+    App::new(Config::default()).routes(router.with_state("")).build().err()
+}
+
 #[test]
-fn refuses_a_route_that_can_never_answer() {
-    let built = |router: Router<&'static str>| App::new(Config::default()).routes(router).build().err();
-    let malformed = |path: &str| built(Router::new("").get(path, named));
-    let error = |route: &str| Some(RouteError::MalformedPath(format!("GET {route}")));
+fn refuses_a_malformed_path() {
+    for path in ["users", "/users/", "/users//me", "/users/{}", "/users/{id", "/users/x{id}", "/users/{*id}"] {
+        let error = RouteError::MalformedPath(format!("GET {path}"));
 
-    for path in ["users", "/users/", "/users//me", "/users/{}", "/users/{id", "/users/x{id}"] {
-        assert_eq!(malformed(path), error(path));
+        assert_eq!(refusal(Router::new().get(path, named)), Some(error));
     }
+}
 
-    let twice = Router::new("").get("/users/{id}", show).get("/users/{user_id}", show);
-    assert_eq!(built(twice), Some(RouteError::Duplicate(String::from("GET /users/{user_id}"))));
-    assert_eq!(malformed("/users/{id}"), Some(RouteError::Parameters(String::from("GET /users/{id}"))));
+#[test]
+fn refuses_two_routes_of_the_same_requests() {
+    let renamed = Router::new().get("/users/{id}", show).get("/users/{user_id}", show);
+    let again = Router::new().post("/users", named).post("/users", named);
+
+    assert_eq!(refusal(renamed), Some(RouteError::Duplicate(String::from("GET /users/{user_id}"))));
+    assert_eq!(refusal(again), Some(RouteError::Duplicate(String::from("POST /users"))));
+}
+
+#[test]
+fn refuses_a_handler_that_ignores_a_parameter() {
+    let ignoring = Router::new().get("/users/{id}", named);
+
+    assert_eq!(refusal(ignoring), Some(RouteError::Parameters(String::from("GET /users/{id}"))));
 }
 
 #[test]
@@ -178,7 +203,7 @@ fn says_what_is_wrong_with_a_route() {
 
     assert_eq!(messages[0], "the path of the route `GET /users` is malformed");
     assert_eq!(messages[1], "the route `GET /users` answers the same paths, or has the same tool name, as another one");
-    assert_eq!(messages[2], "the handler of `GET /users` does not take one `Path` for each parameter of the path");
+    assert_eq!(messages[2], "the handler of `GET /users` does not take each parameter of the path in its `Path`");
 }
 
 #[test]
@@ -191,9 +216,10 @@ fn shows_the_settings_of_an_api() -> Test {
 
 #[test]
 fn shows_the_routes_of_a_router() {
-    let router = Router::new("").get("/users", named).delete("/users/{id}", remove);
+    let router: Router<&str> = Router::new().get("/users", named).delete("/users/{id}", remove);
 
     assert_eq!(format!("{router:?}"), "Router { routes: [GET /users, DELETE /users/{id}], .. }");
+    assert!(format!("{:?}", App::new(Config::default()).routes(Router::default())).ends_with("[], .. }, .. }"));
 }
 
 fn bare_request(method: &str, path: &str) -> http::Result<http::Request<bytes::Bytes>> {

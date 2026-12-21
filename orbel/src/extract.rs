@@ -1,68 +1,43 @@
-mod body;
+mod json;
 mod query;
 mod target;
 
-use std::str::FromStr;
-
+use axum::extract::FromRequestParts;
 use http::StatusCode;
+use http::request::Parts;
 use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
 
-use crate::openapi::Operation;
+use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
-use crate::reply::Result;
-use crate::request::Request;
 
-pub use body::Body;
-pub(crate) use body::read_object;
+pub use json::Json;
+pub(crate) use json::read_object;
 pub use query::Query;
 pub use target::Target;
 pub(crate) use target::encoded_segment;
 
-/// An argument that a handler reads from the request.
+/// The parameters of the path, as [`axum::extract::Path`] reads them: `Path<i64>` for one, `Path<(i64, i64)>` for two
+/// in their order, or a struct that has a field for each name.
 ///
-/// ```
-/// use orbel::{FromRequest, Problem, Request, Result, StatusCode};
-///
-/// struct Language(String);
-///
-/// impl FromRequest for Language {
-///     async fn from_request(request: &mut Request) -> Result<Self> {
-///         let language = request.header("accept-language").map(|header| Self(header.to_owned()));
-///
-///         language.ok_or_else(|| Problem::new(StatusCode::BAD_REQUEST, "Send Accept-Language."))
-///     }
-/// }
-/// ```
-pub trait FromRequest: Sized {
-    /// The parameters of the path that it takes. The router checks at start that a route has as many.
-    const PARAMETERS: usize = 0;
-
-    /// Reads the argument, or the problem to answer.
-    fn from_request(request: &mut Request) -> impl Future<Output = Result<Self>> + Send;
-
-    /// Describes what the argument reads for the `OpenAPI` document: nothing by default.
-    fn describe(_: &mut Operation<'_>) {}
-}
-
-/// The next parameter of the path, in order: a handler of `/users/{user_id}/posts/{id}` takes two.
-///
-/// A parameter that `T` cannot read answers `404`, as no such resource exists.
+/// A parameter that `T` cannot read answers `404`, as no such resource exists. The API checks at start that `T` has the
+/// parameters of the path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Path<T>(pub T);
 
-impl<T: FromStr + JsonSchema + Send> FromRequest for Path<T> {
-    const PARAMETERS: usize = 1;
+impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T> {
+    type Rejection = Problem;
 
-    async fn from_request(request: &mut Request) -> Result<Self> {
-        let value = request.next_parameter().and_then(|parameter| parameter.parse().ok());
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Problem> {
+        let read = axum::extract::Path::from_request_parts(parts, state).await;
 
-        value.map(Self).ok_or_else(|| no_route(request.path()))
+        read.map(|axum::extract::Path(value)| Self(value)).map_err(|_| no_route(parts.uri.path()))
     }
+}
 
+impl<T: JsonSchema> Describe for Path<T> {
     fn describe(operation: &mut Operation<'_>) {
-        let schema = operation.schema::<T>();
-
-        operation.path_parameter(schema);
+        operation.path_parameters::<T>();
     }
 }
 

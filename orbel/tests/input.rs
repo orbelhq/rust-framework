@@ -4,7 +4,7 @@ use std::error::Error;
 
 use orbel::input::Field;
 use orbel::testing::{Answer, Client};
-use orbel::{App, Body, Choice, Config, Input, Page, Paging, Patch, Query, Resource, Result, Router, StatusCode};
+use orbel::{App, Choice, Config, Input, Json, Page, Paging, Patch, Query, Resource, Result, Router, StatusCode};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -48,29 +48,28 @@ struct UpdateTicket {
     seat: Patch<String>,
 }
 
-async fn from_body((): (), Body(input): Body<Everything>) -> Result<Resource<Everything>> {
+async fn from_body(Json(input): Json<Everything>) -> Result<Resource<Everything>> {
     Ok(Resource(input))
 }
 
-async fn from_query((): (), Query(input): Query<Everything>) -> Result<Resource<Everything>> {
+async fn from_query(Query(input): Query<Everything>) -> Result<Resource<Everything>> {
     Ok(Resource(input))
 }
 
 /// Updates a ticket whose seat is A1.
-async fn update((): (), Body(input): Body<UpdateTicket>) -> Result<Resource<Option<String>>> {
+async fn update(Json(input): Json<UpdateTicket>) -> Result<Resource<Option<String>>> {
     let mut seat = Some(String::from("A1"));
     input.seat.apply(&mut seat);
 
     Ok(Resource(seat))
 }
 
-async fn paged((): (), paging: Paging) -> Result<Page<i64>> {
+async fn paged(paging: Paging) -> Result<Page<i64>> {
     Ok(Page::new(vec![paging.offset(), paging.limit()], paging.meta(41)))
 }
 
 fn client() -> std::result::Result<Client, orbel::RouteError> {
-    let router =
-        Router::new(()).post("/", from_body).get("/", from_query).get("/pages", paged).patch("/ticket", update);
+    let router = Router::new().post("/", from_body).get("/", from_query).get("/pages", paged).patch("/ticket", update);
 
     App::new(Config::default()).routes(router).build().map(Client::new)
 }

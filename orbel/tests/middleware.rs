@@ -1,63 +1,56 @@
 //! The middlewares: their order, and those that Orbel brings.
 
 use std::error::Error;
-use std::net::IpAddr;
+use std::net::SocketAddr;
 use std::time::Duration;
 
+use orbel::axum::Extension;
+use orbel::axum::extract::{ConnectInfo, Request, State};
+use orbel::axum::middleware::{Next, from_fn, from_fn_with_state};
+use orbel::axum::response::Response;
 use orbel::testing::{Answer, Client};
-use orbel::{
-    Api, App, Config, Cors, FromRequest, Middleware, Next, Problem, Request, Resource, Response, Result, Router,
-    StatusCode, Throttle, header,
-};
+use orbel::{Api, App, ClientIp, Config, HeaderValue, Problem, Resource, Router, StatusCode, Throttle, cors};
+use tower::ServiceExt;
+use tower_http::cors::{Any, CorsLayer};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+/// An origin that the API allows.
+const APP: &str = "https://app.example.com";
 
-/// Adds its name to the header `x-trail` of the answer, and to the trail that the handler reads.
-struct Trail(&'static str);
+type Test = Result<(), Box<dyn Error>>;
 
+/// The names of the middlewares that ran, in their order.
 #[derive(Debug, Clone, Default)]
 struct Names(Vec<&'static str>);
 
-impl Middleware for Trail {
-    async fn handle(&self, mut request: Request, next: Next<'_>) -> Result<Response> {
-        request.extensions_mut().get_or_insert_default::<Names>().0.push(self.0);
-        assert!(format!("{next:?}").starts_with("Next { layers: "));
-        let mut response = next.run(request).await;
-        response.headers_mut().append("x-trail", header::HeaderValue::from_static(self.0));
-        Ok(response)
-    }
+/// Adds its name to the header `x-trail` of the answer, and to the trail that the handler reads.
+async fn trailed(State(name): State<&'static str>, mut request: Request, next: Next) -> Response {
+    request.extensions_mut().get_or_insert_default::<Names>().0.push(name);
+    let mut response = next.run(request).await;
+    response.headers_mut().append("x-trail", HeaderValue::from_static(name));
+    response
 }
 
-struct Closed;
-
-impl Middleware for Closed {
-    async fn handle(&self, request: Request, _: Next<'_>) -> Result<Response> {
-        Err(Problem::new(StatusCode::SERVICE_UNAVAILABLE, format!("{} is closed.", request.client())))
-    }
+async fn closed(ClientIp(client): ClientIp, _: Request, _: Next) -> Problem {
+    Problem::new(StatusCode::SERVICE_UNAVAILABLE, format!("{client} is closed."))
 }
 
-impl FromRequest for Names {
-    async fn from_request(request: &mut Request) -> Result<Self> {
-        Ok(request.extensions().get::<Self>().cloned().unwrap_or_default())
-    }
+async fn trail(Extension(Names(names)): Extension<Names>) -> Resource<Vec<&'static str>> {
+    Resource(names)
 }
 
-async fn trail((): (), Names(names): Names) -> Result<Resource<Vec<&'static str>>> {
-    Ok(Resource(names))
-}
+fn api(app: App) -> Result<Api, orbel::RouteError> {
+    let closed = Router::new().get("/closed", trail).layer(from_fn(closed));
+    let inner = Router::new().get("/trail", trail).merge(closed).layer(from_fn_with_state("inner", trailed));
+    let routes = Router::new().nest("/admin", inner).get("/trail", trail);
 
-fn api(app: App) -> std::result::Result<Api, orbel::RouteError> {
-    let closed = Router::new(()).get("/closed", trail).middleware(Closed);
-    let inner = Router::new(()).get("/trail", trail).middleware(Trail("inner")).merge(closed);
-
-    app.routes(Router::new(()).middleware(Trail("outer")).nest("/admin", inner).get("/trail", trail)).build()
+    app.routes(routes.layer(from_fn_with_state("outer", trailed))).build()
 }
 
 fn app() -> App {
     App::new(Config::default())
 }
 
-async fn ask(app: App, method: &str, headers: &[(&'static str, &str)]) -> std::result::Result<Answer, Box<dyn Error>> {
+async fn ask(app: App, method: &str, headers: &[(&'static str, &str)]) -> Result<Answer, Box<dyn Error>> {
     let mut request = http::Request::builder().method(method).uri("/trail");
 
     for (name, value) in headers {
@@ -68,8 +61,9 @@ async fn ask(app: App, method: &str, headers: &[(&'static str, &str)]) -> std::r
 }
 
 #[tokio::test]
-async fn runs_the_first_middleware_outermost() -> Test {
-    let client = Client::new(api(app().middleware(Trail("app")).middleware(Trail("second")))?);
+async fn runs_the_last_middleware_first() -> Test {
+    let client =
+        Client::new(api(app().layer(from_fn_with_state("second", trailed)).layer(from_fn_with_state("app", trailed)))?);
     let answer = client.get("/admin/trail").await?;
 
     assert_eq!(answer.body(), br#"{"data":["app","second","outer","inner"]}"#);
@@ -92,7 +86,7 @@ async fn answers_the_problem_of_a_middleware() -> Test {
 
 #[tokio::test]
 async fn limits_the_requests_of_a_client() -> Test {
-    let client = Client::new(api(app().middleware(Throttle::new(1, Duration::from_hours(1_000_000))))?);
+    let client = Client::new(api(app().layer(Throttle::new(1, Duration::from_hours(1_000_000))))?);
     let first = client.get("/trail").await?;
     let second = client.get("/trail").await?;
 
@@ -106,12 +100,13 @@ async fn limits_the_requests_of_a_client() -> Test {
 #[tokio::test]
 async fn counts_the_client_that_a_trusted_proxy_names() -> Test {
     let config = Config { trusted_proxies: vec!["10.0.0.1/32".parse()?], ..Config::default() };
-    let api = api(App::new(config).middleware(Throttle::new(1, Duration::from_hours(1_000_000))))?;
-    let peer: IpAddr = "10.0.0.1".parse()?;
+    let api = api(App::new(config).layer(Throttle::new(1, Duration::from_hours(1_000_000))))?;
+    let peer: SocketAddr = "10.0.0.1:4000".parse()?;
 
     for client in ["203.0.113.1", "203.0.113.2"] {
-        let request = http::Request::get("/trail").header("x-forwarded-for", client).body(String::new())?;
-        assert_eq!(api.handle(request, peer).await.status(), StatusCode::OK);
+        let request = Request::get("/trail").header("x-forwarded-for", client).extension(ConnectInfo(peer));
+        let answer = api.clone().into_service().oneshot(request.body(String::new().into())?).await?;
+        assert_eq!(answer.status(), StatusCode::OK);
     }
 
     Ok(())
@@ -119,42 +114,42 @@ async fn counts_the_client_that_a_trusted_proxy_names() -> Test {
 
 #[tokio::test]
 async fn lets_the_listed_origins_read_every_answer() -> Test {
-    let cors = Cors::origins(["https://app.example.com"]);
-    let allowed = ask(app().middleware(cors), "GET", &[("origin", "https://app.example.com")]).await?;
+    let layer = cors([HeaderValue::from_static(APP)]);
+    let allowed = ask(app().layer(layer), "GET", &[("origin", "https://app.example.com")]).await?;
 
     assert_eq!(allowed.header("access-control-allow-origin"), Some("https://app.example.com"));
     assert_eq!(allowed.header("access-control-allow-credentials"), None);
-    assert!(allowed.header("access-control-expose-headers").is_some_and(|names| names.contains("ETag")));
+    assert!(allowed.header("access-control-expose-headers").is_some_and(|names| names.contains("etag")));
     Ok(())
 }
 
 #[tokio::test]
 async fn gives_no_right_to_another_origin() -> Test {
-    let cors = Cors::origins(["https://app.example.com"]);
-    let refused = ask(app().middleware(cors), "GET", &[("origin", "https://evil.example.com")]).await?;
+    let layer = cors([HeaderValue::from_static(APP)]);
+    let refused = ask(app().layer(layer), "GET", &[("origin", "https://evil.example.com")]).await?;
 
-    assert_eq!((refused.status(), refused.header("vary")), (StatusCode::OK, Some("Origin")));
+    assert_eq!(refused.status(), StatusCode::OK);
+    assert!(refused.header("vary").is_some_and(|names| names.contains("origin")));
     assert_eq!(refused.header("access-control-allow-origin"), None);
-    assert_eq!(refused.header("access-control-expose-headers"), None);
     Ok(())
 }
 
 /// The answer to a browser that asks whether `https://app.example.com` may send a `PATCH`.
-async fn preflight(cors: Cors) -> std::result::Result<Answer, Box<dyn Error>> {
+async fn preflight(layer: CorsLayer) -> Result<Answer, Box<dyn Error>> {
     let headers = [
         ("origin", "https://app.example.com"),
         ("access-control-request-method", "PATCH"),
         ("access-control-request-headers", "content-type"),
     ];
 
-    ask(app().middleware(cors), "OPTIONS", &headers).await
+    ask(app().layer(layer), "OPTIONS", &headers).await
 }
 
 #[tokio::test]
 async fn answers_a_preflight_request() -> Test {
-    let answer = preflight(Cors::origins_with_credentials(["https://app.example.com"])).await?;
+    let answer = preflight(cors([HeaderValue::from_static(APP)]).allow_credentials(true)).await?;
 
-    assert_eq!(answer.status(), StatusCode::NO_CONTENT);
+    assert_eq!(answer.status(), StatusCode::OK);
     assert_eq!(answer.header("access-control-allow-methods"), Some("PATCH"));
     assert_eq!(answer.header("access-control-allow-headers"), Some("content-type"));
     assert_eq!(answer.header("access-control-allow-credentials"), Some("true"));
@@ -163,25 +158,24 @@ async fn answers_a_preflight_request() -> Test {
 }
 
 #[tokio::test]
-async fn leaves_the_preflight_of_another_origin_to_the_routes() -> Test {
-    let answer = preflight(Cors::origins([])).await?;
+async fn gives_no_right_to_the_preflight_of_another_origin() -> Test {
+    let answer = preflight(cors([HeaderValue::from_static("https://other.example.com")])).await?;
 
-    assert_eq!(answer.header("allow"), Some("GET, HEAD, OPTIONS"));
-    assert_eq!(answer.header("access-control-allow-methods"), None);
+    assert_eq!(answer.header("access-control-allow-origin"), None);
     Ok(())
 }
 
 #[tokio::test]
 async fn opens_a_public_api_to_any_origin() -> Test {
-    let answer = ask(app().middleware(Cors::any()), "GET", &[("origin", "https://a.dev")]).await?;
+    let answer = ask(app().layer(cors(Any)), "GET", &[("origin", "https://a.dev")]).await?;
 
     assert_eq!(answer.header("access-control-allow-origin"), Some("*"));
-    assert_eq!(answer.header("vary"), Some("Accept-Version"));
+    assert!(answer.header("vary").is_some_and(|names| !names.contains("origin")));
     Ok(())
 }
 
 /// The status of a request to this `Host`, in debug on `address`.
-async fn in_debug(address: &str, host: &str) -> std::result::Result<StatusCode, Box<dyn Error>> {
+async fn in_debug(address: &str, host: &str) -> Result<StatusCode, Box<dyn Error>> {
     let config = Config { debug: true, address: address.parse()?, ..Config::default() };
 
     Ok(ask(App::new(config), "GET", &[("host", host)]).await?.status())
