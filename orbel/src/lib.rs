@@ -28,6 +28,7 @@
 //! # }
 //! ```
 
+mod api;
 mod app;
 mod conditional;
 mod config;
@@ -36,6 +37,7 @@ mod database;
 mod extract;
 mod handler;
 pub mod input;
+mod mcp;
 mod middleware;
 pub mod openapi;
 mod outgoing;
@@ -50,7 +52,8 @@ mod server;
 pub mod testing;
 mod token;
 
-pub use app::{Api, App};
+pub use api::Api;
+pub use app::App;
 pub use conditional::Precondition;
 pub use config::{Config, ConfigError, Secret};
 pub use extract::{Body, FromRequest, Path, Query, Target};

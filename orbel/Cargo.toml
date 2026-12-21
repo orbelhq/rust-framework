@@ -12,6 +12,7 @@ readme.workspace = true
 authors.workspace = true
 
 [dependencies]
+base64.workspace = true
 bytes.workspace = true
 dotenvy.workspace = true
 form_urlencoded.workspace = true

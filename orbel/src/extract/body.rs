@@ -30,23 +30,27 @@ pub struct Body<T>(pub T);
 
 impl<T: Input + Send> FromRequest for Body<T> {
     async fn from_request(request: &mut Request) -> Result<Self> {
-        let media = request.header(CONTENT_TYPE.as_str()).map(essence);
-
-        // A declared type that is not JSON is refused even without a body: a form of another site always declares one.
-        if media.as_deref().is_some_and(|media| !is_json(media)) {
-            return Err(unsupported_media());
-        }
-
-        let content = read(request.take_body()).await?;
-        let fields = object(&content, media.is_some())?;
-
-        Fields::from_json(fields).read().map(Self)
+        Fields::from_json(read_object(request).await?).read().map(Self)
     }
 
     fn describe(operation: &mut Operation<'_>) {
         operation.body(&Shape::of::<T>().into_body());
         operation.refusal(StatusCode::UNPROCESSABLE_ENTITY);
     }
+}
+
+/// The object of the JSON body, empty without a body.
+pub(crate) async fn read_object(request: &mut Request) -> Result<Map<String, Value>> {
+    let media = request.header(CONTENT_TYPE.as_str()).map(essence);
+
+    // A declared type that is not JSON is refused even without a body: a form of another site always declares one.
+    if media.as_deref().is_some_and(|media| !is_json(media)) {
+        return Err(unsupported_media());
+    }
+
+    let content = read(request.take_body()).await?;
+
+    object(&content, media.is_some())
 }
 
 async fn read(body: Incoming) -> Result<Bytes> {

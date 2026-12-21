@@ -16,7 +16,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::signal;
 use tokio::time::{sleep, timeout};
 
-use crate::app::Api;
+use crate::api::Api;
 use crate::handler::BoxFuture;
 
 /// How long a client may take to send the headers of a request, or to send the next request of its connection.

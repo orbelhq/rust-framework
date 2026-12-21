@@ -1,0 +1,238 @@
+//! The routes as tools of an AI agent.
+
+use std::error::Error;
+
+use http::Request;
+use orbel::testing::{Answer, Client};
+use orbel::{
+    App, Bearer, Body, Config, Created, Input, Middleware, Next, NoContent, Page, Paging, Path, Problem, Query,
+    Resource, Response, Result, Router, StatusCode, Target,
+};
+use schemars::JsonSchema;
+use serde_json::{Value, json};
+
+type Test = std::result::Result<(), Box<dyn Error>>;
+type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
+
+const CURRENT: &str = "2026-07-28";
+
+#[derive(Debug, Input)]
+struct ListNotes {
+    tag: Option<Vec<String>>,
+}
+
+#[derive(Debug, Input)]
+struct WriteNote {
+    #[input(max = 20)]
+    text: String,
+}
+
+/// A key with a schema of its own, which the document keeps in its components.
+#[derive(Debug, JsonSchema)]
+struct Key(String);
+
+impl std::str::FromStr for Key {
+    type Err = std::convert::Infallible;
+
+    fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
+        Ok(Self(text.to_owned()))
+    }
+}
+
+async fn list((): (), Query(query): Query<ListNotes>, paging: Paging) -> Result<Page<String>> {
+    Ok(Page::cut(query.tag.unwrap_or_default(), paging))
+}
+
+async fn create((): (), target: Target, Body(input): Body<WriteNote>) -> Result<Created<String>> {
+    Ok(Created::new(target.member(1), input.text))
+}
+
+async fn show((): (), Path(Key(key)): Path<Key>, Bearer(token): Bearer) -> Result<Resource<String>> {
+    Ok(Resource(format!("{key} for {}", token.expose())))
+}
+
+async fn remove((): (), Path(_): Path<u64>) -> Result<NoContent> {
+    Ok(NoContent)
+}
+
+async fn latest((): ()) -> Result<Resource<&'static str>> {
+    Ok(Resource("latest"))
+}
+
+/// Closes a path, whatever leads to it.
+struct Closed(&'static str);
+
+impl Middleware for Closed {
+    async fn handle(&self, request: orbel::Request, next: Next<'_>) -> Result<Response> {
+        if request.path() == self.0 {
+            return Err(Problem::new(StatusCode::FORBIDDEN, "Closed."));
+        }
+
+        Ok(next.run(request).await)
+    }
+}
+
+fn client() -> std::result::Result<Client, orbel::RouteError> {
+    let notes = Router::new(())
+        .get("", list)
+        .tool("List the notes")
+        .post("", create)
+        .tool("Write a note")
+        .get("/{key}", show)
+        .tool("Show a note")
+        .delete("/{key}", remove)
+        .tool("Delete a note")
+        .get("/latest", latest);
+    let app = App::new(Config::default()).info("Notes", "1.2.3").middleware(Closed("/v1/notes/9"));
+
+    app.version(1, Router::new(()).nest("/notes", notes)).build().map(Client::new)
+}
+
+/// Sends a message as a client of the current version does.
+async fn send(method: &str, mut params: Value) -> Outcome<Answer> {
+    let name = params.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": CURRENT,
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    params.as_object_mut().ok_or("no parameters")?.insert("_meta".into(), meta);
+    let message = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+
+    post(&[("mcp-protocol-version", CURRENT), ("mcp-method", method), ("mcp-name", &name)], &message).await
+}
+
+/// Sends a message with these headers.
+async fn post(headers: &[(&str, &str)], message: &Value) -> Outcome<Answer> {
+    let start = Request::post("/mcp").header("content-type", "application/json");
+    let request = headers.iter().fold(start, |request, (name, value)| request.header(*name, *value));
+
+    client()?.send(request.body(message.to_string().into())?).await
+}
+
+/// The result of a call of a tool.
+async fn call(name: &str, arguments: Value) -> Outcome<Value> {
+    Ok(send("tools/call", json!({ "name": name, "arguments": arguments })).await?.at("/result")?)
+}
+
+#[tokio::test]
+async fn discovers_the_server() -> Test {
+    let discovered = send("server/discover", json!({})).await?;
+
+    assert_eq!((discovered.status(), discovered.at("/id")?), (StatusCode::OK, json!(7)));
+    assert_eq!(discovered.at("/result/resultType")?, "complete");
+    assert_eq!(discovered.at("/result/supportedVersions/0")?, CURRENT);
+    assert_eq!(
+        discovered.at("/result/_meta")?,
+        json!({ "io.modelcontextprotocol/serverInfo": { "name": "Notes", "version": "1.2.3" } })
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn lists_the_routes_marked_as_tools() -> Test {
+    let listed = send("tools/list", json!({})).await?;
+    let tools: Vec<Value> = serde_json::from_value(listed.at("/result/tools")?)?;
+    let names: Vec<_> = tools.iter().filter_map(|tool| tool.get("name")?.as_str()).collect();
+
+    assert_eq!(names, ["get_v1_notes", "post_v1_notes", "delete_v1_notes_by_key", "get_v1_notes_by_key"]);
+    assert_eq!(
+        listed.at("/result/tools/3")?,
+        json!({
+            "name": "get_v1_notes_by_key",
+            "description": "Show a note",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "key": listed.at("/result/tools/3/inputSchema/properties/key")? },
+                "required": ["key"]
+            }
+        })
+    );
+    assert_eq!(listed.at("/result/tools/3/inputSchema/properties/key/type")?, "string");
+    Ok(())
+}
+
+#[tokio::test]
+async fn describes_the_arguments_of_a_body_and_a_query_string() -> Test {
+    let listed = send("tools/list", json!({})).await?;
+    let list: Value = listed.at("/result/tools/0/inputSchema")?;
+
+    assert_eq!(listed.at("/result/tools/1/inputSchema/required")?, json!(["text"]));
+    assert_eq!(list.pointer("/properties/tag/type"), Some(&json!("array")));
+    assert_eq!(list.pointer("/properties/per_page/maximum"), Some(&json!(100)));
+    assert_eq!(list.get("required"), Some(&json!([])));
+    Ok(())
+}
+
+#[tokio::test]
+async fn calls_a_route() -> Test {
+    let created = call("post_v1_notes", json!({ "text": "Buy tea" })).await?;
+    let listed = call("get_v1_notes", json!({ "tag": ["a&b", "c"], "per_page": 1, "page": null })).await?;
+
+    assert_eq!(created.get("structuredContent"), Some(&json!({ "data": "Buy tea" })));
+    assert_eq!(created.pointer("/content/0/text"), Some(&json!(r#"{"data":"Buy tea"}"#)));
+    assert_eq!(listed.pointer("/structuredContent/data"), Some(&json!(["a&b"])));
+    assert_eq!(listed.pointer("/structuredContent/meta/total"), Some(&json!(2)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn says_the_status_of_an_answer_without_a_body() -> Test {
+    let removed = call("delete_v1_notes_by_key", json!({ "key": 4 })).await?;
+
+    assert_eq!(removed.pointer("/content/0/text"), Some(&json!("204 No Content")));
+    assert_eq!(removed.get("isError"), Some(&json!(false)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn gives_an_error_of_the_route_to_the_agent() -> Test {
+    let wrong = call("post_v1_notes", json!({})).await?;
+    let closed = call("delete_v1_notes_by_key", json!({ "key": "9" })).await?;
+
+    assert_eq!(wrong.get("isError"), Some(&json!(true)));
+    assert_eq!(wrong.pointer("/structuredContent/errors/text/0"), Some(&json!("The text field is required.")));
+    assert_eq!(closed.pointer("/structuredContent/detail"), Some(&json!("Closed.")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sends_the_token_of_the_agent_to_the_route() -> Test {
+    let message = json!({
+        "jsonrpc": "2.0", "id": "a", "method": "tools/call",
+        "params": { "name": "get_v1_notes_by_key", "arguments": { "key": "a/b c" } }
+    });
+    let anonymous = post(&[], &message).await?;
+    let signed = post(&[("authorization", "Bearer secret")], &message).await?;
+
+    assert_eq!(anonymous.at("/result/structuredContent/status")?, 401);
+    assert_eq!(signed.at("/result/structuredContent/data")?, "a/b c for secret");
+    Ok(())
+}
+
+/// The status, and the code of the JSON-RPC error.
+fn refusal(answer: &Answer) -> serde_json::Result<(u16, Value)> {
+    Ok((answer.status().as_u16(), answer.at("/error/code")?))
+}
+
+#[tokio::test]
+async fn never_leads_a_tool_to_another_route() -> Test {
+    for arguments in [json!({ "key": "latest" }), json!({ "key": "" }), json!({ "key": null }), json!({})] {
+        let refused = send("tools/call", json!({ "name": "get_v1_notes_by_key", "arguments": arguments })).await?;
+
+        assert_eq!(refusal(&refused)?, (200, json!(-32602)), "{arguments}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_what_it_does_not_know() -> Test {
+    let hidden = send("tools/call", json!({ "name": "get_v1_notes_latest" })).await?;
+
+    assert_eq!(hidden.at("/error/message")?, "Unknown tool: get_v1_notes_latest");
+    assert_eq!(refusal(&send("resources/list", json!({})).await?)?, (404, json!(-32601)));
+    assert_eq!(refusal(&post(&[], &json!({ "jsonrpc": "1.0", "method": "ping" })).await?)?, (400, json!(-32600)));
+    assert_eq!(refusal(&post(&[], &json!({ "jsonrpc": "2.0", "id": 1 })).await?)?, (400, json!(-32600)));
+    Ok(())
+}

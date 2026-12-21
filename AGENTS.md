@@ -94,7 +94,7 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 
 | File of `orbel/src/` | Holds |
 | --- | --- |
-| `app.rs` | `App`, which declares the versions and the middlewares; `Api`, which answers a request |
+| `app.rs`, `api.rs` | `App`, which declares the versions and the middlewares; `Api`, which answers a request |
 | `server.rs` | `Api::run` and `Api::serve`: HTTP/1.1 with timeouts and a graceful stop |
 | `router.rs`, `router/tree.rs`, `path.rs` | `Router<S>` with the state of a domain, the tree of its routes, `Accept-Version` |
 | `handler.rs`, `extract.rs` | `Handler` for async functions of up to three extractors: `Path`, `Query`, `Body`, `Paging`, `Target` |
@@ -104,6 +104,7 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 | `middleware.rs` | `Middleware` and `Next`, `Cors`, `Throttle`, localhost only in debug |
 | `config.rs`, `proxy.rs` | `Config` from `.env` and the environment; the client behind the trusted proxies |
 | `openapi.rs` | `Operation`, which `FromRequest::describe` and `Reply::describe` fill in, and the document of the routes |
+| `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
 | `token.rs` | `Token` and its hash, `Bearer`; the application keeps its own sessions, users and passwords |
 | `database.rs` (feature `sqlx`) | The answer to an error of sqlx; the application owns its pool, its queries and its migrations |
 | `testing.rs` | `Client`: requests without a server |
