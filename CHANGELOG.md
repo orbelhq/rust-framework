@@ -21,8 +21,9 @@ All notable changes to this project are documented in this file. The format foll
 - `Config` from `.env` and the environment; `Api::run` with timeouts and a graceful stop; logs through `tracing`.
 - `Token`, a random secret of which only the hash is stored, and the extractor `Bearer`, which answers `401`.
 - An OpenAPI 3.1 document written from the types of the handlers: `Api::openapi`, and `GET /openapi.json` in debug. The
-  JSON of an answer derives `schemars::JsonSchema`; `App::info` names the API.
-- `Router::tool` makes a route a tool of `POST /mcp`, for AI agents: the Model Context Protocol 2026-07-28, and the
+  JSON of an answer derives `schemars::JsonSchema`; `APP_NAME` and `APP_VERSION` name the API, `Router::summary` says what a
+  route does.
+- `Router::mcp` makes a route a tool of `POST /mcp`, for AI agents: the Model Context Protocol 2026-07-28, and the
   clients of the versions from 2025-03-26.
 - Feature `sqlx`: an error of the database answers `500`, or `503` with `Retry-After` when no connection is free.
   `DATABASE_URL` is a `Secret`, which no log shows; `Paging` gives the `LIMIT` and `OFFSET` of a query.

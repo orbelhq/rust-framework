@@ -15,6 +15,8 @@ type Test = std::result::Result<(), Box<dyn Error>>;
 type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
 
 const CURRENT: &str = "2026-07-28";
+/// What the schema of a key says of it.
+const KEY: &str = "A key with a schema of its own, which the document keeps in its components.";
 
 #[derive(Debug, Input)]
 struct ListNotes {
@@ -75,15 +77,20 @@ impl Middleware for Closed {
 fn client() -> std::result::Result<Client, orbel::RouteError> {
     let notes = Router::new(())
         .get("", list)
-        .tool("List the notes")
+        .summary("List the notes")
+        .mcp()
         .post("", create)
-        .tool("Write a note")
+        .summary("Write a note")
+        .mcp()
         .get("/{key}", show)
-        .tool("Show a note")
+        .summary("Show a note")
+        .mcp()
         .delete("/{key}", remove)
-        .tool("Delete a note")
+        .summary("Delete a note")
+        .mcp()
         .get("/latest", latest);
-    let app = App::new(Config::default()).info("Notes", "1.2.3").middleware(Closed("/v1/notes/9"));
+    let config = Config { name: "Notes".into(), version: "1.2.3".into(), ..Config::default() };
+    let app = App::new(config).middleware(Closed("/v1/notes/9"));
 
     app.version(1, Router::new(()).nest("/notes", notes)).build().map(Client::new)
 }
@@ -134,21 +141,21 @@ async fn lists_the_routes_marked_as_tools() -> Test {
     let tools: Vec<Value> = serde_json::from_value(listed.at("/result/tools")?)?;
     let names: Vec<_> = tools.iter().filter_map(|tool| tool.get("name")?.as_str()).collect();
 
-    assert_eq!(names, ["get_v1_notes", "post_v1_notes", "delete_v1_notes_by_key", "get_v1_notes_by_key"]);
+    assert_eq!(names, ["get_v1_notes", "post_v1_notes", "get_v1_notes_key", "delete_v1_notes_key"]);
     assert_eq!(
-        listed.at("/result/tools/3")?,
+        listed.at("/result/tools/2")?,
         json!({
-            "name": "get_v1_notes_by_key",
+            "name": "get_v1_notes_key",
+            "title": "Show a note",
             "description": "Show a note",
             "annotations": { "readOnlyHint": true, "destructiveHint": false },
             "inputSchema": {
                 "type": "object",
-                "properties": { "key": listed.at("/result/tools/3/inputSchema/properties/key")? },
+                "properties": { "key": { "type": "string", "description": KEY } },
                 "required": ["key"]
             }
         })
     );
-    assert_eq!(listed.at("/result/tools/3/inputSchema/properties/key/type")?, "string");
     Ok(())
 }
 
@@ -178,7 +185,7 @@ async fn calls_a_route() -> Test {
 
 #[tokio::test]
 async fn says_the_status_of_an_answer_without_a_body() -> Test {
-    let removed = call("delete_v1_notes_by_key", json!({ "key": 4 })).await?;
+    let removed = call("delete_v1_notes_key", json!({ "key": 4 })).await?;
 
     assert_eq!(removed.pointer("/content/0/text"), Some(&json!("204 No Content")));
     assert_eq!(removed.get("isError"), Some(&json!(false)));
@@ -188,7 +195,7 @@ async fn says_the_status_of_an_answer_without_a_body() -> Test {
 #[tokio::test]
 async fn gives_an_error_of_the_route_to_the_agent() -> Test {
     let wrong = call("post_v1_notes", json!({})).await?;
-    let closed = call("delete_v1_notes_by_key", json!({ "key": "9" })).await?;
+    let closed = call("delete_v1_notes_key", json!({ "key": "9" })).await?;
 
     assert_eq!(wrong.get("isError"), Some(&json!(true)));
     assert_eq!(wrong.pointer("/structuredContent/errors/text/0"), Some(&json!("The text field is required.")));
@@ -200,7 +207,7 @@ async fn gives_an_error_of_the_route_to_the_agent() -> Test {
 async fn sends_the_token_of_the_agent_to_the_route() -> Test {
     let message = json!({
         "jsonrpc": "2.0", "id": "a", "method": "tools/call",
-        "params": { "name": "get_v1_notes_by_key", "arguments": { "key": "a/b c" } }
+        "params": { "name": "get_v1_notes_key", "arguments": { "key": "a/b c" } }
     });
     let anonymous = post(&[], &message).await?;
     let signed = post(&[("authorization", "Bearer secret")], &message).await?;
@@ -218,7 +225,7 @@ fn refusal(answer: &Answer) -> serde_json::Result<(u16, Value)> {
 #[tokio::test]
 async fn never_leads_a_tool_to_another_route() -> Test {
     for arguments in [json!({ "key": "latest" }), json!({ "key": "" }), json!({ "key": null }), json!({})] {
-        let refused = send("tools/call", json!({ "name": "get_v1_notes_by_key", "arguments": arguments })).await?;
+        let refused = send("tools/call", json!({ "name": "get_v1_notes_key", "arguments": arguments })).await?;
 
         assert_eq!(refusal(&refused)?, (200, json!(-32602)), "{arguments}");
     }

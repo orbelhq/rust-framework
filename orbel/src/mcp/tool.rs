@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use bytes::Bytes;
 use http::header::TRANSFER_ENCODING;
 use http::header::{ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue, IF_MATCH, IF_NONE_MATCH};
@@ -9,6 +11,7 @@ use super::message::Message;
 use crate::extract::encoded_segment;
 use crate::reply::Response;
 use crate::request::{Incoming, Request};
+use crate::router::{Route, RouteError};
 
 /// The headers of the message that say nothing of the request of its tool.
 const OWN_HEADERS: [http::HeaderName; 6] =
@@ -36,43 +39,45 @@ pub(crate) struct Call {
     pub(crate) request: Request,
 }
 
-/// An operation of an `OpenAPI` document.
-#[derive(Debug, Clone, Copy)]
-struct Operation<'document> {
-    path: &'document str,
-    method: &'document str,
-    members: &'document Value,
-}
+/// The tools among the routes, with their arguments as the `OpenAPI` document describes them.
+pub(super) fn marked(openapi: &Value, routes: &[Route]) -> Result<Vec<Tool>, RouteError> {
+    let mut names = HashSet::new();
+    let offered = routes.iter().filter(|route| route.is_tool());
 
-/// The tools of an `OpenAPI` document: its operations with a summary, which a route has once it is a tool.
-pub(super) fn marked(openapi: &Value) -> Vec<Tool> {
-    let paths = openapi.get("paths").and_then(Value::as_object).into_iter().flatten();
-
-    paths.flat_map(operations).filter_map(|operation| operation.tool(openapi)).collect()
-}
-
-fn operations<'document>(
-    (path, methods): (&'document String, &'document Value),
-) -> impl Iterator<Item = Operation<'document>> {
-    let methods = methods.as_object().into_iter().flatten();
-
-    methods.map(move |(method, members)| Operation { path, method, members })
-}
-
-impl Operation<'_> {
-    fn tool(self, openapi: &Value) -> Option<Tool> {
-        let summary = self.members.get("summary")?;
-        let name = self.members.get("operationId")?.as_str()?.to_owned();
-        let method = self.method.to_ascii_uppercase().parse().ok()?;
-        let hints = json!({ "readOnlyHint": method == Method::GET, "destructiveHint": method == Method::DELETE });
-        let schema = arguments(openapi, self.members);
-        let definition = json!({ "name": name, "description": summary, "inputSchema": schema, "annotations": hints });
-
-        Some(Tool { name, definition, method, path: self.path.to_owned(), query: names(self.members, "query") })
+    if let Some(route) = offered.clone().find(|route| !names.insert(name(route))) {
+        return Err(RouteError::Duplicate(format!("{route:?}")));
     }
+
+    Ok(offered.map(|route| Tool::new(openapi, route)).collect())
+}
+
+/// The operation of the route in the document.
+fn described<'document>(openapi: &'document Value, route: &Route) -> Option<&'document Value> {
+    openapi.get("paths")?.get(route.path())?.get(route.method().as_str().to_ascii_lowercase())
+}
+
+/// The name of the tool of a route: `get_v1_users_id` for `GET /v1/users/{id}`, as in every Orbel framework.
+fn name(route: &Route) -> String {
+    let spelled = format!("{route:?}").to_ascii_lowercase();
+    let words = spelled.split(|letter: char| !letter.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
+
+    words.collect::<Vec<_>>().join("_")
 }
 
 impl Tool {
+    fn new(openapi: &Value, route: &Route) -> Self {
+        let (name, method, path) = (name(route), route.method().clone(), route.path().to_owned());
+        let operation = described(openapi, route).unwrap_or(&Value::Null);
+        let hints = json!({ "readOnlyHint": method == Method::GET, "destructiveHint": method == Method::DELETE });
+        let summary = route.summary().map_or_else(|| format!("{route:?}"), str::to_owned);
+        let definition = json!({
+            "name": name, "title": summary, "description": summary,
+            "inputSchema": arguments(openapi, operation), "annotations": hints
+        });
+
+        Self { name, definition, method, path, query: names(operation, "query") }
+    }
+
     /// The request that the arguments write; `None` when a parameter of the path has no value.
     pub(super) fn call(&self, message: &Message, request: &Request) -> Option<Call> {
         let mut arguments = message.arguments();

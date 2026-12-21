@@ -13,6 +13,7 @@ use tracing::Level;
 ///
 /// | Variable | Default | What it does |
 /// | --- | --- | --- |
+/// | `APP_NAME`, `APP_VERSION` | `Orbel API`, `1.0.0` | The name and the version of the API in its `OpenAPI` document |
 /// | `APP_ENV` | `production` | The environment, such as `local` or `production` |
 /// | `APP_DEBUG` | `false` | Shows the cause of internal errors; ignored with `APP_ENV=production` |
 /// | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where the API listens |
@@ -21,6 +22,10 @@ use tracing::Level;
 /// | `TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` names the client: `10.0.0.0/8,192.168.1.10` |
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
+    /// The name of the API, in its `OpenAPI` document and for the AI agents.
+    pub name: String,
+    /// The version of the API, beside its name.
+    pub version: String,
     /// Shows the cause of internal errors to the client. On a loopback address, only requests to localhost are then
     /// answered.
     pub debug: bool,
@@ -86,6 +91,8 @@ pub enum ConfigError {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            name: String::from("Orbel API"),
+            version: String::from("1.0.0"),
             debug: false,
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)),
             log_level: Level::INFO,
@@ -122,6 +129,8 @@ impl Config {
         let port = read(variables, "PORT")?.unwrap_or_else(|| defaults.address.port());
 
         Ok(Self {
+            name: read(variables, "APP_NAME")?.unwrap_or(defaults.name),
+            version: read(variables, "APP_VERSION")?.unwrap_or(defaults.version),
             debug: read(variables, "APP_DEBUG")?.unwrap_or(false) && local,
             address: SocketAddr::from((host, port)),
             log_level: read(variables, "LOG_LEVEL")?.unwrap_or(defaults.log_level),

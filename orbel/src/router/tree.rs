@@ -20,7 +20,7 @@ pub(crate) struct Tree {
 pub enum RouteError {
     /// The path does not start with `/`, ends with `/`, has an empty segment, or a parameter that is not `{name}`.
     MalformedPath(String),
-    /// The same method already answers the same paths.
+    /// The same method already answers the same paths, or another tool of the AI agents has the same name.
     Duplicate(String),
     /// The handler does not take as many [`Path`](crate::Path) as the path has parameters.
     Parameters(String),
@@ -158,7 +158,10 @@ impl fmt::Display for RouteError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MalformedPath(route) => write!(formatter, "the path of the route `{route}` is malformed"),
-            Self::Duplicate(route) => write!(formatter, "the route `{route}` answers the same paths as another one"),
+            Self::Duplicate(route) => write!(
+                formatter,
+                "the route `{route}` answers the same paths, or has the same tool name, as another one"
+            ),
             Self::Parameters(route) => {
                 write!(formatter, "the handler of `{route}` does not take one `Path` for each parameter of the path")
             }

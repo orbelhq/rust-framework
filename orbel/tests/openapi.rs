@@ -109,8 +109,7 @@ fn api(debug: bool) -> std::result::Result<Api, orbel::RouteError> {
     let tickets = Router::new(()).get("", list).post("", create).get("/{id}", show).delete("/{id}", remove);
     let routes = Router::new(()).nest("/tickets", tickets);
 
-    App::new(Config { debug, ..Config::default() })
-        .info("Tickets", "2.1.0")
+    App::new(Config { name: "Tickets".into(), version: "2.1.0".into(), debug, ..Config::default() })
         .version(1, routes)
         .routes(Router::new(()).get("/{file}/raw", raw))
         .build()

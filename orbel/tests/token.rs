@@ -5,6 +5,9 @@ use std::error::Error;
 use orbel::testing::{Answer, Client};
 use orbel::{App, Bearer, Config, Resource, Result, Router, StatusCode, Token};
 
+/// The challenge that every Orbel framework answers to such a token (RFC 6750).
+const CHALLENGE: &str = "Bearer error=\"invalid_token\", error_description=\"The token is invalid or expired.\"";
+
 type Test = std::result::Result<(), Box<dyn Error>>;
 
 /// Knows the hash of one token.
@@ -47,7 +50,7 @@ async fn refuses_a_token_that_it_does_not_know() -> Test {
     let refused = answer(&Token::random()?, &format!("Bearer {}", Token::random()?.expose())).await?;
 
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(refused.header("www-authenticate"), Some("Bearer error=\"invalid_token\""));
+    assert_eq!(refused.header("www-authenticate"), Some(CHALLENGE));
     assert_eq!(refused.header("cache-control"), Some("no-store"));
     Ok(())
 }
