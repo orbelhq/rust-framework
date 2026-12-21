@@ -31,9 +31,7 @@ impl FromRequest for Paging {
 }
 
 fn paging(query: &str) -> Option<Paging> {
-    let first = Paging::default();
-
-    Paging::new(parameter(query, "page", 1)?, parameter(query, "per_page", first.limit())?)
+    Paging::new(parameter(query, "page", 1)?, parameter(query, "per_page", Paging::DEFAULT_SIZE)?)
 }
 
 /// The number of the parameter `name`, `default` when it is missing, `None` when it is no number.

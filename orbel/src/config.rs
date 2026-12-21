@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -16,6 +17,7 @@ use tracing::Level;
 /// | `APP_DEBUG` | `false` | Shows the cause of internal errors; ignored with `APP_ENV=production` |
 /// | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where the API listens |
 /// | `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn` or `error` |
+/// | `DATABASE_URL` | none | The database of the API, such as `sqlite:storage/database.sqlite` |
 /// | `TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` names the client: `10.0.0.0/8,192.168.1.10` |
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -26,8 +28,50 @@ pub struct Config {
     pub address: SocketAddr,
     /// The lowest level written to the log.
     pub log_level: Level,
+    /// The address of the database, with its password.
+    pub database_url: Option<Secret>,
     /// The proxies in front of the API.
     pub trusted_proxies: Vec<IpNet>,
+}
+
+/// A setting that no log shows: its `Debug` hides the value.
+///
+/// ```
+/// use orbel::Secret;
+///
+/// let password = Secret::new("s3cret");
+/// assert_eq!(password.expose(), "s3cret");
+/// assert_eq!(format!("{password:?}"), "Secret(hidden)");
+/// ```
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    /// Hides `value`.
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// The value itself, for the code that needs it.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Secret(hidden)")
+    }
+}
+
+impl FromStr for Secret {
+    type Err = Infallible;
+
+    fn from_str(text: &str) -> Result<Self, Infallible> {
+        Ok(Self::new(text))
+    }
 }
 
 /// A setting that stops the API at start.
@@ -45,6 +89,7 @@ impl Default for Config {
             debug: false,
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)),
             log_level: Level::INFO,
+            database_url: None,
             trusted_proxies: Vec::new(),
         }
     }
@@ -80,6 +125,7 @@ impl Config {
             debug: read(variables, "APP_DEBUG")?.unwrap_or(false) && local,
             address: SocketAddr::from((host, port)),
             log_level: read(variables, "LOG_LEVEL")?.unwrap_or(defaults.log_level),
+            database_url: read(variables, "DATABASE_URL")?,
             trusted_proxies: read(variables, "TRUSTED_PROXIES")?.map_or_else(Vec::new, |Proxies(proxies)| proxies),
         })
     }

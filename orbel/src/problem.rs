@@ -102,11 +102,9 @@ impl Problem {
 
     fn log(&self) {
         if self.0.status.is_server_error() {
-            tracing::error!(
-                status = self.0.status.as_u16(),
-                cause = self.source().map(tracing::field::display),
-                "{self}"
-            );
+            let (status, cause) = (self.0.status.as_u16(), self.source().map(tracing::field::display));
+
+            tracing::error!(status, cause, "{self}");
         }
     }
 

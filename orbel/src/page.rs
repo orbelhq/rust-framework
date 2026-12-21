@@ -1,8 +1,5 @@
 use serde::Serialize;
 
-/// The records of a page when `?per_page=` is missing.
-const DEFAULT_SIZE: u32 = 20;
-
 /// The page that a list asks for, read from `?page=2&per_page=20`: page 1 of 20 records by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Paging {
@@ -11,6 +8,8 @@ pub struct Paging {
 }
 
 impl Paging {
+    /// The records of a page when `?per_page=` is missing.
+    pub const DEFAULT_SIZE: u32 = 20;
     /// The most records of a page.
     pub const MAX_SIZE: u32 = 100;
 
@@ -22,21 +21,22 @@ impl Paging {
         in_range.then_some(Self { number, size })
     }
 
-    /// The number of records before the page.
+    /// The number of records before the page, as the `OFFSET` of a query takes it.
     #[must_use]
-    pub fn offset(self) -> u64 {
-        u64::from(self.number - 1) * u64::from(self.size)
+    pub fn offset(self) -> i64 {
+        i64::from(self.number - 1) * i64::from(self.size)
     }
 
-    /// The most records that the page holds.
+    /// The most records that the page holds, as the `LIMIT` of a query takes it.
     #[must_use]
-    pub const fn limit(self) -> u32 {
-        self.size
+    pub fn limit(self) -> i64 {
+        i64::from(self.size)
     }
 
-    /// The position of the page in a list of `total` records.
+    /// The position of the page in a list of `total` records, as `COUNT(*)` gives it: a negative total counts as 0.
     #[must_use]
-    pub fn meta(self, total: u64) -> Meta {
+    pub fn meta(self, total: i64) -> Meta {
+        let total = u64::try_from(total).unwrap_or_default();
         let last_page = total.div_ceil(u64::from(self.size)).max(1);
 
         Meta { page: self.number, per_page: self.size, total, last_page }
@@ -45,7 +45,7 @@ impl Paging {
 
 impl Default for Paging {
     fn default() -> Self {
-        Self { number: 1, size: DEFAULT_SIZE }
+        Self { number: 1, size: Self::DEFAULT_SIZE }
     }
 }
 
@@ -86,7 +86,7 @@ impl<T> Page<T> {
     /// ```
     #[must_use]
     pub fn cut(whole: Vec<T>, paging: Paging) -> Self {
-        let meta = paging.meta(u64::try_from(whole.len()).unwrap_or(u64::MAX));
+        let meta = paging.meta(i64::try_from(whole.len()).unwrap_or(i64::MAX));
         let offset = usize::try_from(paging.offset()).unwrap_or(usize::MAX);
         let size = usize::try_from(paging.size).unwrap_or(usize::MAX);
 

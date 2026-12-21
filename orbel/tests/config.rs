@@ -5,7 +5,7 @@ use std::error::Error;
 use std::path::Path;
 use std::{env, fs, io, process};
 
-use orbel::{Config, ConfigError};
+use orbel::{Config, ConfigError, Secret};
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -33,13 +33,24 @@ fn reads_each_variable() -> Test {
         ("HOST", "::1"),
         ("PORT", "9000"),
         ("LOG_LEVEL", "debug"),
+        ("DATABASE_URL", "postgres://api:s3cret@db/api"),
         ("TRUSTED_PROXIES", "10.0.0.0/8, 192.168.1.10"),
     ])?;
 
     assert!(read.debug);
     assert_eq!(read.address.to_string(), "[::1]:9000");
     assert_eq!(read.log_level.as_str(), "DEBUG");
+    assert_eq!(read.database_url, Some(Secret::new("postgres://api:s3cret@db/api")));
     assert_eq!(read.trusted_proxies, ["10.0.0.0/8".parse()?, "192.168.1.10/32".parse()?]);
+    Ok(())
+}
+
+#[test]
+fn hides_the_password_of_the_database() -> Test {
+    let read = config(&[("DATABASE_URL", "postgres://api:s3cret@db/api")])?;
+
+    assert!(!format!("{read:?}").contains("s3cret"));
+    assert_eq!(read.database_url.as_ref().map(Secret::expose), Some("postgres://api:s3cret@db/api"));
     Ok(())
 }
 
