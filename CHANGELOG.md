@@ -19,6 +19,9 @@ All notable changes to this project are documented in this file. The format foll
 - `ETag`, `304` and `412`, a request id, safe default headers.
 - `Middleware`, `Cors` and `Throttle`; the client address behind `TRUSTED_PROXIES`.
 - `Config` from `.env` and the environment; `Api::run` with timeouts and a graceful stop; logs through `tracing`.
+- `Storage` and `Table<T>`: the models of the application in JSON files under `STORAGE_PATH`, enough to prototype without
+  a database, with `find`, `find_many`, `create`, `update`, `delete`, and `select()` with filters, a sort and pages. A
+  missing model answers `404`. A `Choice` gives its name, to sort by, and `Patch` is written by serde.
 - `Cache`: JSON values kept for a while in the files of `CACHE_PATH`, with `remember`; `Api::run` prunes it every 15
   minutes. An `io::Error` answers `500`.
 - `Sessions` starts, finds, rotates and ends sessions, of which the cache holds only a hash, for `SESSION_LIFETIME`

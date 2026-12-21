@@ -1,16 +1,22 @@
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput, Error, Fields, LitStr, Result, Variant};
+use syn::{Data, DeriveInput, Error, Fields, Ident, LitStr, Result, Variant};
 
-/// The implementation of `orbel::input::Field` for an enum without fields.
+/// The implementations of `orbel::input::Field` and of the name of each variant, for an enum without fields.
 pub(crate) fn expand(declared: &DeriveInput) -> Result<TokenStream> {
     let variants = unit_variants(declared)?;
     let names = variants.iter().map(|variant| name(variant)).collect::<Result<Vec<_>>>()?;
-    let ident = &declared.ident;
-    let expected = format!("must be one of: {}", names.join(", "));
-    let read = reading(&variants, &names);
+    let field = field(&declared.ident, &variants, &names);
+    let naming = naming(&declared.ident, &variants, &names);
 
-    Ok(quote! {
+    Ok(quote! { #field #naming })
+}
+
+fn field(ident: &Ident, variants: &[&Variant], names: &[String]) -> TokenStream {
+    let expected = format!("must be one of: {}", names.join(", "));
+    let read = reading(variants, names);
+
+    quote! {
         #[automatically_derived]
         impl ::orbel::input::Field for #ident {
             const EXPECTED: &'static str = #expected;
@@ -21,7 +27,23 @@ pub(crate) fn expand(declared: &DeriveInput) -> Result<TokenStream> {
 
             #read
         }
-    })
+    }
+}
+
+/// The conversion of a variant into its name.
+fn naming(ident: &Ident, variants: &[&Variant], names: &[String]) -> TokenStream {
+    let idents = variants.iter().map(|variant| &variant.ident);
+
+    quote! {
+        #[automatically_derived]
+        impl ::core::convert::From<#ident> for &'static str {
+            fn from(choice: #ident) -> Self {
+                match choice {
+                    #(#ident::#idents => #names,)*
+                }
+            }
+        }
+    }
 }
 
 /// The function that reads a variant from its name.

@@ -36,6 +36,7 @@ mod config;
 #[cfg(feature = "sqlx")]
 mod database;
 mod extract;
+mod file;
 mod handler;
 pub mod input;
 mod mcp;
@@ -51,6 +52,7 @@ mod request;
 mod router;
 mod server;
 mod session;
+mod storage;
 pub mod testing;
 mod token;
 
@@ -71,3 +73,4 @@ pub use reply::{Created, NoContent, Reply, Resource, Response, Result, WithHeade
 pub use request::Request;
 pub use router::{RouteError, Router};
 pub use session::{Session, Sessions};
+pub use storage::{Selection, Storage, StorageError, Table};

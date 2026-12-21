@@ -1,3 +1,4 @@
+use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 
 use super::field::{Field, Schema};
@@ -59,6 +60,25 @@ impl<T> Patch<T> {
             Self::Keep => {}
             Self::Clear => *current = None,
             Self::Set(value) => *current = Some(value),
+        }
+    }
+}
+
+impl<T> Patch<T> {
+    /// Tells whether the client did not send the field, so that serde leaves it out of the changes of a
+    /// [`Table`](crate::Table): `#[serde(skip_serializing_if = "Patch::is_keep")]`.
+    #[must_use]
+    pub const fn is_keep(&self) -> bool {
+        matches!(self, Self::Keep)
+    }
+}
+
+/// The value, or `null` for a field to clear, as for one that `skip_serializing_if` did not leave out.
+impl<T: Serialize> Serialize for Patch<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Set(value) => serializer.serialize_some(value),
+            _ => serializer.serialize_none(),
         }
     }
 }

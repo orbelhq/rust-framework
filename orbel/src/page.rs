@@ -94,9 +94,22 @@ impl<T> Page<T> {
         Self { records: whole.into_iter().skip(offset).take(size).collect(), meta }
     }
 
+    /// The records of the page, in order.
+    #[must_use]
+    pub fn into_records(self) -> Vec<T> {
+        self.records
+    }
+
     /// The same page with each record converted, such as a model into its public JSON: `page.map(UserView::from)`.
     #[must_use]
     pub fn map<U>(self, convert: impl FnMut(T) -> U) -> Page<U> {
         Page { records: self.records.into_iter().map(convert).collect(), meta: self.meta }
+    }
+
+    /// The same page with each record converted, or the first error.
+    pub(crate) fn try_map<U, E>(self, convert: impl FnMut(T) -> Result<U, E>) -> Result<Page<U>, E> {
+        let records = self.records.into_iter().map(convert).collect::<Result<_, _>>()?;
+
+        Ok(Page { records, meta: self.meta })
     }
 }
