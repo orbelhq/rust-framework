@@ -1,6 +1,6 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::field::Field;
+use super::field::{Field, Schema};
 use super::fields::Sent;
 use super::rule::Rule;
 
@@ -9,6 +9,15 @@ use super::rule::Rule;
 pub trait Slot: Sized {
     /// The type of the value when it is sent.
     type Value: Field;
+
+    /// Whether the client must send the field.
+    const REQUIRED: bool;
+
+    /// The JSON Schema of the field, from that of its value.
+    #[must_use]
+    fn presence(schema: Schema) -> Value {
+        schema.into()
+    }
 
     /// Fills the field with what the client sent, if anything.
     ///
@@ -57,6 +66,8 @@ impl<T> Patch<T> {
 impl<T: Field> Slot for T {
     type Value = T;
 
+    const REQUIRED: bool = true;
+
     fn fill(sent: Option<Sent>, rules: &[Rule<T>]) -> Result<Self, Vec<String>> {
         sent.map_or_else(|| Err(vec![String::from("is required")]), |sent| checked(sent, rules))
     }
@@ -65,6 +76,8 @@ impl<T: Field> Slot for T {
 impl<T: Field> Slot for Option<T> {
     type Value = T;
 
+    const REQUIRED: bool = false;
+
     fn fill(sent: Option<Sent>, rules: &[Rule<T>]) -> Result<Self, Vec<String>> {
         sent.map(|sent| checked(sent, rules)).transpose()
     }
@@ -72,6 +85,12 @@ impl<T: Field> Slot for Option<T> {
 
 impl<T: Field> Slot for Patch<T> {
     type Value = T;
+
+    const REQUIRED: bool = false;
+
+    fn presence(schema: Schema) -> Value {
+        json!({ "anyOf": [schema, { "type": "null" }] })
+    }
 
     fn fill(sent: Option<Sent>, rules: &[Rule<T>]) -> Result<Self, Vec<String>> {
         match sent {

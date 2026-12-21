@@ -8,12 +8,14 @@ use orbel::{
     App, Config, Created, NoContent, Page, Paging, Path, Precondition, Problem, Reply, Resource, Response, Result,
     Router, StatusCode, Target, header,
 };
+use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 
 type Test = std::result::Result<(), Box<dyn Error>>;
 
 /// A value that JSON cannot write.
+#[derive(JsonSchema)]
 struct Unwritable;
 
 impl Serialize for Unwritable {

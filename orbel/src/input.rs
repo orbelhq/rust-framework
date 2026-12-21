@@ -4,12 +4,15 @@
 
 mod field;
 mod fields;
+mod number;
 mod rule;
+mod shape;
 mod slot;
 
-pub use field::{Field, Measured, Textual};
+pub use field::{Field, Measured, Schema, Textual, choices};
 pub use fields::{Fields, Sent};
 pub use rule::Rule;
+pub use shape::Shape;
 pub use slot::{Patch, Slot};
 
 /// The input of an endpoint, read from the JSON body by [`Body`](crate::Body) or from the query string by
@@ -32,4 +35,7 @@ pub use slot::{Patch, Slot};
 pub trait Input: Sized {
     /// Takes each field; `None` when one is wrong, which `fields` remembers.
     fn read(fields: &mut Fields) -> Option<Self>;
+
+    /// Describes each field for the `OpenAPI` document, with the names and the rules that [`read`](Self::read) uses.
+    fn describe(shape: &mut Shape);
 }

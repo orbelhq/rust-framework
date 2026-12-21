@@ -8,6 +8,7 @@ use http::Method;
 use crate::conditional::Validator;
 use crate::handler::{BoxFuture, Handler};
 use crate::middleware::{Endpoint, Middleware, SharedMiddleware};
+use crate::openapi::Operation;
 use crate::reply::{Response, Result};
 use crate::request::Request;
 
@@ -47,6 +48,7 @@ pub(crate) struct Route {
     /// The parameters that the handler takes.
     taken: usize,
     answer: Answer,
+    describe: fn(&mut Operation<'_>),
     middlewares: Vec<SharedMiddleware>,
 }
 
@@ -90,8 +92,8 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
     fn route<A, H: Handler<S, A>>(mut self, method: Method, path: &str, handler: H) -> Self {
         let state = self.state.clone();
         let answer: Answer = Arc::new(move |request| handler.call(state.clone(), request));
-        let path = path.to_owned();
-        self.routes.push(Route { method, path, taken: H::PARAMETERS, answer, middlewares: Vec::new() });
+        let (path, taken, describe) = (path.to_owned(), H::PARAMETERS, H::describe);
+        self.routes.push(Route { method, path, taken, answer, describe, middlewares: Vec::new() });
         self
     }
 
@@ -147,6 +149,18 @@ impl Route {
 }
 
 impl Route {
+    pub(crate) const fn method(&self) -> &Method {
+        &self.method
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub(crate) fn describe(&self, operation: &mut Operation<'_>) {
+        (self.describe)(operation);
+    }
+
     async fn respond(&self, request: Request) -> Result<Response> {
         let validator = Validator::of(&request);
         let response = (self.answer)(request).await?;

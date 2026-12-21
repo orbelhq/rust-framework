@@ -3,6 +3,7 @@ use std::fmt;
 
 use http::Uri;
 use http::uri::Scheme;
+use serde_json::Value;
 
 use super::field::{Measured, Textual};
 
@@ -11,6 +12,9 @@ pub struct Rule<T> {
     bound: i64,
     holds: fn(&T, i64) -> bool,
     message: fn(i64) -> String,
+    /// The keyword of JSON Schema that says the same.
+    keyword: &'static str,
+    value: fn(i64) -> Value,
 }
 
 impl<T: Textual> Rule<T> {
@@ -21,6 +25,8 @@ impl<T: Textual> Rule<T> {
             bound: 0,
             holds: |value, _| is_email(value.text()),
             message: |_| String::from("must be a valid email address"),
+            keyword: "format",
+            value: |_| Value::from("email"),
         }
     }
 
@@ -31,6 +37,8 @@ impl<T: Textual> Rule<T> {
             bound: 0,
             holds: |value, _| is_web_url(value.text()),
             message: |_| String::from("must be a valid http or https URL"),
+            keyword: "format",
+            value: |_| Value::from("uri"),
         }
     }
 }
@@ -43,6 +51,8 @@ impl<T: Measured> Rule<T> {
             bound,
             holds: |value, bound| value.compare(bound).is_some_and(Ordering::is_ge),
             message: |bound| format!("must be at least {bound}{}", T::UNIT),
+            keyword: T::MINIMUM,
+            value: Value::from,
         }
     }
 
@@ -53,11 +63,18 @@ impl<T: Measured> Rule<T> {
             bound,
             holds: |value, bound| value.compare(bound).is_some_and(Ordering::is_le),
             message: |bound| format!("must be at most {bound}{}", T::UNIT),
+            keyword: T::MAXIMUM,
+            value: Value::from,
         }
     }
 }
 
 impl<T> Rule<T> {
+    /// The keyword of JSON Schema for the rule, with its value.
+    pub(super) fn keyword(&self) -> (&'static str, Value) {
+        (self.keyword, (self.value)(self.bound))
+    }
+
     /// What the value breaks, if it does.
     pub(super) fn breach(&self, value: &T) -> Option<String> {
         (!(self.holds)(value, self.bound)).then(|| (self.message)(self.bound))

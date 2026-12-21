@@ -103,6 +103,7 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 | `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the headers of every answer and the request id |
 | `middleware.rs` | `Middleware` and `Next`, `Cors`, `Throttle`, localhost only in debug |
 | `config.rs`, `proxy.rs` | `Config` from `.env` and the environment; the client behind the trusted proxies |
+| `openapi.rs` | `Operation`, which `FromRequest::describe` and `Reply::describe` fill in, and the document of the routes |
 | `token.rs` | `Token` and its hash, `Bearer`; the application keeps its own sessions, users and passwords |
 | `database.rs` (feature `sqlx`) | The answer to an error of sqlx; the application owns its pool, its queries and its migrations |
 | `testing.rs` | `Client`: requests without a server |
@@ -111,6 +112,7 @@ A request goes through: request id and log span, `GET /health`, the middlewares 
 routes, the middlewares of the route, its extractors in order, the handler, the `ETag`, the default headers.
 
 - A mistake in the declaration of a route is a `RouteError` of `App::build`, at start, never an error of a request.
+- What an extractor reads or an answer holds, its `describe` says in the OpenAPI document: change both together.
 - A type of field that Orbel does not bring is an implementation of `Field`; `orbel-macros` only writes calls to the
   public API of `orbel::input`, so that everything it derives can be written by hand.
 - A line that only an integration test runs in part, and a unit test in part, counts as missed: cover the whole function

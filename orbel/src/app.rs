@@ -12,20 +12,23 @@ use http::header::{ALLOW, CACHE_CONTROL, HeaderValue};
 use http::{Method, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Body;
+use schemars::JsonSchema;
 use serde::Serialize;
+use serde_json::Value;
 use tracing::Instrument;
 
 use crate::config::Config;
 use crate::extract::no_route;
 use crate::handler::BoxFuture;
 use crate::middleware::{Endpoint, LocalOnly, Middleware, Next, SharedMiddleware};
+use crate::openapi::{Info, document};
 use crate::outgoing::Outgoing;
 use crate::path::RoutedPath;
 use crate::problem::Problem;
 use crate::proxy;
-use crate::reply::{NoContent, Reply, Resource, Response, Result};
+use crate::reply::{NoContent, Reply, Resource, Response, Result, json};
 use crate::request::Request;
-use crate::router::{Match, RouteError, Router, Tree};
+use crate::router::{Match, Route, RouteError, Router, Tree};
 
 /// An API being declared: its routes by version, and the middlewares around them.
 ///
@@ -43,13 +46,22 @@ use crate::router::{Match, RouteError, Router, Tree};
 pub struct App {
     config: Config,
     router: Router<()>,
+    info: Info,
 }
 
 impl App {
     /// An API without routes, but `GET /health`.
     #[must_use]
-    pub const fn new(config: Config) -> Self {
-        Self { config, router: Router::new(()) }
+    pub fn new(config: Config) -> Self {
+        let info = Info { title: String::from("API"), version: String::from("0.0.0") };
+
+        Self { config, router: Router::new(()), info }
+    }
+
+    /// Names the API in its `OpenAPI` document: `info("Shop API", env!("CARGO_PKG_VERSION"))`.
+    #[must_use]
+    pub fn info(self, title: impl Into<String>, version: impl Into<String>) -> Self {
+        Self { info: Info { title: title.into(), version: version.into() }, ..self }
     }
 
     /// Runs a middleware around every request, those that no route matches too. The first one added runs first.
@@ -76,13 +88,14 @@ impl App {
     ///
     /// The first route that can never answer as it is written.
     pub fn build(self) -> std::result::Result<Api, RouteError> {
-        let Self { config, router } = self;
+        let Self { config, router, info } = self;
         let (declared, routes) = router.into_parts();
-        let guard: Option<SharedMiddleware> =
-            if config.debug && config.address.ip().is_loopback() { Some(Arc::new(LocalOnly)) } else { None };
-        let middlewares = guard.into_iter().chain(declared).collect();
+        let openapi = Arc::new(document(&info, &routes));
+        let middlewares = guard(&config).into_iter().chain(declared).collect();
+        let shown = config.debug.then(|| documentation(&openapi));
+        let tree = Tree::new(routes.into_iter().chain(shown.into_iter().flatten()))?;
 
-        Ok(Api(Arc::new(Core { config, middlewares, tree: Tree::new(routes)? })))
+        Ok(Api(Arc::new(Core { config, middlewares, tree, openapi })))
     }
 }
 
@@ -94,13 +107,30 @@ struct Core {
     config: Config,
     middlewares: Vec<SharedMiddleware>,
     tree: Tree,
+    openapi: Arc<Value>,
+}
+
+/// Refuses, in debug on a loopback address, a request of a web page that is not on localhost.
+fn guard(config: &Config) -> Option<SharedMiddleware> {
+    if config.debug && config.address.ip().is_loopback() { Some(Arc::new(LocalOnly)) } else { None }
+}
+
+/// The route of the document, which the document does not show.
+fn documentation(openapi: &Arc<Value>) -> Vec<Route> {
+    let (_, routes) = Router::new(Arc::clone(openapi)).get("/openapi.json", show_openapi).into_parts();
+
+    routes
+}
+
+async fn show_openapi(openapi: Arc<Value>) -> Result<Response> {
+    json(&*openapi)
 }
 
 /// Answers `GET /health`.
 struct HealthCheck;
 
 /// The body of `GET /health`.
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 struct Health {
     status: &'static str,
 }
@@ -110,6 +140,12 @@ impl Api {
     #[must_use]
     pub fn config(&self) -> &Config {
         &self.0.config
+    }
+
+    /// The `OpenAPI` 3.1 document of the routes. In debug, `GET /openapi.json` answers it.
+    #[must_use]
+    pub fn openapi(&self) -> &Value {
+        &self.0.openapi
     }
 
     /// Answers one request of `peer`, the address of the connection. [`run`](Self::run) calls it for each request.

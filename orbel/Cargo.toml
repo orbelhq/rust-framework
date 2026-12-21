@@ -24,6 +24,7 @@ hyper-util.workspace = true
 ipnet.workspace = true
 orbel-macros.workspace = true
 percent-encoding.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -36,6 +37,7 @@ tracing.workspace = true
 sqlx = ["dep:sqlx"]
 
 [dev-dependencies]
+schemars = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
 tracing-subscriber.workspace = true
 

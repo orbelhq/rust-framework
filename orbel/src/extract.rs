@@ -5,7 +5,9 @@ mod target;
 use std::str::FromStr;
 
 use http::StatusCode;
+use schemars::JsonSchema;
 
+use crate::openapi::Operation;
 use crate::problem::Problem;
 use crate::reply::Result;
 use crate::request::Request;
@@ -35,6 +37,9 @@ pub trait FromRequest: Sized {
 
     /// Reads the argument, or the problem to answer.
     fn from_request(request: &mut Request) -> impl Future<Output = Result<Self>> + Send;
+
+    /// Describes what the argument reads for the `OpenAPI` document: nothing by default.
+    fn describe(_: &mut Operation<'_>) {}
 }
 
 /// The next parameter of the path, in order: a handler of `/users/{user_id}/posts/{id}` takes two.
@@ -43,13 +48,19 @@ pub trait FromRequest: Sized {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Path<T>(pub T);
 
-impl<T: FromStr + Send> FromRequest for Path<T> {
+impl<T: FromStr + JsonSchema + Send> FromRequest for Path<T> {
     const PARAMETERS: usize = 1;
 
     async fn from_request(request: &mut Request) -> Result<Self> {
         let value = request.next_parameter().and_then(|parameter| parameter.parse().ok());
 
         value.map(Self).ok_or_else(|| no_route(request.path()))
+    }
+
+    fn describe(operation: &mut Operation<'_>) {
+        let schema = operation.schema::<T>();
+
+        operation.path_parameter(schema);
     }
 }
 

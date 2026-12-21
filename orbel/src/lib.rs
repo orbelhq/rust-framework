@@ -37,6 +37,7 @@ mod extract;
 mod handler;
 pub mod input;
 mod middleware;
+pub mod openapi;
 mod outgoing;
 mod page;
 mod path;

@@ -8,21 +8,34 @@ pub(crate) fn expand(declared: &DeriveInput) -> Result<TokenStream> {
     let names = variants.iter().map(|variant| name(variant)).collect::<Result<Vec<_>>>()?;
     let ident = &declared.ident;
     let expected = format!("must be one of: {}", names.join(", "));
-    let idents = variants.iter().map(|variant| &variant.ident);
+    let read = reading(&variants, &names);
 
     Ok(quote! {
         #[automatically_derived]
         impl ::orbel::input::Field for #ident {
             const EXPECTED: &'static str = #expected;
 
-            fn from_text(text: &str) -> ::core::option::Option<Self> {
-                match text {
-                    #(#names => ::core::option::Option::Some(Self::#idents),)*
-                    _ => ::core::option::Option::None,
-                }
+            fn schema() -> ::orbel::input::Schema {
+                ::orbel::input::choices(&[#(#names),*])
             }
+
+            #read
         }
     })
+}
+
+/// The function that reads a variant from its name.
+fn reading(variants: &[&Variant], names: &[String]) -> TokenStream {
+    let idents = variants.iter().map(|variant| &variant.ident);
+
+    quote! {
+        fn from_text(text: &str) -> ::core::option::Option<Self> {
+            match text {
+                #(#names => ::core::option::Option::Some(Self::#idents),)*
+                _ => ::core::option::Option::None,
+            }
+        }
+    }
 }
 
 fn unit_variants(declared: &DeriveInput) -> Result<Vec<&Variant>> {
@@ -79,6 +92,7 @@ mod tests {
         .to_string();
 
         assert!(code.contains(r#"EXPECTED : & 'static str = "must be one of: newest_first, -id" ;"#));
+        assert!(code.contains(r#"choices (& ["newest_first" , "-id"])"#));
         assert!(code.contains(r#""newest_first" => :: core :: option :: Option :: Some (Self :: NewestFirst)"#));
         assert!(code.contains(r#""-id" => :: core :: option :: Option :: Some (Self :: Descending)"#));
         Ok(())
