@@ -1,0 +1,152 @@
+use syn::visit::{self, Visit};
+use syn::{
+    BinOp, Block, Expr, ExprAsync, ExprBinary, ExprBlock, ExprClosure, ExprConst, ExprForLoop, ExprIf, ExprLoop,
+    ExprMatch, ExprTryBlock, ExprUnsafe, ExprWhile, Item, LocalInit, PatGuard, Stmt,
+};
+
+/// Cyclomatic complexity of a function.
+const MAX_COMPLEXITY: usize = 3;
+/// Statements of a function, closures included.
+const MAX_STATEMENTS: usize = 8;
+/// Lines between the braces of a function.
+const MAX_LINES: usize = 20;
+/// Blocks inside blocks of a function: an `if` in an `if` is at depth 2.
+const MAX_NESTING: usize = 1;
+
+/// The measures of a function body, its closures included and its nested items excluded.
+#[derive(Debug, Default)]
+struct Meter {
+    complexity: usize,
+    statements: usize,
+    depth: usize,
+    nesting: usize,
+}
+
+/// The limits that the function of `body` breaks, one message each.
+pub(crate) fn breaches(body: &Block) -> Vec<String> {
+    let mut meter = Meter { complexity: 1, ..Meter::default() };
+    meter.visit_block(body);
+    let measures = [
+        ("cyclomatic complexity", meter.complexity, MAX_COMPLEXITY),
+        ("statements", meter.statements, MAX_STATEMENTS),
+        ("lines", body_lines(body), MAX_LINES),
+        ("nesting depth", meter.nesting, MAX_NESTING),
+    ];
+    let over = measures.into_iter().filter(|(_, measure, limit)| measure > limit);
+
+    over.map(|(name, measure, limit)| format!("{name} {measure} is over the limit of {limit}")).collect()
+}
+
+/// The lines between the braces of `body`.
+fn body_lines(body: &Block) -> usize {
+    let braces = body.brace_token.span;
+
+    braces.close().start().line.saturating_sub(braces.open().start().line + 1)
+}
+
+impl Meter {
+    /// Visits a block one level deeper.
+    fn nested(&mut self, visit: impl FnOnce(&mut Self)) {
+        self.depth += 1;
+        self.nesting = self.nesting.max(self.depth);
+        visit(self);
+        self.depth -= 1;
+    }
+
+    /// Visits the body of a closure or of a match arm: its braces do not open a second level.
+    fn visit_body(&mut self, body: &Expr) {
+        match body {
+            Expr::Block(block) if block.label.is_none() => self.visit_block(&block.block),
+            other => self.visit_expr(other),
+        }
+    }
+
+    /// Visits the patterns, guards and bodies of the arms of a match.
+    fn visit_arms(&mut self, node: &ExprMatch) {
+        for arm in &node.arms {
+            self.visit_pat(&arm.pat);
+            self.visit_body(&arm.body);
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Meter {
+    fn visit_item(&mut self, _: &'ast Item) {}
+
+    fn visit_block(&mut self, node: &'ast Block) {
+        self.statements += node.stmts.iter().filter(|statement| !matches!(statement, Stmt::Item(_))).count();
+        visit::visit_block(self, node);
+    }
+
+    fn visit_expr_if(&mut self, node: &'ast ExprIf) {
+        self.complexity += 1;
+        self.visit_expr(&node.cond);
+        self.nested(|meter| meter.visit_block(&node.then_branch));
+
+        if let Some((_, otherwise)) = &node.else_branch {
+            self.visit_expr(otherwise);
+        }
+    }
+
+    fn visit_expr_match(&mut self, node: &'ast ExprMatch) {
+        self.complexity += node.arms.len().saturating_sub(1);
+        self.visit_expr(&node.expr);
+        self.nested(|meter| meter.visit_arms(node));
+    }
+
+    fn visit_pat_guard(&mut self, node: &'ast PatGuard) {
+        self.complexity += 1;
+        visit::visit_pat_guard(self, node);
+    }
+
+    fn visit_expr_while(&mut self, node: &'ast ExprWhile) {
+        self.complexity += 1;
+        self.visit_expr(&node.cond);
+        self.nested(|meter| meter.visit_block(&node.body));
+    }
+
+    fn visit_expr_for_loop(&mut self, node: &'ast ExprForLoop) {
+        self.complexity += 1;
+        self.visit_expr(&node.expr);
+        self.nested(|meter| meter.visit_block(&node.body));
+    }
+
+    fn visit_expr_loop(&mut self, node: &'ast ExprLoop) {
+        self.complexity += 1;
+        self.nested(|meter| meter.visit_block(&node.body));
+    }
+
+    fn visit_local_init(&mut self, node: &'ast LocalInit) {
+        self.complexity += usize::from(node.diverge.is_some());
+        visit::visit_local_init(self, node);
+    }
+
+    fn visit_expr_binary(&mut self, node: &'ast ExprBinary) {
+        self.complexity += usize::from(matches!(node.op, BinOp::And(_) | BinOp::Or(_)));
+        visit::visit_expr_binary(self, node);
+    }
+
+    fn visit_expr_closure(&mut self, node: &'ast ExprClosure) {
+        self.nested(|meter| meter.visit_body(&node.body));
+    }
+
+    fn visit_expr_block(&mut self, node: &'ast ExprBlock) {
+        self.nested(|meter| meter.visit_block(&node.block));
+    }
+
+    fn visit_expr_async(&mut self, node: &'ast ExprAsync) {
+        self.nested(|meter| meter.visit_block(&node.block));
+    }
+
+    fn visit_expr_const(&mut self, node: &'ast ExprConst) {
+        self.nested(|meter| meter.visit_block(&node.block));
+    }
+
+    fn visit_expr_try_block(&mut self, node: &'ast ExprTryBlock) {
+        self.nested(|meter| meter.visit_block(&node.block));
+    }
+
+    fn visit_expr_unsafe(&mut self, node: &'ast ExprUnsafe) {
+        self.nested(|meter| meter.visit_block(&node.block));
+    }
+}

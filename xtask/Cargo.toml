@@ -1,0 +1,17 @@
+[package]
+name = "xtask"
+description = "`cargo xtask <task>`: the verification tasks of this repository"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+
+[dependencies]
+orbel-check.workspace = true
+
+[lints]
+workspace = true

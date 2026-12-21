@@ -1,0 +1,75 @@
+//! A file that keeps every rule.
+
+mod parsing;
+
+pub use parsing::{Parser, Token};
+use std::collections::*;
+
+/// Three paths: an `if`, an `else if` and the `else`; the `else if` does not nest.
+pub fn sign(number: i64) -> &'static str {
+    if number < 0 {
+        "negative"
+    } else if number == 0 {
+        "zero"
+    } else {
+        "positive"
+    }
+}
+
+/// A match of three arms is a complexity of 3.
+pub fn label(code: u16) -> &'static str {
+    match code {
+        200 => "ok",
+        404 => "not found",
+        _ => "other",
+    }
+}
+
+/// A closure opens one level; its braces do not open a second one.
+pub fn doubled(numbers: &[i64]) -> Vec<i64> {
+    numbers.iter().map(|number| {
+        let twice = number * 2;
+        twice
+    }).collect()
+}
+
+/// A `let ... else` is one path more.
+pub fn first(numbers: &[i64]) -> Option<i64> {
+    let Some(head) = numbers.first() else {
+        return None;
+    };
+    Some(*head)
+}
+
+/// Names imposed by a trait are not chosen here.
+pub struct Countdown {
+    left: u32,
+}
+
+impl Iterator for Countdown {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.left = self.left.checked_sub(1)?;
+        Some(self.left)
+    }
+}
+
+impl Countdown {
+    /// Two parameters are the limit of a constructor.
+    pub fn new(left: u32, step: u32) -> Self {
+        Self { left: left * step }
+    }
+
+    /// A method that returns `Self` is not a constructor.
+    pub fn scaled(&self, factor: u32, offset: u32, floor: u32) -> Self {
+        Self { left: (self.left * factor + offset).max(floor) }
+    }
+}
+
+#[derive(Debug)]
+#[cfg_attr(test, derive(Clone))]
+struct Record {
+    #[doc = "allow is only a word here"]
+    title: String,
+}

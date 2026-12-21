@@ -1,0 +1,4 @@
+# Pinned by orbel-check: the strict rules refuse any other content.
+max_width = 120
+newline_style = "Unix"
+use_small_heuristics = "Max"

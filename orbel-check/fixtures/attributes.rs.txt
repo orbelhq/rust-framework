@@ -1,0 +1,21 @@
+#![allow(dead_code)]
+
+#[expect(clippy::too_many_lines)]
+fn quiet() {}
+
+#[warn(missing_docs)]
+#[path = "elsewhere.rs"]
+mod moved;
+
+#[cfg_attr(test, allow(unused))]
+struct Hidden;
+
+#[test]
+#[ignore]
+fn skipped() {}
+
+macro_rules! opaque {
+    () => {};
+}
+
+const TEXT: &str = include!("text.rs");
