@@ -1,0 +1,78 @@
+//! What the API writes to its log.
+
+use std::error::Error;
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use orbel::testing::Client;
+use orbel::{App, Config, NoContent, Problem, Resource, Result, Router};
+use tracing_subscriber::fmt::MakeWriter;
+
+type Test = std::result::Result<(), Box<dyn Error>>;
+
+/// A log kept in memory.
+#[derive(Debug, Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl MakeWriter<'_> for Log {
+    type Writer = Self;
+
+    fn make_writer(&self) -> Self {
+        self.clone()
+    }
+}
+
+impl Log {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
+    }
+}
+
+async fn show(state: &'static str) -> Result<Resource<&'static str>> {
+    Ok(Resource(state))
+}
+
+async fn fail(_: &'static str) -> Result<NoContent> {
+    Err(Problem::internal("disk full"))
+}
+
+/// The log of `GET path`, sent with the request id `req-1`.
+async fn log_of(path: &str) -> std::result::Result<String, Box<dyn Error>> {
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(tracing::Level::DEBUG);
+    let _guard = tracing::subscriber::set_default(subscriber.with_writer(log.clone()).finish());
+    let router = Router::new("Ada").get("/user", show).get("/fail", fail);
+    let client = Client::new(App::new(Config::default()).routes(router).build()?);
+    client.with_header("x-request-id".parse()?, "req-1".parse()?).get(path).await?;
+
+    Ok(log.text())
+}
+
+#[tokio::test]
+async fn logs_each_request_without_its_query_string() -> Test {
+    let log = log_of("/user?token=secret").await?;
+
+    assert!(log.contains(r#"request{id="req-1" method=GET path="/user"}"#), "{log}");
+    assert!(log.contains("answered status=200 duration="), "{log}");
+    assert!(!log.contains("secret"), "{log}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn logs_the_cause_of_an_internal_error() -> Test {
+    let log = log_of("/fail").await?;
+
+    assert!(log.contains("ERROR request{id=\"req-1\""), "{log}");
+    assert!(log.contains("500 Internal Server Error status=500 cause=disk full"), "{log}");
+    Ok(())
+}

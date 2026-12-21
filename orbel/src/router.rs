@@ -1,0 +1,177 @@
+mod tree;
+
+use std::fmt;
+use std::sync::Arc;
+
+use http::Method;
+
+use crate::conditional::Validator;
+use crate::handler::{BoxFuture, Handler};
+use crate::middleware::{Endpoint, Middleware, SharedMiddleware};
+use crate::reply::{Response, Result};
+use crate::request::Request;
+
+pub use tree::RouteError;
+pub(crate) use tree::{Match, Tree};
+
+/// A handler with its state, its arguments read from the request.
+type Answer = Arc<dyn Fn(Request) -> BoxFuture<'static, Result<Response>> + Send + Sync>;
+
+/// The routes of a domain, whose handlers all receive the same state first, such as the service of the domain.
+///
+/// A segment `{name}` of a path is a parameter, which the handler reads with [`Path`](crate::Path).
+///
+/// ```
+/// use orbel::{Path, Resource, Result, Router};
+///
+/// async fn list(names: Vec<String>) -> Result<Resource<Vec<String>>> {
+///     Ok(Resource(names))
+/// }
+///
+/// async fn show(names: Vec<String>, Path(index): Path<usize>) -> Result<Resource<Option<String>>> {
+///     Ok(Resource(names.get(index).cloned()))
+/// }
+///
+/// let router = Router::new(vec![String::from("Ada")]).get("/names", list).get("/names/{index}", show);
+/// ```
+pub struct Router<S> {
+    state: S,
+    routes: Vec<Route>,
+    middlewares: Vec<SharedMiddleware>,
+}
+
+/// One method of one path.
+pub(crate) struct Route {
+    method: Method,
+    path: String,
+    /// The parameters that the handler takes.
+    taken: usize,
+    answer: Answer,
+    middlewares: Vec<SharedMiddleware>,
+}
+
+impl<S: Clone + Send + Sync + 'static> Router<S> {
+    /// A router without routes, whose handlers receive a clone of `state`.
+    #[must_use]
+    pub const fn new(state: S) -> Self {
+        Self { state, routes: Vec::new(), middlewares: Vec::new() }
+    }
+
+    /// Answers `GET path`, and `HEAD path` without the body.
+    #[must_use]
+    pub fn get<A>(self, path: &str, handler: impl Handler<S, A>) -> Self {
+        self.route(Method::GET, path, handler)
+    }
+
+    /// Answers `POST path`.
+    #[must_use]
+    pub fn post<A>(self, path: &str, handler: impl Handler<S, A>) -> Self {
+        self.route(Method::POST, path, handler)
+    }
+
+    /// Answers `PUT path`.
+    #[must_use]
+    pub fn put<A>(self, path: &str, handler: impl Handler<S, A>) -> Self {
+        self.route(Method::PUT, path, handler)
+    }
+
+    /// Answers `PATCH path`.
+    #[must_use]
+    pub fn patch<A>(self, path: &str, handler: impl Handler<S, A>) -> Self {
+        self.route(Method::PATCH, path, handler)
+    }
+
+    /// Answers `DELETE path`.
+    #[must_use]
+    pub fn delete<A>(self, path: &str, handler: impl Handler<S, A>) -> Self {
+        self.route(Method::DELETE, path, handler)
+    }
+
+    fn route<A, H: Handler<S, A>>(mut self, method: Method, path: &str, handler: H) -> Self {
+        let state = self.state.clone();
+        let answer: Answer = Arc::new(move |request| handler.call(state.clone(), request));
+        let path = path.to_owned();
+        self.routes.push(Route { method, path, taken: H::PARAMETERS, answer, middlewares: Vec::new() });
+        self
+    }
+
+    /// Runs a middleware around every route of this router, those added later too. The first one added runs first.
+    #[must_use]
+    pub fn middleware(mut self, middleware: impl Middleware) -> Self {
+        self.middlewares.push(Arc::new(middleware));
+        self
+    }
+
+    /// Adds the routes of another router, which keep their own state and middlewares.
+    #[must_use]
+    pub fn merge<T>(self, other: Router<T>) -> Self {
+        self.nest("", other)
+    }
+
+    /// Adds the routes of another router under a prefix: `nest("/admin", stats)`.
+    #[must_use]
+    pub fn nest<T>(mut self, prefix: &str, other: Router<T>) -> Self {
+        self.routes.extend(other.into_routes().map(|route| route.under(prefix)));
+        self
+    }
+}
+
+impl<S> Router<S> {
+    /// The middlewares of the router and its routes, each with its own middlewares only.
+    pub(crate) fn into_parts(self) -> (Vec<SharedMiddleware>, Vec<Route>) {
+        (self.middlewares, self.routes)
+    }
+
+    /// The routes, each with the middlewares of its router around its own.
+    fn into_routes(self) -> impl Iterator<Item = Route> {
+        let outer = self.middlewares;
+
+        self.routes.into_iter().map(move |route| route.within(&outer))
+    }
+}
+
+impl Route {
+    fn under(mut self, prefix: &str) -> Self {
+        self.path.insert_str(0, prefix);
+        self
+    }
+
+    fn within(mut self, outer: &[SharedMiddleware]) -> Self {
+        self.middlewares.splice(0..0, outer.iter().cloned());
+        self
+    }
+
+    pub(crate) fn middlewares(&self) -> &[SharedMiddleware] {
+        &self.middlewares
+    }
+}
+
+impl Route {
+    async fn respond(&self, request: Request) -> Result<Response> {
+        let validator = Validator::of(&request);
+        let response = (self.answer)(request).await?;
+
+        match validator {
+            Some(validator) => Ok(validator.answer(response)),
+            None => Ok(response),
+        }
+    }
+}
+
+impl Endpoint for Route {
+    fn answer(&self, request: Request) -> BoxFuture<'_, Result<Response>> {
+        Box::pin(self.respond(request))
+    }
+}
+
+impl<S> fmt::Debug for Router<S> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Router").field("routes", &self.routes).finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for Route {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{} {}", self.method, self.path)
+    }
+}

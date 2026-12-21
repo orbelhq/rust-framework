@@ -3,7 +3,7 @@
 These rules keep the core small, predictable and easy for humans and AI agents to read.
 
 ```bash
-git switch -c fix/route-slug origin/main   # one branch per change
+git switch -c fix/route-slug origin/0.x   # one branch per change
 cargo xtask hooks                          # once
 cargo xtask check                          # before each push; the pre-push hook runs it too
 git commit -s -m "fix(router): accept dashes in slug parameters"

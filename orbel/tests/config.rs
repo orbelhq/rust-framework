@@ -1,0 +1,89 @@
+//! The settings read from the variables and the `.env` file.
+
+use std::collections::HashMap;
+use std::error::Error;
+use std::path::Path;
+use std::{env, fs, io, process};
+
+use orbel::{Config, ConfigError};
+
+type Test = Result<(), Box<dyn Error>>;
+
+fn config(variables: &[(&str, &str)]) -> Result<Config, ConfigError> {
+    let owned = variables.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
+
+    Config::from_variables(&owned.collect::<HashMap<_, _>>())
+}
+
+#[test]
+fn has_safe_defaults() -> Test {
+    let defaults = config(&[("HOST", ""), ("OTHER", "1")])?;
+
+    assert_eq!(defaults, Config::default());
+    assert_eq!(defaults.address.to_string(), "127.0.0.1:8000");
+    assert!(!defaults.debug);
+    Ok(())
+}
+
+#[test]
+fn reads_each_variable() -> Test {
+    let read = config(&[
+        ("APP_ENV", "local"),
+        ("APP_DEBUG", "true"),
+        ("HOST", "::1"),
+        ("PORT", "9000"),
+        ("LOG_LEVEL", "debug"),
+        ("TRUSTED_PROXIES", "10.0.0.0/8, 192.168.1.10"),
+    ])?;
+
+    assert!(read.debug);
+    assert_eq!(read.address.to_string(), "[::1]:9000");
+    assert_eq!(read.log_level.as_str(), "DEBUG");
+    assert_eq!(read.trusted_proxies, ["10.0.0.0/8".parse()?, "192.168.1.10/32".parse()?]);
+    Ok(())
+}
+
+#[test]
+fn never_debugs_in_production() -> Test {
+    assert!(!config(&[("APP_DEBUG", "true")])?.debug);
+    assert!(!config(&[("APP_DEBUG", "true"), ("APP_ENV", "production")])?.debug);
+    Ok(())
+}
+
+#[test]
+fn names_the_variable_that_is_wrong() {
+    let message = |name, value| Some(config(&[(name, value)]).err()?.to_string());
+    let expected = |name| Some(format!("{name} has a value that it cannot take"));
+
+    assert_eq!(message("APP_DEBUG", "yes"), expected("APP_DEBUG"));
+    assert_eq!(message("HOST", "localhost"), expected("HOST"));
+    assert_eq!(message("PORT", "99999"), expected("PORT"));
+    assert_eq!(message("LOG_LEVEL", "loud"), expected("LOG_LEVEL"));
+    assert_eq!(message("TRUSTED_PROXIES", "10.0.0.0/8,"), expected("TRUSTED_PROXIES"));
+}
+
+/// The configuration loaded from a file that holds `text`.
+fn loaded(name: &str, text: &str) -> io::Result<Result<Config, ConfigError>> {
+    let file = env::temp_dir().join(format!("orbel-{name}-{}.env", process::id()));
+    fs::write(&file, text)?;
+    let read = Config::load(&file);
+    fs::remove_file(&file)?;
+
+    Ok(read)
+}
+
+#[test]
+fn loads_a_file_that_may_be_missing() -> Test {
+    assert_eq!(loaded("valid", "# The port\nPORT=\"9001\"\n")??.address.port(), 9001);
+    assert_eq!(Config::load(Path::new("missing.env"))?.address.port(), 8000);
+    Ok(())
+}
+
+#[test]
+fn refuses_a_file_that_it_cannot_read() -> Test {
+    let message = loaded("malformed", "PORT\n")?.err().map(|error| error.to_string());
+
+    assert!(message.is_some_and(|text| text.starts_with("the configuration file cannot be read: ")));
+    assert!(Config::load(&env::temp_dir()).is_err());
+    Ok(())
+}
