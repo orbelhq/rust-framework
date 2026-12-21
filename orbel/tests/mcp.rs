@@ -5,8 +5,8 @@ use std::error::Error;
 use http::Request;
 use orbel::testing::{Answer, Client};
 use orbel::{
-    App, Bearer, Body, Config, Created, Input, Middleware, Next, NoContent, Page, Paging, Path, Problem, Query,
-    Resource, Response, Result, Router, StatusCode, Target,
+    App, Body, Config, Created, Input, Middleware, Next, NoContent, Page, Paging, Path, Problem, Query, Resource,
+    Response, Result, Router, StatusCode, Target,
 };
 use schemars::JsonSchema;
 use serde_json::{Value, json};
@@ -49,8 +49,8 @@ async fn create((): (), target: Target, Body(input): Body<WriteNote>) -> Result<
     Ok(Created::new(target.member(1), input.text))
 }
 
-async fn show((): (), Path(Key(key)): Path<Key>, Bearer(token): Bearer) -> Result<Resource<String>> {
-    Ok(Resource(format!("{key} for {}", token.expose())))
+async fn show((): (), Path(Key(key)): Path<Key>) -> Result<Resource<String>> {
+    Ok(Resource(key))
 }
 
 async fn remove((): (), Path(_): Path<u64>) -> Result<NoContent> {
@@ -200,20 +200,6 @@ async fn gives_an_error_of_the_route_to_the_agent() -> Test {
     assert_eq!(wrong.get("isError"), Some(&json!(true)));
     assert_eq!(wrong.pointer("/structuredContent/errors/text/0"), Some(&json!("The text field is required.")));
     assert_eq!(closed.pointer("/structuredContent/detail"), Some(&json!("Closed.")));
-    Ok(())
-}
-
-#[tokio::test]
-async fn sends_the_token_of_the_agent_to_the_route() -> Test {
-    let message = json!({
-        "jsonrpc": "2.0", "id": "a", "method": "tools/call",
-        "params": { "name": "get_v1_notes_key", "arguments": { "key": "a/b c" } }
-    });
-    let anonymous = post(&[], &message).await?;
-    let signed = post(&[("authorization", "Bearer secret")], &message).await?;
-
-    assert_eq!(anonymous.at("/result/structuredContent/status")?, 401);
-    assert_eq!(signed.at("/result/structuredContent/data")?, "a/b c for secret");
     Ok(())
 }
 

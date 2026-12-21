@@ -3,8 +3,10 @@ use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::Path;
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::Duration;
 
 use ipnet::IpNet;
 use tracing::Level;
@@ -18,6 +20,9 @@ use tracing::Level;
 /// | `APP_DEBUG` | `false` | Shows the cause of internal errors; ignored with `APP_ENV=production` |
 /// | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where the API listens |
 /// | `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn` or `error` |
+/// | `CACHE_PATH` | `storage/cache` | The folder of the [`Cache`](crate::Cache) |
+/// | `SESSION_LIFETIME` | `7200` | How long a session lasts, in seconds |
+/// | `SESSION_COOKIE` | `false` | Reads the session of a browser from its cookie too |
 /// | `DATABASE_URL` | none | The database of the API, such as `sqlite:storage/database.sqlite` |
 /// | `TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` names the client: `10.0.0.0/8,192.168.1.10` |
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +38,12 @@ pub struct Config {
     pub address: SocketAddr,
     /// The lowest level written to the log.
     pub log_level: Level,
+    /// The folder of the cache.
+    pub cache_path: PathBuf,
+    /// How long a session lasts after it starts.
+    pub session_lifetime: Duration,
+    /// Reads the session of a browser from its cookie too, with a CSRF token on a request that changes something.
+    pub session_cookie: bool,
     /// The address of the database, with its password.
     pub database_url: Option<Secret>,
     /// The proxies in front of the API.
@@ -96,6 +107,9 @@ impl Default for Config {
             debug: false,
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)),
             log_level: Level::INFO,
+            cache_path: PathBuf::from("storage/cache"),
+            session_lifetime: Duration::from_hours(2),
+            session_cookie: false,
             database_url: None,
             trusted_proxies: Vec::new(),
         }
@@ -134,6 +148,9 @@ impl Config {
             debug: read(variables, "APP_DEBUG")?.unwrap_or(false) && local,
             address: SocketAddr::from((host, port)),
             log_level: read(variables, "LOG_LEVEL")?.unwrap_or(defaults.log_level),
+            cache_path: read(variables, "CACHE_PATH")?.unwrap_or(defaults.cache_path),
+            session_lifetime: read(variables, "SESSION_LIFETIME")?.map_or(defaults.session_lifetime, seconds),
+            session_cookie: read(variables, "SESSION_COOKIE")?.unwrap_or(false),
             database_url: read(variables, "DATABASE_URL")?,
             trusted_proxies: read(variables, "TRUSTED_PROXIES")?.map_or_else(Vec::new, |Proxies(proxies)| proxies),
         })
@@ -157,6 +174,11 @@ fn read<T: FromStr>(variables: &HashMap<String, String>, name: &'static str) -> 
     let value = text.map(str::parse).transpose();
 
     value.map_err(|_| ConfigError::Variable(name))
+}
+
+/// A lifetime of 0 would open no session.
+fn seconds(count: NonZeroU32) -> Duration {
+    Duration::from_secs(count.get().into())
 }
 
 /// A list of ranges, or of addresses, separated by commas.

@@ -9,6 +9,8 @@ pub(super) struct Message {
     pub(super) id: Option<Value>,
     pub(super) method: String,
     params: Map<String, Value>,
+    /// Tells whether its sender has a session.
+    pub(super) signed_in: bool,
 }
 
 /// A JSON-RPC error: the protocol was not followed. An error of a tool is a result instead, which the agent reads.
@@ -24,8 +26,18 @@ impl Message {
         let known = body.get("jsonrpc").is_some_and(|version| version == "2.0");
         let params = body.remove("params").as_mut().and_then(Value::as_object_mut).map(std::mem::take);
 
-        let message = method.map(|method| Self { id: body.remove("id"), method, params: params.unwrap_or_default() });
+        let message = method.map(|method| Self {
+            id: body.remove("id"),
+            method,
+            params: params.unwrap_or_default(),
+            signed_in: false,
+        });
         message.filter(|_| known).ok_or_else(|| refusal(StatusCode::BAD_REQUEST, -32600, "Invalid request"))
+    }
+
+    /// The message of a sender that has a session, or not.
+    pub(super) fn signed(self, signed_in: bool) -> Self {
+        Self { signed_in, ..self }
     }
 
     pub(super) const fn is_notification(&self) -> bool {

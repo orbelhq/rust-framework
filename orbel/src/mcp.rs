@@ -28,7 +28,7 @@ type Method = fn(&Toolbox, &Message) -> Value;
 /// The methods that need no route. `initialize` and `ping` are those of the clients before 2026-07-28.
 const METHODS: [(&str, Method); 4] = [
     ("server/discover", |_, _| discovery()),
-    ("tools/list", |toolbox, _| toolbox.list()),
+    ("tools/list", Toolbox::list),
     ("initialize", |toolbox, message| toolbox.handshake(message)),
     ("ping", |_, _| json!({})),
 ];
@@ -60,13 +60,14 @@ impl Toolbox {
         !self.tools.is_empty() && path == PATH
     }
 
-    /// Reads a message, and answers it unless it calls a tool.
-    pub(crate) async fn receive(&self, request: &mut Request) -> Result<Received> {
+    /// Reads a message, and answers it unless it calls a tool. A tool that needs a session exists only for a sender
+    /// that is signed in.
+    pub(crate) async fn receive(&self, request: &mut Request, signed_in: bool) -> Result<Received> {
         sender::check(request)?;
         let body = read_object(request).await?;
 
         Ok(match checked(body, request) {
-            Ok(message) => self.answer(&message, request),
+            Ok(message) => self.answer(&message.signed(signed_in), request),
             Err(answer) => Received::Answered(answer),
         })
     }
@@ -92,7 +93,7 @@ impl Toolbox {
 
     fn call(&self, message: &Message, request: &Request) -> Received {
         let name = message.text("name").unwrap_or_default();
-        let tool = self.tools.iter().find(|tool| tool.name == name);
+        let tool = self.tools.iter().find(|tool| tool.name == name && tool.is_open(message));
         let call = tool.and_then(|tool| tool.call(message, request));
 
         call.map_or_else(
@@ -109,8 +110,9 @@ impl Toolbox {
         )
     }
 
-    fn list(&self) -> Value {
-        let tools: Vec<&Value> = self.tools.iter().map(|tool| &tool.definition).collect();
+    fn list(&self, message: &Message) -> Value {
+        let tools: Vec<&Value> =
+            self.tools.iter().filter(|tool| tool.is_open(message)).map(|tool| &tool.definition).collect();
 
         json!({ "tools": tools, "ttlMs": FRESHNESS, "cacheScope": "private" })
     }

@@ -19,7 +19,13 @@ All notable changes to this project are documented in this file. The format foll
 - `ETag`, `304` and `412`, a request id, safe default headers.
 - `Middleware`, `Cors` and `Throttle`; the client address behind `TRUSTED_PROXIES`.
 - `Config` from `.env` and the environment; `Api::run` with timeouts and a graceful stop; logs through `tracing`.
-- `Token`, a random secret of which only the hash is stored, and the extractor `Bearer`, which answers `401`.
+- `Cache`: JSON values kept for a while in the files of `CACHE_PATH`, with `remember`; `Api::run` prunes it every 15
+  minutes. An `io::Error` answers `500`.
+- `Sessions` starts, finds, rotates and ends sessions, of which the cache holds only a hash, for `SESSION_LIFETIME`
+  seconds. `Router::require_session` answers `401` without `Authorization: Bearer <token>`, and the handler takes a
+  `Session<T>`. With `SESSION_COOKIE=true`, a browser sends the cookie `__Host-orbel_session` instead, with
+  `X-CSRF-Token` on a request that changes something. They replace `Token` and `Bearer`.
+- `Reply::with_header` adds a header to any answer, such as `Set-Cookie`.
 - An OpenAPI 3.1 document written from the types of the handlers: `Api::openapi`, and `GET /openapi.json` in debug. The
   JSON of an answer derives `schemars::JsonSchema`; `APP_NAME` and `APP_VERSION` name the API, `Router::summary` says what a
   route does.

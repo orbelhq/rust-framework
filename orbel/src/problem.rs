@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::fmt;
+use std::{fmt, io};
 
 use bytes::Bytes;
 use http::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
@@ -143,4 +143,11 @@ fn title(status: StatusCode) -> &'static str {
     let renamed = TITLES.iter().find(|(renamed, _)| *renamed == status).map(|(_, title)| *title);
 
     renamed.or_else(|| status.canonical_reason()).unwrap_or("Error")
+}
+
+/// An unexpected error of the system, such as a file that cannot be read: a `500`.
+impl From<io::Error> for Problem {
+    fn from(error: io::Error) -> Self {
+        Self::internal(error)
+    }
 }

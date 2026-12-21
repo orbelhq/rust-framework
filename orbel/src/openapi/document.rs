@@ -43,6 +43,7 @@ fn paths<'route>(routes: &'route [Route], schemas: &mut SchemaGenerator) -> BTre
 fn operation(route: &Route, schemas: &mut SchemaGenerator) -> Map<String, Value> {
     let mut operation = Operation::new(schemas);
     route.describe(&mut operation);
+
     let names = route.path().split('/').filter_map(parameter_name);
     let mut members = operation.finish(names);
     members.insert(String::from("operationId"), id(route.method(), route.path()).into());

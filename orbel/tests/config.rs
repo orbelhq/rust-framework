@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::path::Path;
+use std::time::Duration;
 use std::{env, fs, io, process};
 
 use orbel::{Config, ConfigError, Secret};
@@ -35,6 +36,7 @@ fn reads_each_variable() -> Test {
         ("HOST", "::1"),
         ("PORT", "9000"),
         ("LOG_LEVEL", "debug"),
+        ("CACHE_PATH", "/var/cache/api"),
         ("DATABASE_URL", "postgres://api:s3cret@db/api"),
         ("TRUSTED_PROXIES", "10.0.0.0/8, 192.168.1.10"),
     ])?;
@@ -42,9 +44,17 @@ fn reads_each_variable() -> Test {
     assert!(read.debug);
     assert_eq!((read.name.as_str(), read.version.as_str()), ("Shop", "2.1.0"));
     assert_eq!(read.address.to_string(), "[::1]:9000");
-    assert_eq!(read.log_level.as_str(), "DEBUG");
+    assert_eq!((read.log_level.as_str(), read.cache_path.as_path()), ("DEBUG", Path::new("/var/cache/api")));
     assert_eq!(read.database_url, Some(Secret::new("postgres://api:s3cret@db/api")));
     assert_eq!(read.trusted_proxies, ["10.0.0.0/8".parse()?, "192.168.1.10/32".parse()?]);
+    Ok(())
+}
+
+#[test]
+fn reads_the_settings_of_the_sessions() -> Test {
+    let read = config(&[("SESSION_LIFETIME", "60"), ("SESSION_COOKIE", "true")])?;
+
+    assert_eq!((read.session_lifetime, read.session_cookie), (Duration::from_mins(1), true));
     Ok(())
 }
 
@@ -73,6 +83,7 @@ fn names_the_variable_that_is_wrong() {
     assert_eq!(message("HOST", "localhost"), expected("HOST"));
     assert_eq!(message("PORT", "99999"), expected("PORT"));
     assert_eq!(message("LOG_LEVEL", "loud"), expected("LOG_LEVEL"));
+    assert_eq!(message("SESSION_LIFETIME", "0"), expected("SESSION_LIFETIME"));
     assert_eq!(message("TRUSTED_PROXIES", "10.0.0.0/8,"), expected("TRUSTED_PROXIES"));
 }
 

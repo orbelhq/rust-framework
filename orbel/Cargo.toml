@@ -18,6 +18,7 @@ dotenvy.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+hmac.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
@@ -30,6 +31,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, optional = true }
+tempfile.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
