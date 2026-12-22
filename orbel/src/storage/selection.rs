@@ -1,13 +1,15 @@
 use std::fmt;
+use std::ops::RangeBounds;
 
 use sea_query::Value;
 
 use super::Model;
+use super::filter::{Comparison, Filter, within};
 use super::records::{Query, Records, Result, Sort};
 use crate::page::{Page, Paging};
 
-/// The models that [`Table::select`](super::Table::select) picks: those whose columns equal every filter, by id
-/// unless they are sorted.
+/// The models that [`Table::select`](super::Table::select) picks: those that every filter keeps, by id unless they are
+/// sorted.
 ///
 /// ```
 /// use orbel::{Model, Page, Paging, StorageError, Table};
@@ -30,7 +32,31 @@ impl<'table, T: Model> Selection<'table, T> {
     /// Keeps the models whose column equals the value; every one with `None`, such as a filter that the client did not
     /// send.
     pub fn filter(mut self, column: &'static str, value: Option<impl Into<Value>>) -> Self {
-        self.query.filters.extend(value.map(|value| (column, value.into())));
+        let equal = |value: _| Filter { column, comparison: Comparison::EQUAL, value };
+        self.query.filters.extend(value.map(Into::into).map(equal));
+        self
+    }
+
+    /// Keeps the models whose column is in the range, and has a value. Each database has its own order of the
+    /// texts. An end that the client did not send is
+    /// [`Unbounded`](std::ops::Bound::Unbounded):
+    ///
+    /// ```
+    /// use std::ops::Bound::{Excluded, Unbounded};
+    ///
+    /// use orbel::{Model, StorageError, Table};
+    ///
+    /// /// The next models after the last one that the client has, however long the list is.
+    /// async fn next<T: Model>(users: &Table<T>, last: Option<i64>) -> Result<Vec<T>, StorageError> {
+    ///     users.select().filter_range("id", (last.map_or(Unbounded, Excluded), Unbounded)).take(20).await
+    /// }
+    ///
+    /// async fn adults<T: Model>(users: &Table<T>) -> Result<u64, StorageError> {
+    ///     users.select().filter_range("age", 18..).count().await
+    /// }
+    /// ```
+    pub fn filter_range<V: Clone + Into<Value>>(mut self, column: &'static str, range: impl RangeBounds<V>) -> Self {
+        self.query.filters.extend(within(column, &range));
         self
     }
 
@@ -41,7 +67,8 @@ impl<'table, T: Model> Selection<'table, T> {
         self
     }
 
-    /// One page of the models.
+    /// One page of the models, and the size of the whole list, which a database counts at each page. For a list that
+    /// grows without end, prefer [`take`](Self::take).
     ///
     /// # Errors
     ///
@@ -56,7 +83,25 @@ impl<'table, T: Model> Selection<'table, T> {
     ///
     /// When the model has no such column to filter or to sort by, or the table cannot be read.
     pub async fn first(self) -> Result<Option<T>> {
-        self.records.first(self.query).await
+        Ok(self.take(1).await?.pop())
+    }
+
+    /// The first `limit` models, without counting the others.
+    ///
+    /// # Errors
+    ///
+    /// When the model has no such column to filter or to sort by, or the table cannot be read.
+    pub async fn take(self, limit: u32) -> Result<Vec<T>> {
+        self.records.take(self.query, limit).await
+    }
+
+    /// The number of the models.
+    ///
+    /// # Errors
+    ///
+    /// When the model has no such column to filter or to sort by, or the table cannot be read.
+    pub async fn count(self) -> Result<u64> {
+        self.records.count(self.query).await
     }
 }
 

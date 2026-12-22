@@ -36,6 +36,14 @@ fn cuts_a_page_out_of_a_list() -> Test {
     Ok(())
 }
 
+#[test]
+fn reads_the_records_of_a_page() {
+    let page = Page::cut(vec!["a", "b"], Paging::default());
+
+    assert_eq!((page.records(), page.meta().total), (["a", "b"].as_slice(), 2));
+    assert_eq!(page.into_records(), ["a", "b"]);
+}
+
 #[tokio::test]
 async fn refuses_a_page_out_of_range() -> Test {
     for query in ["page=0", "page=-1", "page=x", "per_page=0", "per_page=101", "per_page="] {

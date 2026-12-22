@@ -94,6 +94,24 @@ impl<T> Page<T> {
         Self { records: whole.into_iter().skip(offset).take(size).collect(), meta }
     }
 
+    /// The records of the page, such as to read what each one refers to in one query.
+    #[must_use]
+    pub fn records(&self) -> &[T] {
+        &self.records
+    }
+
+    /// The position of the page in its list.
+    #[must_use]
+    pub const fn meta(&self) -> Meta {
+        self.meta
+    }
+
+    /// The records alone, to answer them in another form.
+    #[must_use]
+    pub fn into_records(self) -> Vec<T> {
+        self.records
+    }
+
     /// The same page with each record converted, such as a model into its public JSON: `page.map(UserView::from)`.
     #[must_use]
     pub fn map<U>(self, convert: impl FnMut(T) -> U) -> Page<U> {

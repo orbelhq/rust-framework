@@ -6,6 +6,7 @@ use sea_query::{
 };
 
 use super::Model;
+use super::filter::Filter;
 use super::records::{Query, Sort};
 
 /// The models of the query, in its order.
@@ -34,9 +35,9 @@ fn filtered<T: Model>(query: &Query) -> SelectStatement {
     let mut statement = Sql::select();
     statement.from(T::TABLE);
 
-    for (column, value) in &query.filters {
+    for Filter { column, comparison, value } in &query.filters {
         // The name of the table comes with it: SQLite reads an unknown name alone in quotes as a text.
-        statement.and_where(Expr::col((T::TABLE, *column)).eq(value.clone()));
+        statement.and_where(Expr::col((T::TABLE, *column)).binary(comparison.operator, value.clone()));
     }
 
     statement

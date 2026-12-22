@@ -1,5 +1,7 @@
-use sea_query::{Expr, MysqlQueryBuilder, PostgresQueryBuilder, QueryBuilder, SqliteQueryBuilder};
+use sea_query::{Expr, MysqlQueryBuilder, PostgresQueryBuilder, QueryBuilder, SqliteQueryBuilder, Value};
 use sqlx::{MySql, Postgres, Sqlite};
+
+use super::dates::sortable;
 
 /// What differs between the databases, beside the SQL that sea-query writes for each.
 pub(super) trait Engine: sqlx::Database {
@@ -7,6 +9,11 @@ pub(super) trait Engine: sqlx::Database {
 
     /// Starts a transaction that writes.
     const BEGIN: &'static str;
+
+    /// The value as the database compares it.
+    fn value(value: Value) -> Value {
+        value
+    }
 
     /// The id of the last row that this connection inserted in the table. The query around it reads it once, and finds
     /// the row by its key.
@@ -18,6 +25,11 @@ impl Engine for Sqlite {
 
     /// It has no lock on a row: the transaction waits here for the other writers, rather than fail on its first write.
     const BEGIN: &'static str = "BEGIN IMMEDIATE";
+
+    /// It has no type for a date: it compares the texts.
+    fn value(value: Value) -> Value {
+        sortable(value)
+    }
 
     fn last_id(_table: &str) -> Expr {
         Expr::cust("(SELECT last_insert_rowid())")

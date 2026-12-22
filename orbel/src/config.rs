@@ -47,7 +47,7 @@ pub struct Config {
     /// answered.
     pub debug: bool,
     /// The hosts that the API answers, besides localhost: a request to another one gets a `421`, unless it is
-    /// `GET /health`. Without one, the API answers any host out of debug.
+    /// `GET /health` or `GET /ready`. Without one, the API answers any host out of debug.
     pub hosts: Vec<Host>,
     /// Where the API listens.
     pub address: SocketAddr,

@@ -1,7 +1,7 @@
 //! The tables in a database, whose queries sea-query writes and sqlx runs.
 
 use futures_util::FutureExt;
-use sea_query::SelectStatement;
+use sea_query::{SelectStatement, Values};
 use sea_query_sqlx::{SqlxBinder, SqlxValues};
 use sqlx::{
     AssertSqlSafe, ColumnIndex, Decode, Executor, FromRow, IntoArguments, Pool, Type, query_as_with, query_scalar_with,
@@ -28,18 +28,25 @@ where
 {
     async fn select_page<T: Row<E>>(&self, query: Query, paging: Paging) -> Result<Page<T>> {
         let mut connection = self.0.acquire().await?;
-        let (sql, values) = count::<T>(&query).build_sqlx(E::Builder::default());
-        let total = query_scalar_with(AssertSqlSafe(sql), values).fetch_one(&mut *connection).await?;
+        let total = total::<E, T>(&mut *connection, &query).await?;
         let mut page = select::<T>(&query);
         page.limit(paging.limit().unsigned_abs()).offset(paging.offset().unsigned_abs());
 
         Ok(Page::new(rows(&mut *connection, &page).await?, paging.meta(total)))
     }
 
-    async fn select_first<T: Row<E>>(&self, query: Query) -> Result<Option<T>> {
+    async fn select_some<T: Row<E>>(&self, query: Query, limit: u32) -> Result<Vec<T>> {
         let mut connection = self.0.acquire().await?;
 
-        Ok(rows(&mut *connection, select::<T>(&query).limit(1)).await?.pop())
+        Ok(rows(&mut *connection, select::<T>(&query).limit(limit.into())).await?)
+    }
+
+    async fn count_all<T: Row<E>>(&self, query: Query) -> Result<u64> {
+        let mut connection = self.0.acquire().await?;
+        let total = total::<E, T>(&mut *connection, &query).await?;
+
+        // It is never negative.
+        Ok(total.unsigned_abs())
     }
 
     async fn insert<T: Row<E>>(&self, model: T) -> Result<T> {
@@ -76,6 +83,21 @@ where
     }
 }
 
+/// The number of models of the query.
+async fn total<'connection, E: Engine, T: Model>(
+    connection: impl Executor<'connection, Database = E>,
+    query: &Query,
+) -> sqlx::Result<i64>
+where
+    SqlxValues: IntoArguments<E>,
+    for<'row> i64: Decode<'row, E> + Type<E>,
+    usize: ColumnIndex<E::Row>,
+{
+    let (sql, values) = build::<E>(&count::<T>(query));
+
+    query_scalar_with(AssertSqlSafe(sql), values).fetch_one(connection).await
+}
+
 /// The model of the id, that no other transaction changes before the end of this one, unless `allow` refuses it.
 async fn row_to_change<'connection, E: Engine, T: Row<E>>(
     connection: impl Executor<'connection, Database = E>,
@@ -91,6 +113,13 @@ where
     Ok(found)
 }
 
+/// The statement in the SQL of the database, and its values.
+fn build<E: Engine>(statement: &impl SqlxBinder) -> (String, SqlxValues) {
+    let (sql, SqlxValues(Values(values))) = statement.build_sqlx(E::Builder::default());
+
+    (sql, SqlxValues(Values(values.into_iter().map(E::value).collect())))
+}
+
 /// Runs a statement that changes rows.
 async fn write<'connection, E: Engine>(
     connection: impl Executor<'connection, Database = E>,
@@ -99,7 +128,7 @@ async fn write<'connection, E: Engine>(
 where
     SqlxValues: IntoArguments<E>,
 {
-    let (sql, values) = statement.build_sqlx(E::Builder::default());
+    let (sql, values) = build::<E>(statement);
 
     query_with(AssertSqlSafe(sql), values).execute(connection).await.map(drop)
 }
@@ -117,7 +146,7 @@ async fn rows<'connection, E: Engine, T: Row<E>>(
 where
     SqlxValues: IntoArguments<E>,
 {
-    let (sql, values) = statement.build_sqlx(E::Builder::default());
+    let (sql, values) = build::<E>(statement);
 
     query_as_with(AssertSqlSafe(sql), values).fetch_all(connection).await
 }
@@ -133,8 +162,12 @@ where
         self.select_page(query, paging).boxed()
     }
 
-    fn first(&self, query: Query) -> Answer<'_, Option<T>> {
-        self.select_first(query).boxed()
+    fn take(&self, query: Query, limit: u32) -> Answer<'_, Vec<T>> {
+        self.select_some(query, limit).boxed()
+    }
+
+    fn count(&self, query: Query) -> Answer<'_, u64> {
+        self.count_all::<T>(query).boxed()
     }
 
     fn create(&self, model: T) -> Answer<'_, T> {

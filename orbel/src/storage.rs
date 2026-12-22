@@ -1,7 +1,9 @@
 //! The tables of the application. The storage keeps them; the models and the queries do not know how.
 
+mod dates;
 mod engine;
 mod error;
+mod filter;
 mod json;
 mod records;
 mod rows;
@@ -70,6 +72,11 @@ pub trait Model:
     /// The name of its table, such as `users`.
     const TABLE: &'static str;
 
+    /// The columns whose value no two models share, such as `email`: a JSON table refuses the second one with a
+    /// conflict, a `409`. In a database, a `UNIQUE` constraint of its migration does it. The missing values do not
+    /// count.
+    const UNIQUE: &'static [&'static str] = &[];
+
     /// Its id, which the table alone gives.
     fn id_mut(&mut self) -> &mut i64;
 
@@ -82,8 +89,9 @@ pub trait Model:
 pub enum Storage {
     /// A JSON file for each, in one folder, enough to prototype without a database.
     ///
-    /// Each call reads the file of its table whole, O(n) in the number of models. Every process of the API shares the
-    /// tables, on one computer.
+    /// Each call reads the file of its table whole, O(n) in the number of models, and a [`Table`] reads it for one call
+    /// at a time. The file of a table holds 8 MiB at most: a change beyond answers `507`. Every process of the API
+    /// shares the tables, on one computer.
     Json(Arc<Path>),
     /// The tables of a database, that its migrations create with a key `id` that it increments.
     Database(Database),
@@ -110,5 +118,17 @@ impl Storage {
     #[must_use]
     pub fn json(folder: impl Into<PathBuf>) -> Self {
         Self::Json(folder.into().into())
+    }
+
+    /// Tells whether the tables can answer now: always in JSON files, when it answers in a database.
+    ///
+    /// # Errors
+    ///
+    /// When the database does not answer.
+    pub async fn ping(&self) -> Result<(), StorageError> {
+        match self {
+            Self::Json(_) => Ok(()),
+            Self::Database(database) => database.ping().await,
+        }
     }
 }

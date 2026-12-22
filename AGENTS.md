@@ -135,7 +135,7 @@ its examples. `mcp.rs` serves the commands that describe the API to an agent, wi
 installs the skills of the project. It uses only what `orbel` makes
 public. A template follows the skeleton: its code must pass `cargo xtask check` there.
 
-A request goes through: request id and log span, `GET /health`, the client address, the version, the layers of the app,
+A request goes through: request id and log span, `GET /health` and `GET /ready`, the client address, the version, the layers of the app,
 the router of Axum, the layers of the route, its extractors in order, the handler, the `ETag`, the default headers.
 
 - HTTP belongs to Axum, tower and tower-http: use what they bring before you write a part of it, and never a trait of

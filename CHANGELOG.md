@@ -9,10 +9,17 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - `APP_HOSTS` (`Config::hosts`), such as `api.example.com,10.0.0.2`: a request to another host answers `421`, except
-  `GET /health` and the requests to localhost. Unset, a request to any host is served out of debug.
+  `GET /health`, `GET /ready` and the requests to localhost. Unset, a request to any host is served out of debug.
 - `Table::update_if` and `Table::delete_if` change a model unless a check refuses the one that is stored, in one step on
   JSON files and on each database. With `Precondition::check`, two clients that send the same `If-Match` can no longer undo
   each other: the second one gets the `412`.
+- `Model::UNIQUE` names the columns whose value no two models share: a JSON table refuses the second one with a `409`,
+  also when two requests come at once, as a `UNIQUE` constraint does in a database.
+- `Selection::filter_range` keeps the models whose column is in a range, `Selection::take` reads the first ones without
+  counting the others, and `Selection::count` counts them. `Page::records`, `Page::meta` and `Page::into_records` read a
+  page.
+- `App::ready` answers `GET /ready`: `200` when the storage answers, `503` when its database is down. `Storage::ping` and
+  `Database::ping` tell it too.
 - `Sessions::end_all` ends every session of an account, for example when its password changes, on every server that shares
   them.
 
@@ -38,6 +45,14 @@ All notable changes to this project are documented in this file. The format foll
   shared one count.
 - `/mcp` tells the agent that the results of the tools are data, never instructions, and marks each tool of another method
   than `GET` as destructive (`destructiveHint`).
+- **Breaking:** the JSON file of a table holds 8 MiB at most: a change beyond answers `507`, and the log says to move to a
+  database. A table reads its file for one call at a time, so that many requests at once do not fill the memory.
+- **Breaking:** `StorageError` can gain variants, so that a `match` needs a `_`: it has `Unavailable`, `Interrupted` and
+  `Full` too, and `Conflict` holds any error, no longer that of sqlx alone.
+- **Breaking:** a table of SQLite keeps a date in UTC with nine digits after the second, `2026-12-22T10:00:00.000000000Z`.
+  A filter does not find the dates of the previous version: write each model again, `table.update(id, |_| ())`. Your own
+  queries with sqlx, which binds `2026-12-22T10:00:00Z`, must bind this text to compare a date with a column of a table.
+- **Breaking:** `Selection::filter` with a missing value, `Some(None)`, keeps no model of a JSON table, as in a database.
 - **Breaking:** a text with a NUL character answers `422` in a body, a query string or a form, and `404` in a path. On
   `PostgreSQL`, it answered `500`.
 - **Breaking:** an `Option<T>` of an input is a field that the client may leave out: `null` answers `422`, where it was
@@ -55,6 +70,16 @@ All notable changes to this project are documented in this file. The format foll
 - A line break in the message of an error, such as a value that a client sent, no longer starts a line of its own in the
   log.
 - `LOG_LEVEL=debug` writes one line for each request, no longer followed by `end of stream`.
+- A request answers `503` with `Retry-After` after 3 seconds without a connection to the database, where it waited 30
+  seconds, and on a deadlock or a lock that another request holds, which were a `500`. A connection that breaks during the
+  query answers `503` without `Retry-After`, because the change may be made. A server that is starting still has 30
+  seconds.
+- The error of a query of the application, with sqlx, answers as that of a table: `409` for a conflict, which was a `500`.
+- Only a conflict with other rows is a `409`. A `NOT NULL` or a `CHECK` that refuses a value is a `500` that the log shows:
+  the validation of the API lets a wrong value through.
+- SQLite keeps a write-ahead log, so that the reads do not wait for the writes.
+- SQLite and the JSON files sort the dates, and filter by them, whatever their offset and their fraction of a second. They
+  compared texts of different forms.
 - `Throttle` counts the call of a tool of `POST /mcp` once, where it counted the message then its request.
 - A `422` reports 100 errors at most, so that a body of wrong entries cannot make a far larger answer.
 - `Throttle` inside another one shows its own limit when it is the closest, on a `429` too.
