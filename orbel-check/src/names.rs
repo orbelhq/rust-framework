@@ -5,7 +5,8 @@ const VAGUE_WORDS: [&str; 14] = [
 ];
 
 /// The vague word of `name`, if it has one: `user_data`, `UserData` and `USER_DATA` all give `data`.
-pub(crate) fn vague_word(name: &str) -> Option<&'static str> {
+#[must_use]
+pub fn vague_word(name: &str) -> Option<&'static str> {
     let snake = snake_case(name.trim_start_matches("r#"));
     let words: Vec<&str> = snake.split('_').collect();
 

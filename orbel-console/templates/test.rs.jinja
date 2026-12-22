@@ -1,0 +1,61 @@
+//! The routes of the {{ names.many }}, as a client calls them.
+
+use std::error::Error;
+
+use orbel::testing::Client;
+use orbel::{Config, StatusCode};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+type Test = Result<(), Box<dyn Error>>;
+
+fn first() -> Value {
+    json!({
+{%- for field in fields %}
+        "{{ field.name }}": {{ field.sample }},
+{%- endfor %}
+    })
+}
+
+/// A client of an API where {{ names.one }} was created, in JSON files that last as long as their folder.
+async fn with_one() -> Result<(TempDir, Client), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let config = Config { storage_path: folder.path().into(), ..Config::default() };
+    let client = Client::new({{ library }}::api(config).await?);
+    let created = client.post("/v1/{{ names.path }}", &first()).await?;
+
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(created.header("location"), Some("/v1/{{ names.path }}/1"));
+    Ok((folder, client))
+}
+
+#[tokio::test]
+async fn shows_and_lists_{{ names.module }}() -> Test {
+    let (_folder, client) = with_one().await?;
+    let shown = client.get("/v1/{{ names.path }}/1").await?.at("/data")?;
+
+    assert_eq!(shown.get("{{ fields[0].name }}"), first().get("{{ fields[0].name }}"));
+    assert_eq!(client.get("/v1/{{ names.path }}").await?.at("/data")?, json!([shown]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn changes_only_the_fields_sent() -> Test {
+    let (_folder, client) = with_one().await?;
+    let change = json!({ "{{ fields[0].name }}": {{ fields[0].other }} });
+    let changed = client.patch("/v1/{{ names.path }}/1", &change).await?;
+
+    assert_eq!(changed.at("/data/{{ fields[0].name }}")?, json!({{ fields[0].other }}));
+    assert_eq!(client.patch("/v1/{{ names.path }}/1", &json!({})).await?.body(), changed.body());
+    Ok(())
+}
+
+#[tokio::test]
+async fn forgets_a_deleted_{{ names.singular | replace(" ", "_") }}() -> Test {
+    let (_folder, client) = with_one().await?;
+
+    assert_eq!(client.delete("/v1/{{ names.path }}/1").await?.status(), StatusCode::NO_CONTENT);
+    assert_eq!(client.get("/v1/{{ names.path }}/1").await?.at("/detail")?, "{{ names.singular | capitalize }} 1 does not exist.");
+    assert_eq!(client.patch("/v1/{{ names.path }}/1", &first()).await?.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}

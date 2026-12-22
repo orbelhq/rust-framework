@@ -10,9 +10,9 @@ use orbel::{Api, Cache, Config, ConfigError};
 use serde_json::json;
 use sqlx::migrate::Migrator;
 
-use crate::command::{CacheChange, Command, Inspect, Line, Stored};
+use crate::command::{CacheChange, Command, Inspect, Line, Make, Stored};
 use crate::output::{Failure, Outcome, Output};
-use crate::{inspect, migration};
+use crate::{inspect, migration, resource};
 
 /// What the project does with its settings.
 type Task<T> = Box<dyn Fn(Config) -> BoxFuture<'static, Result<T, Failure>> + Send + Sync>;
@@ -104,7 +104,7 @@ impl Console {
         settings: impl FnOnce() -> Result<Config, ConfigError> + Send,
     ) -> Result<Output, Failure> {
         match command {
-            Command::Make(file) => migration::make(file),
+            Command::Make(code) => make(code),
             Command::Inspect(question) => self.inspect(question, settings()?).await,
             Command::Stored(change) => self.change(change, settings()?).await,
         }
@@ -132,6 +132,13 @@ impl Console {
         seed(config).await?;
 
         Ok(Output { json: json!({ "seeded": true }), text: String::from("Tables seeded.") })
+    }
+}
+
+fn make(code: Make) -> Result<Output, Failure> {
+    match code {
+        Make::Migration { name, folder } => migration::make(&name, &folder),
+        Make::Resource(asked) => resource::make(&asked),
     }
 }
 

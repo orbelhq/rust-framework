@@ -22,9 +22,13 @@
 
 mod command;
 mod console;
+mod edit;
+mod field;
 mod inspect;
 mod migration;
+mod names;
 mod output;
+mod resource;
 
 pub use console::Console;
 pub use output::Outcome;
