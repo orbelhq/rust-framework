@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tokio::task::spawn_blocking;
 
 use super::Upload;
-use crate::file::copy;
+use crate::file::{copy, found};
 use crate::token;
 
 /// The files that the clients sent, in the folders of `UPLOAD_PATH`.
@@ -56,8 +56,35 @@ impl Uploads {
 
         Ok(path)
     }
+
+    /// Where the file of a path that [`store`](Self::store) returned is on the disk, to send it: `None` for any other
+    /// path, so that no text of a client reaches another file. The file may be missing.
+    ///
+    /// Check first that the client may read it. `ServeFile` of tower-http sends it: add the header
+    /// `Content-Disposition: attachment` yourself to a file that is no image.
+    #[must_use]
+    pub fn locate(&self, path: &str) -> Option<PathBuf> {
+        let (folder, name) = path.strip_prefix("uploads/")?.split_once('/')?;
+        let (random, extension) = name.split_once('.').unwrap_or((name, "bin"));
+        let is_stored = [folder, random, extension].into_iter().all(is_plain);
+
+        is_stored.then(|| self.0.join(folder).join(name))
+    }
+
+    /// Deletes the file of a path that [`store`](Self::store) returned, and tells whether there was one: when its model
+    /// is deleted, or takes another file.
+    ///
+    /// # Errors
+    ///
+    /// When the file exists and cannot be deleted.
+    pub async fn delete(&self, path: &str) -> io::Result<bool> {
+        let Some(file) = self.locate(path) else { return Ok(false) };
+
+        Ok(found(tokio::fs::remove_file(file).await)?.is_some())
+    }
 }
 
-fn is_plain(folder: &str) -> bool {
-    !folder.is_empty() && folder.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+/// Whether the name has lowercase letters, digits and underscores only: it never leaves its folder.
+fn is_plain(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
 }

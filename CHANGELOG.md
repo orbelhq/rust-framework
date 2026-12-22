@@ -13,6 +13,8 @@ All notable changes to this project are documented in this file. The format foll
 - `Table::update_if` and `Table::delete_if` change a model unless a check refuses the one that is stored, in one step on
   JSON files and on each database. With `Precondition::check`, two clients that send the same `If-Match` can no longer undo
   each other: the second one gets the `412`.
+- `Uploads::locate` gives the place on the disk of a stored file, to send it, and `Uploads::delete` deletes it. Neither
+  leaves the folder of the uploads, whatever the path.
 - `Model::UNIQUE` names the columns whose value no two models share: a JSON table refuses the second one with a `409`,
   also when two requests come at once, as a `UNIQUE` constraint does in a database.
 - `Selection::filter_range` keeps the models whose column is in a range, `Selection::take` reads the first ones without
