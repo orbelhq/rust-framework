@@ -4,8 +4,8 @@
   "enforcement": "active",
   "bypass_actors": [
     {
-      "actor_id": 5,
-      "actor_type": "RepositoryRole",
+      "actor_id": 20245644,
+      "actor_type": "User",
       "bypass_mode": "always"
     }
   ],
