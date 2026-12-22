@@ -14,7 +14,8 @@ use crate::database::Database;
 /// Several changes that are all stored, or none of them.
 ///
 /// [`commit`](Self::commit) stores them. Without it, or once one of them fails, nothing is stored: the next call to a
-/// table of the transaction then answers [`Finished`](StorageError::Finished).
+/// table of the transaction then answers [`Finished`](StorageError::Finished). A change that its own closure refuses,
+/// in [`try_update`](Table::try_update), is no failure: the transaction goes on, and can be committed without it.
 ///
 /// ```
 /// use orbel::{Model, Problem, Result, StatusCode, Storage};
@@ -61,8 +62,8 @@ use crate::database::Database;
 /// async fn order(storage: &Storage, product_id: i64) -> Result<Order> {
 ///     let transaction = storage.begin().await?;
 ///     let products = transaction.table::<Product>();
-///     // No other change of the product comes between the check and this one.
-///     let product = products.update_if(product_id, in_stock, |product| product.stock -= 1).await?;
+///     // No other change of the product comes between the rule and this one.
+///     let product = products.try_update(product_id, take_one).await??;
 ///     let product = product.ok_or_else(|| Problem::new(StatusCode::NOT_FOUND, "This product does not exist."))?;
 ///     let order = transaction.table().create(Order { id: 0, product_id: product.id }).await?;
 ///     transaction.commit().await?;
@@ -70,14 +71,19 @@ use crate::database::Database;
 ///     Ok(order)
 /// }
 ///
-/// fn in_stock(product: &Product) -> Result<()> {
-///     if product.stock > 0 { Ok(()) } else { Err(Problem::new(StatusCode::CONFLICT, "Out of stock.")) }
+/// fn take_one(product: &mut Product) -> Result<()> {
+///     if product.stock == 0 {
+///         return Err(Problem::new(StatusCode::CONFLICT, "Out of stock."));
+///     }
+///
+///     product.stock -= 1;
+///     Ok(())
 /// }
 /// ```
 ///
 /// Keep it short, and use only its own tables until its end: it holds a connection, and a change outside of it can wait
 /// for it, then answer `503`. A model that [`select`](Table::select) or [`find`](Table::find) gives can change before
-/// the commit, unless [`update_if`](Table::update_if) checks it.
+/// the commit, unless [`try_update`](Table::try_update) checks it.
 ///
 /// With JSON files, the changes of every table wait for the transaction. The commit replaces one file after the other:
 /// a request that reads at this moment, or a crash, can find the changes of a table without those of the next one. A

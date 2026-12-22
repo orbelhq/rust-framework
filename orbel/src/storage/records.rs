@@ -11,13 +11,11 @@ use super::transaction::{DatabaseParts, Parts};
 use super::{Model, Storage, StorageError};
 use crate::database::Database;
 use crate::page::{Page, Paging};
-use crate::reply;
 
 pub(super) type Result<T> = result::Result<T, StorageError>;
 pub(super) type Answer<'table, T> = BoxFuture<'table, Result<T>>;
-/// Refuses the change of a stored model, or lets it go on.
-pub(super) type Check<T> = Box<dyn FnOnce(&T) -> reply::Result<()> + Send>;
-pub(super) type Change<T> = Box<dyn FnOnce(&mut T) + Send>;
+/// Changes a stored model, or refuses to: then it answers `false`, and nothing is written.
+pub(super) type Change<T> = Box<dyn FnOnce(&mut T) -> bool + Send>;
 
 /// What a kind of storage does for the models of one table.
 pub(super) trait Records<T>: Send + Sync {
@@ -25,8 +23,9 @@ pub(super) trait Records<T>: Send + Sync {
     fn take(&self, query: Query, limit: u32) -> Answer<'_, Vec<T>>;
     fn count(&self, query: Query) -> Answer<'_, u64>;
     fn create(&self, model: T) -> Answer<'_, T>;
-    fn update(&self, id: i64, allow: Check<T>, change: Change<T>) -> Answer<'_, Option<T>>;
-    fn delete(&self, id: i64, allow: Check<T>) -> Answer<'_, bool>;
+    /// A change refused, here as in `delete`, is as a model that does not exist: only the caller knows why.
+    fn update(&self, id: i64, change: Change<T>) -> Answer<'_, Option<T>>;
+    fn delete(&self, id: i64, allow: Change<T>) -> Answer<'_, bool>;
 }
 
 /// The models to read: those that every filter keeps, in the order of a column.

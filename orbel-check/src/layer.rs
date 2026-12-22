@@ -19,9 +19,40 @@ static LAYERS: [Layer; 4] = [
     Layer { name: "infrastructure", refused: &["interface", "application", "http", "hyper", "axum", "tower"] },
 ];
 
+/// The names of `orbel` that are of HTTP: only `interface` uses them, as it does the crates.
+const HTTP: [&str; 19] = [
+    "Created",
+    "Form",
+    "HeaderMap",
+    "HeaderName",
+    "HeaderValue",
+    "Json",
+    "Method",
+    "NoContent",
+    "Path",
+    "Precondition",
+    "Problem",
+    "Query",
+    "Resource",
+    "Result",
+    "Router",
+    "State",
+    "StatusCode",
+    "Target",
+    "header",
+];
+
 impl Layer {
     pub(crate) fn refuses(&self, name: &str) -> bool {
         self.refused.contains(&name)
+    }
+
+    /// The name of HTTP that a path takes from `orbel`, if the layer must not know it. A type of the project may have
+    /// the same name.
+    pub(crate) fn refused_from_core<'path>(&self, path: &'path [String]) -> Option<&'path str> {
+        let name = path.strip_prefix(&[String::from("orbel")])?.first()?.as_str();
+
+        (self.refuses("http") && HTTP.contains(&name)).then_some(name)
     }
 }
 
