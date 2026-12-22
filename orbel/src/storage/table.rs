@@ -1,13 +1,9 @@
 use std::fmt;
-use std::marker::PhantomData;
-use std::result;
+use std::sync::Arc;
 
-use super::error::StorageError;
-use super::rows::{change, insert, read};
+use super::records::{Records, Result, records};
 use super::selection::Selection;
 use super::{Model, Storage};
-
-type Result<T> = result::Result<T, StorageError>;
 
 /// The models of a type, in the table that [`Model::TABLE`] names. Its clones share the same table.
 ///
@@ -15,7 +11,7 @@ type Result<T> = result::Result<T, StorageError>;
 /// use orbel::{Model, Paging, Storage, StorageError, Table, Values};
 /// # use serde::{Deserialize, Serialize};
 /// #
-/// # #[derive(Debug, Clone, Serialize, Deserialize)]
+/// # #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 /// # struct User {
 /// #     id: i64,
 /// #     name: String,
@@ -48,20 +44,19 @@ type Result<T> = result::Result<T, StorageError>;
 /// # }
 /// ```
 pub struct Table<T> {
-    storage: Storage,
-    model: PhantomData<fn() -> T>,
+    records: Arc<dyn Records<T>>,
 }
 
 impl<T: Model> Table<T> {
     /// The table of the model in the storage.
     #[must_use]
     pub fn new(storage: &Storage) -> Self {
-        Self { storage: storage.clone(), model: PhantomData }
+        Self { records: records(storage) }
     }
 
     /// Selects models, to read a page of them or the first one.
-    pub const fn select(&self) -> Selection<'_, T> {
-        Selection::new(&self.storage)
+    pub fn select(&self) -> Selection<'_, T> {
+        Selection::new(&*self.records)
     }
 
     /// The model of the id, `None` when it does not exist.
@@ -70,7 +65,7 @@ impl<T: Model> Table<T> {
     ///
     /// When the table cannot be read.
     pub async fn find(&self, id: i64) -> Result<Option<T>> {
-        Ok(read(&self.storage.0).await?.remove(&id).flatten())
+        self.select().filter("id", Some(id)).first().await
     }
 
     /// Stores the model with a new id, whatever the one that it has, and gives it back.
@@ -79,7 +74,7 @@ impl<T: Model> Table<T> {
     ///
     /// When the table cannot be read or written.
     pub async fn create(&self, model: T) -> Result<T> {
-        Ok(change(&self.storage.0, |rows| insert(rows, model)).await?)
+        self.records.create(model).await
     }
 
     /// Changes the model of the id, and gives it back; `None` when it does not exist. No other change of the table
@@ -89,15 +84,7 @@ impl<T: Model> Table<T> {
     ///
     /// When the table cannot be read or written.
     pub async fn update(&self, id: i64, update: impl FnOnce(&mut T) + Send + 'static) -> Result<Option<T>> {
-        let changed = change(&self.storage.0, move |rows| {
-            let model = rows.get_mut(&id)?.as_mut()?;
-            update(model);
-            *model.id_mut() = id;
-
-            Some(model.clone())
-        });
-
-        Ok(changed.await?)
+        self.records.update(id, Box::new(update)).await
     }
 
     /// Deletes the model of the id, and tells whether it existed. Its id is never given to another one.
@@ -106,20 +93,18 @@ impl<T: Model> Table<T> {
     ///
     /// When the table cannot be read or written.
     pub async fn delete(&self, id: i64) -> Result<bool> {
-        let deleted = change::<T, _>(&self.storage.0, move |rows| rows.get_mut(&id).and_then(Option::take).is_some());
-
-        Ok(deleted.await?)
+        self.records.delete(id).await
     }
 }
 
 impl<T> Clone for Table<T> {
     fn clone(&self) -> Self {
-        Self { storage: self.storage.clone(), model: PhantomData }
+        Self { records: Arc::clone(&self.records) }
     }
 }
 
 impl<T: Model> fmt::Debug for Table<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("Table").field("name", &T::TABLE).field("storage", &self.storage).finish()
+        formatter.debug_struct("Table").field("name", &T::TABLE).finish_non_exhaustive()
     }
 }

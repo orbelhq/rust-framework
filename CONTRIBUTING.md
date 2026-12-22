@@ -18,7 +18,8 @@ git commit -s -m "fix(router): accept dashes in slug parameters"
 
 ## Definition of done
 
-- `cargo xtask check` passes, with no lint quieted and no pinned file changed.
+- `cargo xtask check` passes, with no lint quieted and no pinned file changed. The CI also runs the tables on PostgreSQL
+  and MySQL; to do it on your computer, set `TEST_DATABASES` as `.github/workflows/ci.yml` does.
 - Tests cover the change, and every line stays covered.
 - `CHANGELOG.md` is updated under `Unreleased`.
 - One commit, following [Conventional Commits](https://www.conventionalcommits.org/). A code owner reviews it, then

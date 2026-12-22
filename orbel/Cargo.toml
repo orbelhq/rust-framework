@@ -28,23 +28,22 @@ matchit.workspace = true
 percent-encoding.workspace = true
 schemars.workspace = true
 sea-query.workspace = true
+sea-query-sqlx.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 sha2.workspace = true
-sqlx = { workspace = true, optional = true }
+sqlx.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 
-[features]
-# Answers an error of sqlx as a problem, so that a handler returns it with `?`.
-sqlx = ["dep:sqlx"]
-
 [dev-dependencies]
+time = { workspace = true, features = ["macros", "serde-well-known"] }
 schemars = { workspace = true, features = ["derive"] }
+sqlx = { workspace = true, features = ["derive"] }
 tower-http.workspace = true
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
 tracing-subscriber.workspace = true

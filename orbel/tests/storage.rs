@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 type Test = Result<(), Box<dyn Error>>;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
 struct Book {
     id: i64,
     title: String,
@@ -61,6 +61,7 @@ async fn keeps_the_models_in_the_file_of_their_table() -> Test {
     assert_eq!(written.get("2"), Some(&dune));
     assert_eq!(books.find(2).await?, Some(Book { id: 2, ..book("Dune", Some(612)) }));
     assert!(format!("{books:?}").starts_with("Table { name: \"books\""));
+    assert!(format!("{:?}", books.select().sort_by(Some("title"))).contains("column: \"title\""));
     Ok(())
 }
 

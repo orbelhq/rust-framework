@@ -38,7 +38,6 @@ mod cache;
 mod client;
 mod conditional;
 mod config;
-#[cfg(feature = "sqlx")]
 mod database;
 mod extract;
 mod file;
@@ -66,7 +65,8 @@ pub use axum::extract::State;
 pub use cache::Cache;
 pub use client::ClientIp;
 pub use conditional::Precondition;
-pub use config::{Config, ConfigError, Secret};
+pub use config::{Config, ConfigError, Secret, StorageDriver};
+pub use database::Database;
 pub use extract::{Json, Path, Query, Target};
 pub use handler::DescribeHandler;
 pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};

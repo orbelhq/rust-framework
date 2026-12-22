@@ -67,7 +67,7 @@ a `Precondition` answers `412` when the client changes a version that it has not
 | Tables | `Table<T>` keeps a model in `storage/data`, a JSON file for each table: `find`, `create`, `update`, `delete`, and `select()` with filters, a sort and pages |
 | Cache | JSON values in `storage/cache`, shared by every process of the API: `get`, `set`, `remember` |
 | Sessions | `Sessions` starts, rotates and ends them, stored as hashes; `.require_session()` after a route, whose handler takes `Session<T>`; a cookie with a CSRF token for browsers (`SESSION_COOKIE=true`) |
-| Database | With the feature `sqlx`, errors as `500` or `503`; `DATABASE_URL` that no log shows; your own pool and queries |
+| Database | `STORAGE_DRIVER=database` moves the tables to the SQLite, PostgreSQL or MySQL of `DATABASE_URL`, with the same code; migrations and your own queries with sqlx |
 | Server | HTTP/1.1 on Tokio and Hyper, timeouts, a graceful stop on `SIGTERM`, `GET /health` |
 | Tests | `orbel::testing::Client`: requests without a server |
 

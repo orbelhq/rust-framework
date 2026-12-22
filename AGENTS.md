@@ -105,11 +105,11 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 | `config.rs`, `client.rs` | `Config` from `.env` and the environment; `ClientIp`, behind the trusted proxies |
 | `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes |
 | `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
-| `storage.rs` | `Storage` and `Table<T>`: a JSON file for each table, read whole; `Model`, which names its table and the values of its columns; `Selection`: filters, sort and pages |
+| `storage.rs` | `Storage`: JSON files or a `Database`, by `STORAGE_DRIVER`; `Table<T>`, `Model` and `Selection`, the same on both. `Records` is what each kind of storage does: `json.rs` in memory, `sql.rs` with the statements of sea-query; `Engine` is what differs between the databases |
 | `file.rs` | The files that the cache and the tables write, each replaced whole |
 | `cache.rs` | `Cache`: one file for each key, written apart then renamed |
 | `session.rs`, `token.rs` | `Sessions` in the cache, `Session<T>` as an argument of a handler, the guard of `Router::require_session`; the application keeps its own users and passwords |
-| `database.rs` (feature `sqlx`) | The answer to an error of sqlx; the application owns its pool, its queries and its migrations |
+| `database.rs` | `Database`: the pool of sqlx that `DATABASE_URL` names, its migrations, and the answer to its errors |
 | `testing.rs` | `Client`: requests without a server |
 
 A request goes through: request id and log span, `GET /health`, the client address, the version, the layers of the app,
