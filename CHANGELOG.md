@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.0-alpha.3] - 2026-12-22
+
 ### Added
 
 - `Throttle::shared` counts the requests in a `RateCounter` of your own, on a store that several servers share such as
