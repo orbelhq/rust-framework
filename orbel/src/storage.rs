@@ -90,7 +90,7 @@ pub trait Model:
 /// Where the tables are. The same [`Table`] reads and writes them in both.
 #[derive(Debug, Clone)]
 pub enum Storage {
-    /// A JSON file for each, in one folder, enough to prototype without a database.
+    /// A JSON file for each, in one folder, enough to start without a database.
     ///
     /// Each call reads the file of its table whole, O(n) in the number of models, and a [`Table`] reads it for one call
     /// at a time. The file of a table holds 8 MiB at most: a change beyond answers `507`. Every process of the API

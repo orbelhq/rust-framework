@@ -1,4 +1,4 @@
-//! Orbel, a micro-framework for JSON APIs.
+//! Orbel, a framework for JSON APIs, organised by business domain.
 //!
 //! A route is one line, its handler a short async function: the framework validates the input, shapes the answer and
 //! formats every error as RFC 9457 problem details.
