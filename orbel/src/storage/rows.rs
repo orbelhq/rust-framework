@@ -44,7 +44,7 @@ fn keep<T: Model>(folder: &Path, mut rows: Rows<T>, id: i64, model: T) -> Result
     let content = serde_json::to_vec_pretty(&rows).map_err(io::Error::from)?;
 
     if content.len() > MAX_SIZE {
-        return Err(StorageError::Full { table: T::TABLE });
+        return Err(StorageError::full(T::TABLE));
     }
 
     replace(folder, &file_name(T::TABLE), &content)?;

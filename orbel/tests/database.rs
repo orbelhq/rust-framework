@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use axum::response::IntoResponse;
 use orbel::testing::{Answer, Client};
-use orbel::{App, Config, Database, NoContent, Problem, Result, Router, Secret, State, StatusCode, Storage};
+use orbel::{
+    App, Config, Database, NoContent, Problem, Result, Router, Secret, State, StatusCode, Storage, StorageError,
+};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -90,20 +92,43 @@ async fn is_alive_but_not_ready_without_its_database() -> Outcome<()> {
     let down = client.get("/ready").await?;
     assert_eq!(
         (down.status(), down.at("/detail")?),
-        (StatusCode::SERVICE_UNAVAILABLE, json!("The database does not answer."))
+        (StatusCode::SERVICE_UNAVAILABLE, json!("The storage does not answer."))
     );
     assert_eq!(client.get("/health").await?.status(), StatusCode::OK);
     Ok(())
 }
 
 #[tokio::test]
-async fn is_always_ready_with_json_files() -> Outcome<()> {
-    let ready = Client::new(App::new(Config::default()).ready(&Storage::json("missing")).build()?);
-    let silent = Client::new(App::new(Config::default()).build()?);
+async fn is_ready_while_it_can_write_its_json_files() -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+    let tables = folder.path().join("data");
+    let ready = Client::new(App::new(Config::default()).ready(&Storage::json(&tables)).build()?);
 
     assert_eq!(ready.get("/ready").await?.status(), StatusCode::OK);
     assert_eq!(ready.post("/ready", &json!({})).await?.header("allow"), Some("GET,HEAD"));
+    assert_eq!(std::fs::read_dir(&tables)?.count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn tells_nothing_of_a_storage_that_it_was_not_given() -> Outcome<()> {
+    let silent = Client::new(App::new(Config::default()).build()?);
+
     assert_eq!(silent.get("/ready").await?.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// A folder cannot be under a file.
+#[tokio::test]
+async fn needs_a_folder_where_it_can_write_its_json_files() -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+    let file = folder.path().join("file");
+    std::fs::write(&file, "")?;
+    let config = Config { storage_path: file.join("data"), ..Config::default() };
+    let client = Client::new(App::new(Config::default()).ready(&Storage::json(&config.storage_path)).build()?);
+
+    assert!(Storage::open(&config).await.is_err());
+    assert_eq!(client.get("/ready").await?.status(), StatusCode::SERVICE_UNAVAILABLE);
     Ok(())
 }
 
@@ -124,6 +149,30 @@ async fn keeps_a_log_beside_the_file_of_sqlite() -> Outcome<()> {
     let mode: String = sqlx::query_scalar("PRAGMA journal_mode").fetch_one(&pool).await?;
 
     assert_eq!((mode.as_str(), pool.options().get_acquire_timeout()), ("wal", Duration::from_secs(3)));
+    Ok(())
+}
+
+#[test]
+fn has_no_room_on_a_full_disk() {
+    for kind in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+        let [disk, table] = [kind, kind].map(std::io::Error::from);
+
+        assert_eq!(Problem::from(disk).status(), StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(Problem::from(StorageError::from(table)).status(), StatusCode::INSUFFICIENT_STORAGE);
+    }
+}
+
+/// `SQLite` keeps at least the pages that the database has already: it can take no other.
+#[tokio::test]
+async fn has_no_room_in_a_full_database() -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+    let pool = pool(&folder).await?;
+    let mut connection = pool.acquire().await?;
+    sqlx::query("PRAGMA max_page_count = 1").execute(&mut *connection).await?;
+    let larger = sqlx::query("CREATE TABLE more AS SELECT zeroblob(90000) AS content");
+    let refused = larger.execute(&mut *connection).await;
+
+    assert_eq!(refused.err().map(|error| Problem::from(error).status()), Some(StatusCode::INSUFFICIENT_STORAGE));
     Ok(())
 }
 
