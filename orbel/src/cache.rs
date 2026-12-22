@@ -75,6 +75,14 @@ impl Cache {
         self.blocking(key, move |folder, key| folder.write(&key, &entry)).await
     }
 
+    /// Keeps the value as [`set`](Self::set) does, unless the key has one, even expired: of the calls made at once, one
+    /// gets `true`.
+    pub(crate) async fn add<T: Serialize + Sync>(&self, key: &str, value: &T, lifetime: Duration) -> io::Result<bool> {
+        let entry = Entry::new(serde_json::to_value(value)?, Some(lifetime));
+
+        self.blocking(key, move |folder, key| folder.add(&key, &entry)).await
+    }
+
     /// Forgets the key, if it is there.
     ///
     /// # Errors

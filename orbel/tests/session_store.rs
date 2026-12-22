@@ -1,15 +1,49 @@
-//! The sessions that several servers share.
+//! The places where the sessions are kept, for one server or several.
 
 use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
+use futures_util::future::join_all;
 use orbel::testing::Client;
 use orbel::{App, Config, Database, Resource, Router, Secret, Session, Sessions, StatusCode};
 use tempfile::TempDir;
+use tokio::task::yield_now;
+use tower_sessions_core::SessionStore;
+use tower_sessions_core::session::{Id, Record};
+use tower_sessions_core::session_store::Result as Stored;
 use tower_sessions_sqlx_store::SqliteStore;
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
+
+/// A store that looks for an id before it writes it, as those of `PostgreSQL` and `MySQL`.
+#[derive(Debug)]
+struct TwoSteps(Arc<dyn SessionStore>);
+
+#[async_trait]
+impl SessionStore for TwoSteps {
+    async fn create(&self, record: &mut Record) -> Stored<()> {
+        if self.load(&record.id).await?.is_some() {
+            record.id = Id::default();
+        }
+
+        yield_now().await;
+        self.save(record).await
+    }
+
+    async fn save(&self, record: &Record) -> Stored<()> {
+        self.0.save(record).await
+    }
+
+    async fn load(&self, id: &Id) -> Stored<Option<Record>> {
+        self.0.load(id).await
+    }
+
+    async fn delete(&self, id: &Id) -> Stored<()> {
+        self.0.delete(id).await
+    }
+}
 
 async fn me(session: Session<String>) -> Resource<String> {
     Resource(session.values)
@@ -65,5 +99,68 @@ async fn ends_a_shared_session_after_its_lifetime() -> Outcome<()> {
     let session = Sessions::new(&config).start("1", String::from("Ada")).await?;
 
     assert_eq!(status(&config, session.token()).await?, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+/// The statuses of the errors when a session is rotated twelve times at once, half on each server.
+async fn refusals(servers: [&Sessions; 2], session: &Session<u8>) -> Vec<StatusCode> {
+    let requests = (0..6).flat_map(|_| servers).map(|sessions| sessions.rotate(session.clone()));
+
+    join_all(requests).await.into_iter().filter_map(Result::err).map(|problem| problem.status()).collect()
+}
+
+/// Checks that a token gives one session, a few times: requests may follow each other by luck.
+async fn rotate_once(first: &Config, second: &Config) -> Outcome<()> {
+    let (first, second) = (Sessions::new(first), Sessions::new(second));
+
+    for account in ["1", "2", "3"] {
+        let session = first.start(account, 7).await?;
+        assert_eq!(refusals([&first, &second], &session).await, [StatusCode::UNAUTHORIZED; 11]);
+    }
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rotates_a_token_once_in_files() -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+    let config = Config { session_path: folder.path().into(), ..Config::default() };
+    rotate_once(&config, &config).await?;
+
+    // The three sessions, and the marks of their tokens.
+    assert_eq!(folder.path().read_dir()?.count(), 6);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rotates_a_token_once_on_every_server() -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+
+    rotate_once(&server(&folder).await?, &server(&folder).await?).await
+}
+
+#[tokio::test]
+async fn rotates_a_token_once_on_a_server_whose_store_takes_two_steps() -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+    let config = server(&folder).await?;
+    let store = config.session_store.clone().ok_or("no store")?;
+    let sessions = Sessions::new(&Config { session_store: Some(Arc::new(TwoSteps(store))), ..config });
+    let session = sessions.start("1", 7).await?;
+
+    assert_eq!(refusals([&sessions, &sessions.clone()], &session).await, [StatusCode::UNAUTHORIZED; 11]);
+    Ok(())
+}
+
+/// A link to nothing reads as an empty folder, where no file can be written.
+#[cfg(unix)]
+#[tokio::test]
+async fn starts_no_session_that_cannot_be_kept() -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+    let session_path = folder.path().join("sessions");
+    std::os::unix::fs::symlink(folder.path().join("missing"), &session_path)?;
+    let sessions = Sessions::new(&Config { session_path, ..Config::default() });
+
+    assert!(sessions.find::<u8>("unknown").await?.is_none());
+    assert!(sessions.start("1", 7_u8).await.is_err());
     Ok(())
 }

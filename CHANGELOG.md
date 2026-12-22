@@ -32,6 +32,7 @@ All notable changes to this project are documented in this file. The format foll
 - **Breaking:** `/mcp` takes the messages of a browser from localhost and the hosts of `APP_HOSTS` only: a page of your
   public API that calls it needs the host of the API there. An agent sends no `Origin` and is not concerned.
 - **Breaking:** `Sessions::start` takes the account of the session before its values, which `end_all` needs.
+- **Breaking:** `Sessions::rotate` returns an `orbel::Result`, whose error is the `401` or the `500` to answer.
 - **Breaking:** the sessions are in a folder of their own, `SESSION_PATH` (`storage/sessions`), and no longer in the cache:
   `orbel cache clear` signs nobody out. The sessions of the previous version end, and
   `orbel cache clear` removes their files.
@@ -79,6 +80,9 @@ All notable changes to this project are documented in this file. The format foll
   `examples` and `default` of a field, so that a `pattern` no longer refuses the whole domain.
 - `cargo xtask` ignores the flags of rustc, of rustdoc and of clippy that the shell sets, which could silence a lint: a
   path for the linker belongs in the configuration of cargo. It works in a git worktree.
+- `Sessions::rotate` gives one new session for a token: of the requests that rotate it at once, one gets the session and
+  the others a `401`, where each got a session of its own. With the PostgreSQL and MySQL stores of
+  `tower-sessions-sqlx-store`, this holds among the clones of a `Sessions`: two servers may still each give one.
 - A line break in the message of an error, such as a value that a client sent, no longer starts a line of its own in the
   log.
 - `LOG_LEVEL=debug` writes one line for each request, no longer followed by `end of stream`.

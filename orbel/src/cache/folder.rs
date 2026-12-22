@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::entry::Entry;
-use crate::file::{found, replace};
+use crate::file::{add, found, replace};
 use crate::token::sha256;
 
 /// The digits of a SHA-256, before the extension of a file.
@@ -32,6 +32,11 @@ impl Folder {
     /// Writes the entry in place of the one of the key.
     pub(super) fn write(&self, key: &str, entry: &Entry) -> io::Result<()> {
         replace(&self.0, &file_name(key), &serde_json::to_vec(entry)?)
+    }
+
+    /// Writes the entry unless the key has a file, and tells whether it did.
+    pub(super) fn add(&self, key: &str, entry: &Entry) -> io::Result<bool> {
+        add(&self.0, &file_name(key), &serde_json::to_vec(entry)?)
     }
 
     pub(super) fn remove(&self, key: &str) -> io::Result<()> {

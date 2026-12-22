@@ -49,7 +49,7 @@ impl SessionGuard {
         let claim =
             claim.ok_or_else(|| unauthorized("A bearer token is required.", HeaderValue::from_static("Bearer")))?;
         let found = self.sessions.find(&claim.token).await?;
-        let session = found.ok_or_else(|| unauthorized(REFUSED, CHALLENGE))?;
+        let session = found.ok_or_else(session_over)?;
 
         if claim.is_proven(&session) { Ok(session) } else { Err(forged()) }
     }
@@ -61,6 +61,11 @@ pub(crate) async fn require(guard: Extension<SessionGuard>, mut request: Request
     request.extensions_mut().insert(guard.verified(claim).await?);
 
     Ok(next.run(request).await)
+}
+
+/// The answer to a token whose session is over.
+pub(super) fn session_over() -> Problem {
+    unauthorized(REFUSED, CHALLENGE)
 }
 
 fn unauthorized(detail: &str, challenge: HeaderValue) -> Problem {

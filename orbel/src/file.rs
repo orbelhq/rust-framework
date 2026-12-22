@@ -12,19 +12,37 @@ pub(crate) fn replace(folder: &Path, name: &str, content: &[u8]) -> io::Result<(
     write(folder, name, |file| file.write_all(content))
 }
 
+/// Writes the content as [`replace`] does, unless the file exists: of the calls made at once, by any process, one gets
+/// `true`.
+pub(crate) fn add(folder: &Path, name: &str, content: &[u8]) -> io::Result<bool> {
+    let file = written(folder, |file| file.write_all(content))?;
+    let added = file.persist_noclobber(folder.join(name)).map(|_| true);
+
+    match added.map_err(io::Error::from) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
+        other => other,
+    }
+}
+
 /// Copies a file, which may be on another disk, as [`replace`] writes one.
 pub(crate) fn copy(source: &Path, folder: &Path, name: &str) -> io::Result<()> {
     write(folder, name, |file| io::copy(&mut File::open(source)?, file).map(drop))
 }
 
 fn write(folder: &Path, name: &str, content: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    written(folder, content)?.persist(folder.join(name))?;
+
+    Ok(())
+}
+
+/// A temporary file of the folder with the content, flushed to the disk.
+fn written(folder: &Path, content: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<NamedTempFile> {
     create(folder)?;
     let mut file = NamedTempFile::new_in(folder)?;
     content(file.as_file_mut())?;
     file.as_file().sync_all()?;
-    file.persist(folder.join(name))?;
 
-    Ok(())
+    Ok(file)
 }
 
 /// Waits until no other holder has the lock of this name, in this process or another, and holds it until the file is

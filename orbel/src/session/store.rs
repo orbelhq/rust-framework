@@ -7,21 +7,27 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use time::OffsetDateTime;
+use tokio::sync::Mutex;
 use tower_sessions_core::SessionStore;
 use tower_sessions_core::session::{Id, Record};
 
 use super::Session;
 use super::cached::CachedSessions;
 use super::claim::COOKIE;
+use super::guard::session_over;
 use super::owner::{self, Owner};
 use crate::cache::Cache;
 use crate::config::Config;
+use crate::problem::Problem;
+use crate::reply::Result;
 use crate::token;
 
 /// The place of the owner and the values in the record of a session.
 const SESSION: &str = "session";
 /// The place of the mark in the record of an account.
 const MARK: &str = "mark";
+/// The place, left empty, in the record that tells that a token was rotated.
+const ROTATED: &str = "rotated";
 /// The longest life of a session, that of a cookie in a browser.
 const LONGEST: Duration = Duration::from_hours(400 * 24);
 /// The life of a mark: longer than any session that it ended, with a day for the clocks of the servers and the requests
@@ -58,6 +64,11 @@ const MARK_LIFETIME: Duration = Duration::from_hours(401 * 24);
 /// its memory is full, may also forget that [`end_all`](Self::end_all) ended a session. The expired ones are its own to
 /// remove.
 ///
+/// Its `create` must give another id to a record whose id is taken, in one step: this is how one request at most
+/// [rotates](Self::rotate) a token on all the servers. The stores of `tower-sessions-sqlx-store` for `PostgreSQL` and
+/// `MySQL` look for the id first: one request at most rotates a token among the clones of a `Sessions`, but two servers
+/// that do it at the same instant may each give a session.
+///
 /// In the database of the tables:
 ///
 /// ```
@@ -87,6 +98,8 @@ const MARK_LIFETIME: Duration = Duration::from_hours(401 * 24);
 pub struct Sessions {
     store: Arc<dyn SessionStore>,
     lifetime: Duration,
+    /// Lets one rotation at a time create its mark, for the stores that look for an id before they write it.
+    marking: Arc<Mutex<()>>,
 }
 
 impl Sessions {
@@ -96,7 +109,7 @@ impl Sessions {
         let shared = config.session_store.clone();
         let store = shared.unwrap_or_else(|| Arc::new(CachedSessions(Cache::new(&config.session_path))));
 
-        Self { store, lifetime: config.session_lifetime.min(LONGEST) }
+        Self { store, lifetime: config.session_lifetime.min(LONGEST), marking: Arc::default() }
     }
 
     /// Starts a session of `account`, for example when a user signs in. Give its token to the client once.
@@ -172,16 +185,45 @@ impl Sessions {
     ///
     /// # Errors
     ///
-    /// When the store cannot keep the new session or end the old one, which then goes on alone.
-    pub async fn rotate<T: Serialize + Send + Sync>(&self, session: Session<T>) -> io::Result<Session<T>> {
-        let old = id(&session.token);
+    /// A `401` when another request has rotated the token. Otherwise when the store cannot keep the new session or end
+    /// the old one, which then goes on alone.
+    pub async fn rotate<T: Serialize + Send + Sync>(&self, session: Session<T>) -> Result<Session<T>> {
+        let old = session.token;
         let rotated = self.open(session.owner, session.values).await?;
 
-        if let Err(error) = self.store.delete(&old).await {
-            return self.end(&rotated).await.and(Err(io::Error::other(error)));
+        if let Err(refused) = self.end_once(&old).await {
+            self.end(&rotated).await?;
+            return Err(refused);
         }
 
         Ok(rotated)
+    }
+
+    /// Ends the session of the token for one request, and refuses the others.
+    async fn end_once(&self, token: &str) -> Result<()> {
+        let (mark, is_first) = self.mark_rotated(token).await?;
+        let ended = if is_first { self.forget(&id(token)).await } else { Err(session_over()) };
+
+        if ended.is_err() {
+            self.forget(&mark).await?;
+        }
+
+        ended
+    }
+
+    /// Marks the token as rotated: the id of the mark, and whether it is the first. The others ask for an id that is
+    /// taken, so that the store gives them another one.
+    async fn mark_rotated(&self, token: &str) -> Result<(Id, bool)> {
+        let mut mark = record(&format!("rotated:{token}"), ROTATED, Value::Null, self.lifetime);
+        let asked = mark.id;
+        let _alone = self.marking.lock().await;
+        self.store.create(&mut mark).await.map_err(Problem::internal)?;
+
+        Ok((mark.id, mark.id == asked))
+    }
+
+    async fn forget(&self, id: &Id) -> Result<()> {
+        self.store.delete(id).await.map_err(Problem::internal)
     }
 
     /// Ends a session, for example when a user signs out: its token stops working.
