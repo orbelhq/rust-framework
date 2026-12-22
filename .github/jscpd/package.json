@@ -1,0 +1,8 @@
+{
+    "name": "orbel-framework-ci-jscpd",
+    "private": true,
+    "description": "jscpd for the Duplication job of the CI, locked with its integrity hashes.",
+    "devDependencies": {
+        "jscpd": "4.3.0"
+    }
+}

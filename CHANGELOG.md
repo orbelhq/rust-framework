@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `UPGRADE.md` says what a project changes for each version, and `ARCHITECTURE.md` what each module of the core holds.
+
 ### Fixed
 
 - A cached value whose type changed, by a deployment for example, is computed again: `Cache::get` and `Cache::remember`

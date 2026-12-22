@@ -29,6 +29,14 @@ only when `cargo xtask check` passes. The 100 % includes the lines of PostgreSQL
 `TEST_DATABASES` names, as in `.github/workflows/ci.yml`, the coverage step fails on these lines alone. A step you could
 not run is reported as not run, with its cause, never as passed.
 
+On a pull request, the CI also refuses:
+
+- a copy of 5 lines and 70 tokens in the code of the crates (`Duplication`, with jscpd): `npm ci --prefix .github/jscpd`,
+  then the command of `.github/workflows/ci.yml`;
+- tests that miss more than 15 % of the mutants of the lines changed (`Mutation`, with cargo-mutants 27.1.0):
+  `git diff origin/0.x...HEAD > /tmp/changes.diff`, then `cargo mutants --in-diff /tmp/changes.diff`, with the two
+  servers above.
+
 ## Limits (blocking)
 
 | Rule | Limit | Checked by |
@@ -77,6 +85,7 @@ These cannot be checked by a tool; the reviewer refuses the pull request.
 - Claim a file, symbol, API, CVE, metric or command you did not observe in the repository or a real tool output.
 - Weaken, delete or mock away a test so that it passes, or remove a security or quality requirement to simplify.
 - Change `orbel-check` to accept code it refused, unless the owner of the repository asked for that rule change.
+- Quiet a mutant, by `mutants::skip` or in `.cargo/mutants.toml`: write the test that sees it, or simplify the code.
 - Keep dead code, an unreachable branch or commented-out code.
 - Add a speculative abstraction, a factory, an empty layer, a trait with one implementation, or a feature that
   the task did not ask for.
@@ -103,6 +112,8 @@ says where each one keeps each concept.
 
 ## Architecture
 
+Read [ARCHITECTURE.md](ARCHITECTURE.md) before your first change, and keep it true. The rules are here.
+
 - Each module is a folder or a file under `src/` whose façade is its own file: `http.rs` declares its private
   submodules (`mod router;`) and re-exports by name what others may use (`pub use router::Router;`). Only a crate
   root (`lib.rs`, `main.rs`) declares a `pub mod`; a public glob re-export (`pub use x::*`) is refused.
@@ -116,47 +127,8 @@ says where each one keeps each concept.
   the rest. The façade joins them.
 - Files use `name.rs` next to `name/`, never `mod.rs` (clippy `mod_module_files`).
 - Dependencies are explicit: a function receives what it uses. No global mutable state.
-
-### Modules of `orbel`
-
-| File of `orbel/src/` | Holds |
-| --- | --- |
-| `app.rs`, `api.rs` | `App`, which declares the versions and the middlewares; `Api`, the whole as one service of tower |
-| `server.rs` | `Api::run` and `Api::serve`: `axum-server` with the timeouts that `axum::serve` cannot set, and a graceful stop |
-| `router.rs`, `router/route.rs`, `router/paths.rs`, `version.rs` | `Router<S>`: the routes of Axum with what describes them, the check of their paths, `Accept-Version` |
-| `handler.rs`, `extract.rs` | What describes a handler of Axum of up to four extractors; `Path`, `Query`, `Json`, `Form`, `Paging`, `Target`, whose rejections are a `Problem` |
-| `input.rs` | The contract of an input: its JSON Schema, compiled at start, the text of a query string as JSON, the messages of the `422`; the form that serde reads with its files; `Patch<T>` |
-| `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |
-| `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the layers of tower-http around every request: id, log, headers |
-| `gzip.rs`, `deprecation.rs`, `docs.rs` | The compression of tower-http and the tag of a compressed body; the headers of a version that ends; the page of `/docs`, which comes from the Go core |
-| `middleware.rs` | `cors` on tower-http, `Throttle` and its `RateCounter`, in memory unless servers share one, the `Host` names that the API answers |
-| `config.rs`, `client.rs` | `Config` from `.env` and the environment, whose `Variables` hold the settings of the project; `ClientIp`, behind the trusted proxies |
-| `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes |
-| `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
-| `storage.rs` | `Storage`: JSON files or a `Database`, by `STORAGE_DRIVER`; `Table<T>`, `Model` and `Selection`, the same on both. `Records` is what each kind of storage does: `json.rs` in memory, `sql.rs` with the statements of sea-query; `Engine` is what differs between the databases; `columns.rs` refuses a field that has no column. `Transaction` puts what its tables work on in a `Slot`, where a call that succeeds puts it back: `folder.rs` keeps the changes of JSON files until the commit, `connection.rs` shares the transaction of a database |
-| `file.rs` | The files that the cache, the tables and the uploads write, each replaced whole |
-| `upload.rs` | `Upload` and `Image`, the files of a form; `Uploads`, the folder that keeps them |
-| `cache.rs` | `Cache`: one file for each key, written apart then renamed |
-| `session.rs`, `token.rs` | `Sessions` in files of their own, or in a `SessionStore` of tower-sessions that several servers share, such as `DatabaseSessions`, `Session<T>` as an argument of a handler, the guard of `Router::require_session`; the application keeps its own users and passwords |
-| `database.rs` | `Database`: the pool of sqlx that `DATABASE_URL` names, its migrations, and the answer to its errors |
-| `testing.rs` | `Client`: requests without a server |
-
-`orbel-console` is the `orbel` command of a project: `command.rs` declares the lines that clap reads, `console.rs` runs
-them, and `output.rs` prints each result as a text or as JSON. `resource.rs` fills `templates/` to write a domain, whose
-names come from `names.rs` and `field.rs`, and `edit.rs` declares it in the project; `version.rs` starts and ends the
-versions. `api.rs` reads the domains of an OpenAPI document: `document.rs` finds them, `schema.rs` gives the code of a
-field, `samples.rs` its examples, `default.rs` its default, `literal.rs` writes a value of the document as Rust code,
-and `operations.rs` compares its operations with those of the domains. `mcp.rs` serves the commands that describe the
-API to an agent, with the official SDK `rmcp`; `ai.rs` installs the skills of the project. It uses only what `orbel`
-makes public. A template follows the skeleton: its code must pass `cargo xtask check` there.
-
-A request goes through: request id and log span, `GET /health` and `GET /ready`, the client address, the version, the
-layers of the app, the router of Axum, the layers of the route, its extractors in order, the handler, the `ETag`, the
-default headers.
-
 - HTTP belongs to Axum, tower and tower-http: use what they bring before you write a part of it, and never a trait of
   Orbel where they have one.
-
 - A mistake in the declaration of a route is a `RouteError` of `App::build`, at start, never an error of a request.
 - What an extractor reads or an answer holds, its `describe` says in the OpenAPI document: change both together.
 - An input derives `Deserialize` and `JsonSchema`, never a trait of Orbel. Its rules are attributes of `schemars`, so

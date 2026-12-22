@@ -137,12 +137,13 @@ Rust 1.97 or later.
 ## Versions and Support
 
 Orbel follows [Semantic Versioning](https://semver.org); before 1.0, a minor version may break the API. The default
-branch is `0.x`. How a version is released is in [RELEASES.md](RELEASES.md).
+branch is `0.x`. [UPGRADE.md](UPGRADE.md) says what to change for each version, and [RELEASES.md](RELEASES.md) how one is
+released.
 
 ## Contributing
 
 Thank you for considering contributing to Orbel! The [contribution guide](CONTRIBUTING.md) explains how to set up the
-project from your fork and send a change, and [AGENTS.md](AGENTS.md) shows where each feature lives.
+project from your fork and send a change, and [ARCHITECTURE.md](ARCHITECTURE.md) shows where each feature lives.
 
 Questions, bugs and ideas go to the [issues of php-framework](https://github.com/orbelhq/php-framework/issues),
 whatever the language.
