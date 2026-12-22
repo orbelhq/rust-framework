@@ -8,6 +8,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- `APP_HOSTS` (`Config::hosts`), such as `api.example.com,10.0.0.2`: a request to another host answers `421`, except
+  `GET /health` and the requests to localhost. Unset, a request to any host is served out of debug.
 - `Table::update_if` and `Table::delete_if` change a model unless a check refuses the one that is stored, in one step on
   JSON files and on each database. With `Precondition::check`, two clients that send the same `If-Match` can no longer undo
   each other: the second one gets the `412`.
@@ -16,6 +18,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- **Breaking:** `APP_DEBUG` counts only when `APP_ENV` is `local`, `development` or `testing`; any other value ignores it,
+  as `production` did.
+- **Breaking:** in debug, the API answers localhost and the hosts of `APP_HOSTS` only, whatever its address: a phone of your
+  network or another container needs its host in `APP_HOSTS`.
+- **Breaking:** `/mcp` takes the messages of a browser from localhost and the hosts of `APP_HOSTS` only: a page of your
+  public API that calls it needs the host of the API there. An agent sends no `Origin` and is not concerned.
 - **Breaking:** `Sessions::start` takes the account of the session before its values, which `end_all` needs.
 - **Breaking:** the sessions are in a folder of their own, `SESSION_PATH` (`storage/sessions`), and no longer in the cache:
   `orbel cache clear` signs nobody out. The sessions of the previous version end, and

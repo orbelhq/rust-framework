@@ -23,7 +23,7 @@ use crate::deprecation::Deprecation;
 use crate::docs::docs;
 use crate::extract::limited;
 use crate::mcp::Toolbox;
-use crate::middleware::local_only;
+use crate::middleware::{Hosts, own_hosts_only};
 use crate::openapi::document;
 use crate::outgoing::{finished, panicked};
 use crate::problem::with_shown_cause;
@@ -134,8 +134,9 @@ impl App {
     /// The routes behind the middlewares of the API, and those that every API has.
     fn around(&self, routes: axum::Router) -> axum::Router {
         let layered = self.layers.iter().fold(routes, |routes, layer| layer(routes));
-        let guarded = if is_local(&self.config) { layered.layer(from_fn(local_only)) } else { layered };
-        let answered = guarded
+        let answered = layered
+            .layer(from_fn(own_hosts_only))
+            .layer(Extension(Hosts::new(&self.config)))
             .layer(map_request(limited))
             .layer(Extension(SessionGuard::new(&self.config)))
             .layer(CatchPanicLayer::custom(panicked));
@@ -148,12 +149,8 @@ async fn show_cause(response: axum::response::Response) -> axum::response::Respo
     with_shown_cause(response)
 }
 
-/// Tells whether only this computer may call the API: in debug, on a loopback address.
-const fn is_local(config: &Config) -> bool {
-    config.debug && config.address.ip().is_loopback()
-}
-
-/// The routes, with `GET /health` before the middlewares, for a load balancer.
+/// The routes, with `GET /health` before the middlewares and the check of the host, for a load balancer that calls the
+/// API by its address.
 fn served(routes: axum::Router, config: &Config) -> axum::Router {
     let trusted = config.trusted_proxies.clone();
     let versions = ServiceBuilder::new()

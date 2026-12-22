@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
 use crate::extract::read_object;
+use crate::middleware::Hosts;
 use crate::problem::Problem;
 use crate::reply::Result;
 use crate::router::{Paths, Route, RouteError, Router};
@@ -66,9 +67,10 @@ struct Endpoint {
 async fn receive(
     State(endpoint): State<Endpoint>,
     Extension(guard): Extension<SessionGuard>,
+    Extension(hosts): Extension<Hosts>,
     request: Request,
 ) -> Result<Response> {
-    let sender = Sender::of(&request)?;
+    let sender = Sender::of(&request, &hosts)?;
     let signed_in = guard.knows(guard.claim(&request)).await?;
     let message = match checked(read_object(request).await?, &sender.headers) {
         Ok(message) => message.signed(signed_in),

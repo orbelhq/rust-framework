@@ -13,13 +13,19 @@ use ipnet::IpNet;
 use tower_sessions_core::SessionStore;
 use tracing::Level;
 
+use crate::middleware::Host;
+
+/// The environments where `APP_DEBUG` counts.
+const DEBUG_ENVIRONMENTS: [&str; 3] = ["local", "development", "testing"];
+
 /// The settings of the API, read once at start.
 ///
 /// | Variable | Default | What it does |
 /// | --- | --- | --- |
 /// | `APP_NAME`, `APP_VERSION` | `Orbel API`, `1.0.0` | The name and the version of the API in its `OpenAPI` document |
 /// | `APP_ENV` | `production` | The environment, such as `local` or `production` |
-/// | `APP_DEBUG` | `false` | Shows the cause of internal errors; ignored with `APP_ENV=production` |
+/// | `APP_DEBUG` | `false` | Shows the cause of internal errors, if `APP_ENV` is `local`, `development` or `testing` |
+/// | `APP_HOSTS` | none | The hosts that the API answers, besides localhost: `api.example.com,10.0.0.2` |
 /// | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where the API listens |
 /// | `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn` or `error` |
 /// | `STORAGE_PATH` | `storage/data` | The folder of the tables of [`Storage::json`](crate::Storage::json) |
@@ -37,9 +43,12 @@ pub struct Config {
     pub name: String,
     /// The version of the API, beside its name.
     pub version: String,
-    /// Shows the cause of internal errors to the client. On a loopback address, only requests to localhost are then
+    /// Shows the cause of internal errors to the client. Only the requests to localhost and to `hosts` are then
     /// answered.
     pub debug: bool,
+    /// The hosts that the API answers, besides localhost: a request to another one gets a `421`, unless it is
+    /// `GET /health`. Without one, the API answers any host out of debug.
+    pub hosts: Vec<Host>,
     /// Where the API listens.
     pub address: SocketAddr,
     /// The lowest level written to the log.
@@ -144,6 +153,7 @@ impl Default for Config {
             name: String::from("Orbel API"),
             version: String::from("1.0.0"),
             debug: false,
+            hosts: Vec::new(),
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)),
             log_level: Level::INFO,
             storage_path: PathBuf::from("storage/data"),
@@ -182,12 +192,12 @@ impl Config {
     /// When a variable has a value that it cannot take.
     pub fn from_variables(variables: &HashMap<String, String>) -> Result<Self, ConfigError> {
         let defaults = Self::default();
-        let local = variables.get("APP_ENV").is_some_and(|environment| environment != "production");
 
         Ok(Self {
             name: read(variables, "APP_NAME")?.unwrap_or(defaults.name),
             version: read(variables, "APP_VERSION")?.unwrap_or(defaults.version),
-            debug: read(variables, "APP_DEBUG")?.unwrap_or(false) && local,
+            debug: debug(variables)?,
+            hosts: list(variables, "APP_HOSTS", str::parse)?,
             address: address(variables, defaults.address)?,
             log_level: read(variables, "LOG_LEVEL")?.unwrap_or(defaults.log_level),
             storage_path: read(variables, "STORAGE_PATH")?.unwrap_or(defaults.storage_path),
@@ -198,7 +208,7 @@ impl Config {
             session_lifetime: read(variables, "SESSION_LIFETIME")?.map_or(defaults.session_lifetime, seconds),
             session_cookie: read(variables, "SESSION_COOKIE")?.unwrap_or(false),
             database_url: read(variables, "DATABASE_URL")?,
-            trusted_proxies: read(variables, "TRUSTED_PROXIES")?.map_or_else(Vec::new, |Proxies(proxies)| proxies),
+            trusted_proxies: list(variables, "TRUSTED_PROXIES", range)?,
             ..defaults
         })
     }
@@ -213,6 +223,14 @@ fn file_variables(file: &Path) -> Result<HashMap<String, String>, ConfigError> {
     let variables = dotenvy::from_path_iter(file).and_then(Iterator::collect);
 
     variables.map_err(|error| ConfigError::File(error.into()))
+}
+
+/// Tells whether `APP_DEBUG` asks for debug, in an environment where it counts.
+fn debug(variables: &HashMap<String, String>) -> Result<bool, ConfigError> {
+    let environment = read::<String>(variables, "APP_ENV")?.unwrap_or_default();
+    let is_asked = read(variables, "APP_DEBUG")?.unwrap_or(false);
+
+    Ok(is_asked && DEBUG_ENVIRONMENTS.contains(&environment.as_str()))
 }
 
 /// Where the API listens, by `HOST` and `PORT`.
@@ -236,15 +254,17 @@ fn seconds(count: NonZeroU32) -> Duration {
     Duration::from_secs(count.get().into())
 }
 
-/// A list of ranges, or of addresses, separated by commas.
-struct Proxies(Vec<IpNet>);
+/// The entries of a variable, separated by commas; none when it is missing or empty.
+fn list<T, E>(
+    variables: &HashMap<String, String>,
+    name: &'static str,
+    entry: fn(&str) -> Result<T, E>,
+) -> Result<Vec<T>, ConfigError> {
+    let text = read::<String>(variables, name)?;
+    let entries: Result<Vec<T>, E> =
+        text.iter().flat_map(|text| text.split(',')).map(|text| entry(text.trim())).collect();
 
-impl FromStr for Proxies {
-    type Err = ipnet::AddrParseError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.split(',').map(str::trim).map(range).collect::<Result<_, _>>().map(Self)
-    }
+    entries.map_err(|_| ConfigError::Variable(name))
 }
 
 /// `10.0.0.0/8`, or an address as the range of itself alone.
