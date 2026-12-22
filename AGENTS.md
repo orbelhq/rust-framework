@@ -114,6 +114,9 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 | `database.rs` | `Database`: the pool of sqlx that `DATABASE_URL` names, its migrations, and the answer to its errors |
 | `testing.rs` | `Client`: requests without a server |
 
+`orbel-console` is the `orbel` command of a project: `command.rs` declares the lines that clap reads, `console.rs` runs
+them, and `output.rs` prints each result as a text or as JSON. It uses only what `orbel` makes public.
+
 A request goes through: request id and log span, `GET /health`, the client address, the version, the layers of the app,
 the router of Axum, the layers of the route, its extractors in order, the handler, the `ETag`, the default headers.
 

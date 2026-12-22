@@ -62,10 +62,20 @@ async fn sqlite() -> Result<(TempDir, Storage), Box<dyn Error>> {
 async fn migrate(storage: &Storage, folder: &str) -> Test {
     let Storage::Database(database) = storage else { return Err("no database".into()) };
     let migrations = Migrator::new(Path::new("tests/migrations").join(folder)).await?;
+    assert_eq!(database.applied(&migrations).await?.len(), 0);
     database.migrate(&migrations).await?;
 
     // The second time changes nothing.
-    Ok(database.migrate(&migrations).await?)
+    database.migrate(&migrations).await?;
+    assert_eq!(database.applied(&migrations).await?.len(), migrations.iter().count());
+    Ok(())
+}
+
+/// Applies no migration.
+async fn apply(storage: &Storage) -> Test {
+    let Storage::Database(database) = storage else { return Err("no database".into()) };
+
+    Ok(database.migrate(&Migrator::DEFAULT).await?)
 }
 
 /// Three books in a new table.
@@ -211,6 +221,7 @@ async fn asks_to_retry_while_its_server_is_away() -> Test {
 
     for storage in [Database::Postgres(postgres), Database::MySql(mysql)].map(Storage::Database) {
         assert!(migrate(&storage, "sqlite").await.is_err());
+        assert!(apply(&storage).await.is_err());
         assert_eq!(Table::<Book>::new(&storage).find(1).await.err().map(status), Some(503));
     }
 
