@@ -38,6 +38,7 @@ pluralizer = "0.6.0"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 quote = "1.0.47"
 regex = "1.13.2"
+rmcp = { version = "3.16.0", default-features = false, features = ["base64", "server", "transport-io"] }
 schemars = "1.2.3"
 sea-query = { version = "1.0.2", default-features = false, features = [
     "backend-mysql", "backend-postgres", "backend-sqlite", "thread-safe", "with-json", "with-time",
@@ -62,6 +63,7 @@ tower-http = { version = "0.7.1", features = [
 ] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt"] }
+walkdir = "3.1.1"
 
 # Pinned by orbel-check (config/lints.toml): every package sets `[lints] workspace = true`.
 [workspace.lints.rust]

@@ -20,6 +20,7 @@
 //! }
 //! ```
 
+mod ai;
 mod api;
 mod calls;
 mod command;
@@ -28,6 +29,7 @@ mod document;
 mod edit;
 mod field;
 mod inspect;
+mod mcp;
 mod migration;
 mod names;
 mod output;

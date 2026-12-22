@@ -1,5 +1,6 @@
 //! The commands that write the code of a project laid out as the skeleton is.
 
+mod ai;
 mod api;
 mod project;
 mod resource;
