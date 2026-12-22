@@ -4,16 +4,17 @@ use std::path::Path;
 #[derive(Debug)]
 pub(crate) struct Layer {
     pub(crate) name: &'static str,
-    /// The names that its files never use: the layers over it, and HTTP except in `interface`.
+    /// The names that its files never use: the layers over it, HTTP except in `interface`, and SQL except in
+    /// `infrastructure`. A model still derives `sqlx::FromRow`: the content of an attribute is not a use.
     refused: &'static [&'static str],
 }
 
 static LAYERS: [Layer; 4] = [
-    Layer { name: "interface", refused: &["infrastructure"] },
-    Layer { name: "application", refused: &["interface", "http", "hyper", "axum", "tower"] },
+    Layer { name: "interface", refused: &["infrastructure", "sqlx"] },
+    Layer { name: "application", refused: &["interface", "http", "hyper", "axum", "tower", "sqlx"] },
     Layer {
         name: "domain",
-        refused: &["interface", "application", "infrastructure", "http", "hyper", "axum", "tower"],
+        refused: &["interface", "application", "infrastructure", "http", "hyper", "axum", "tower", "sqlx"],
     },
     Layer { name: "infrastructure", refused: &["interface", "application", "http", "hyper", "axum", "tower"] },
 ];
