@@ -1,5 +1,3 @@
-use std::ffi::OsStr;
-use std::fs;
 use std::path::Path;
 
 use regex::Regex;
@@ -8,12 +6,12 @@ use time::{Date, UtcDateTime};
 
 use crate::calls::{Call, call};
 use crate::command::VersionChange;
-use crate::edit::{declared, inserted};
+use crate::edit::{self, inserted};
 use crate::output::{Failure, Output};
-use crate::project::{Source, cargo, format, read, write};
+use crate::project::{cargo, format, read, write};
 
-/// The file of the project that declares each version.
-const VERSIONS: &str = "src/routes.rs";
+/// The file of the project that lists the domains of each version.
+pub(crate) const VERSIONS: &str = "src/routes/api.rs";
 
 pub(crate) fn change(folder: &Path, change: VersionChange) -> Result<Output, Failure> {
     match change {
@@ -22,44 +20,35 @@ pub(crate) fn change(folder: &Path, change: VersionChange) -> Result<Output, Fai
     }
 }
 
-/// Copies the last version as the next one, and declares it after the last one.
+/// Starts the next version with the domains of the last one, and serves it after the last one.
 fn start(folder: &Path) -> Result<Output, Failure> {
     let last = last(folder)?;
-    let sources = next(folder, last)?;
-    sources.iter().try_for_each(|source| write(folder, source))?;
+    let code = copied(&read(folder, VERSIONS)?, last)?;
+    write(folder, &(VERSIONS.to_owned(), registered(&code, last)?))?;
     format(folder)?;
-    let file = path(last + 1);
-    let next = format!("Change in {file} only what breaks clients; v{last} keeps working.");
-    let text = format!("Created: {file}\nUpdated: {VERSIONS}\n{next}");
 
-    Ok(Output { json: json!({ "files": [file, VERSIONS], "next": next }), text })
+    Ok(started(last))
 }
 
-/// The code of the version that follows the last one, and of the file that declares it.
-fn next(folder: &Path, last: u32) -> Result<[Source; 2], Failure> {
-    let routes = renamed(&read(folder, &path(last))?, last)?;
-    let versions = registered(&read(folder, VERSIONS)?, last)?;
-    let versions = declared(&versions, &format!("v{}", last + 1))?;
+fn started(last: u32) -> Output {
+    let next = format!("Change in v{} only what breaks clients; v{last} keeps working.", last + 1);
+    let text = format!("Updated: {VERSIONS}\n{next}");
 
-    Ok([(path(last + 1), routes), (VERSIONS.to_owned(), versions)])
+    Output { json: json!({ "files": [VERSIONS], "next": next }), text }
 }
 
-/// The file of the routes of a version.
-pub(crate) fn path(version: u32) -> String {
-    format!("src/routes/v{version}.rs")
+/// The code with a list for the next version, the same as that of the last one.
+fn copied(api: &str, last: u32) -> Result<String, Failure> {
+    let (place, domains) = edit::version(api, last)?;
+
+    Ok(inserted(api, place.end, &format!("\n\n{}", renamed(domains, last)?)))
 }
 
-/// The number of the last version that has a file.
+/// The number of the last version of the project.
 pub(crate) fn last(folder: &Path) -> Result<u32, Failure> {
-    let files = fs::read_dir(folder.join("src/routes")).into_iter().flatten().flatten();
-    let versions = files.filter_map(|file| number(&file.file_name()));
+    let missing = || Failure::new(format!("{VERSIONS} has no list `V1`: there is no version to start from."));
 
-    versions.max().ok_or_else(|| Failure::new("No src/routes/v1.rs: there is no version to start from."))
-}
-
-/// The number in the name of a file such as `v2.rs`.
-fn number(file: &OsStr) -> Option<u32> {
-    file.to_str()?.strip_prefix('v')?.strip_suffix(".rs")?.parse().ok()
+    edit::last(&read(folder, VERSIONS)?)?.ok_or_else(missing)
 }
 
 /// The code of a version for the next one, with what its comments say of its number.

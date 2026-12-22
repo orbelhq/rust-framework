@@ -6,7 +6,7 @@ use syn::{Expr, ExprLit, ExprMethodCall, File, Lit};
 
 use crate::output::Failure;
 
-/// A call such as `.version(1, v1::routes(&context))`, by its places in the code.
+/// A call such as `.version(1, served(V1, &context))`, by its places in the code.
 #[derive(Debug, Clone)]
 pub(crate) struct Call {
     /// From its dot to its closing parenthesis.
