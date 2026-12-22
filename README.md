@@ -71,7 +71,7 @@ its `Precondition` to `Table::update_if` answers `412` when the client changes a
 | Compression | JSON and texts of 1 KB or more in gzip, with an `ETag` of their own |
 | Versions | `App::deprecate` announces the end of one: headers `Deprecation` and `Sunset` |
 | Cache | JSON values in `storage/cache`, shared by every process of the API: `get`, `set`, `remember` |
-| Sessions | `Sessions` starts, rotates and ends them, stored as hashes; `.require_session()` after a route, whose handler takes `Session<T>`; a cookie with a CSRF token for browsers (`SESSION_COOKIE=true`); several servers share them with `Config::session_store`, any store of [tower-sessions](https://docs.rs/tower-sessions), such as Redis |
+| Sessions | `Sessions` starts, rotates and ends them, one or all those of an account, stored as hashes; `.require_session()` after a route, whose handler takes `Session<T>`; a cookie with a CSRF token for browsers (`SESSION_COOKIE=true`); several servers share them with `Config::session_store`, any store of [tower-sessions](https://docs.rs/tower-sessions), such as Redis |
 | Database | `STORAGE_DRIVER=database` moves the tables to the SQLite, PostgreSQL or MySQL of `DATABASE_URL`, with the same code; migrations and your own queries with sqlx |
 | Server | HTTP/1.1 on Tokio and Hyper, timeouts, a graceful stop on `SIGTERM`, `GET /health` |
 | Commands | The crate `orbel-console` gives a project its `orbel` command: `routes`, `openapi`, `migrate`, `migrate status`, `make migration`, `make resource`, `make api`, `version new`, `version deprecate`, `ai install`, `mcp`, `db seed`, `cache clear`, `cache prune`, each with `--json` |

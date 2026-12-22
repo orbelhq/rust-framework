@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use time::OffsetDateTime;
 use tower_sessions_core::SessionStore;
 use tower_sessions_core::session::{Id, Record};
@@ -12,18 +13,27 @@ use tower_sessions_core::session::{Id, Record};
 use super::Session;
 use super::cached::CachedSessions;
 use super::claim::COOKIE;
+use super::owner::{self, Owner};
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::token;
 
-/// The place of the values in the record of a session.
-const VALUES: &str = "values";
+/// The place of the owner and the values in the record of a session.
+const SESSION: &str = "session";
+/// The place of the mark in the record of an account.
+const MARK: &str = "mark";
+/// The longest life of a session, that of a cookie in a browser.
+const LONGEST: Duration = Duration::from_hours(400 * 24);
+/// The life of a mark: longer than any session that it ended, with a day for the clocks of the servers and the requests
+/// in flight. It does not follow `SESSION_LIFETIME`, which a deployment may lower.
+const MARK_LIFETIME: Duration = Duration::from_hours(401 * 24);
 
 /// Starts, finds and ends the sessions of the clients.
 ///
 /// Only a hash of each token is stored, for `SESSION_LIFETIME` seconds: a copy of what is stored opens no session.
+/// Each request with a session reads the store twice: for the session, and for the end of those of its account.
 ///
-/// The sessions are in the cache of `CACHE_PATH`, the files of one server. For several servers, set
+/// The sessions are in the files of `SESSION_PATH`, for one server. For several servers, set
 /// [`Config::session_store`] to a store that they share, any [`SessionStore`] of
 /// [tower-sessions](https://docs.rs/tower-sessions): `tower-sessions-redis-store` for Redis, or
 /// `tower-sessions-sqlx-store` for the database of the API.
@@ -34,9 +44,9 @@ const VALUES: &str = "values";
 /// # #[tokio::main(flavor = "current_thread")]
 /// # async fn main() -> std::io::Result<()> {
 /// # let folder = tempfile::tempdir()?;
-/// # let config = Config { cache_path: folder.path().into(), ..Config::default() };
+/// # let config = Config { session_path: folder.path().into(), ..Config::default() };
 /// let sessions = Sessions::new(&config);
-/// let started = sessions.start(String::from("Ada")).await?;
+/// let started = sessions.start("1", String::from("Ada")).await?;
 /// let found = sessions.find::<String>(started.token()).await?;
 ///
 /// assert_eq!(found.map(|session| session.values), Some(String::from("Ada")));
@@ -44,12 +54,18 @@ const VALUES: &str = "values";
 /// # }
 /// ```
 ///
+/// The store must keep each record until it expires: one that drops them early, such as a Redis that evicts keys when
+/// its memory is full, may also forget that [`end_all`](Self::end_all) ended a session. The expired ones are its own to
+/// remove.
+///
 /// In the database of the tables:
 ///
 /// ```
 /// use std::sync::Arc;
+/// use std::time::Duration;
 ///
 /// use orbel::{Config, Database, Secret};
+/// use tower_sessions_core::ExpiredDeletion;
 /// use tower_sessions_sqlx_store::SqliteStore;
 ///
 /// # #[tokio::main(flavor = "current_thread")]
@@ -60,6 +76,7 @@ const VALUES: &str = "values";
 /// if let Database::Sqlite(pool) = Database::connect(&url).await? {
 ///     let store = SqliteStore::new(pool);
 ///     store.migrate().await?;
+///     tokio::spawn(store.clone().continuously_delete_expired(Duration::from_mins(15)));
 ///     config.session_store = Some(Arc::new(store));
 /// }
 /// # assert!(config.session_store.is_some());
@@ -77,48 +94,88 @@ impl Sessions {
     #[must_use]
     pub fn new(config: &Config) -> Self {
         let shared = config.session_store.clone();
-        let store = shared.unwrap_or_else(|| Arc::new(CachedSessions(Cache::new(&config.cache_path))));
+        let store = shared.unwrap_or_else(|| Arc::new(CachedSessions(Cache::new(&config.session_path))));
 
-        Self { store, lifetime: config.session_lifetime }
+        Self { store, lifetime: config.session_lifetime.min(LONGEST) }
     }
 
-    /// Starts a session, for example when a user signs in. Give its token to the client once.
+    /// Starts a session of `account`, for example when a user signs in. Give its token to the client once.
+    ///
+    /// The account is what names the user for ever, such as an id: [`end_all`](Self::end_all) ends its sessions.
     ///
     /// # Errors
     ///
     /// When the values cannot be written as JSON, or the store cannot keep them.
-    pub async fn start<T: Serialize + Send + Sync>(&self, values: T) -> io::Result<Session<T>> {
-        let session = Session { token: token::random()?, values };
-        let contents = HashMap::from([(VALUES.to_owned(), serde_json::to_value(&session.values)?)]);
-        let mut record =
-            Record { id: id(&session.token), data: contents, expiry_date: OffsetDateTime::now_utc() + self.lifetime };
+    pub async fn start<T: Serialize + Send + Sync>(&self, account: &str, values: T) -> io::Result<Session<T>> {
+        let owner = Owner { account: account.to_owned(), mark: self.mark(account).await? };
+
+        self.open(owner, values).await
+    }
+
+    async fn open<T: Serialize + Send + Sync>(&self, owner: Owner, values: T) -> io::Result<Session<T>> {
+        let session = Session { token: token::random()?, owner, values };
+        let kept = serde_json::to_value((&session.owner, &session.values))?;
+        let mut record = record(&session.token, SESSION, kept, self.lifetime);
         self.store.create(&mut record).await.map_err(io::Error::other)?;
 
         Ok(session)
     }
 
-    /// The session of a token, `None` when the token is unknown or expired.
+    /// The session of a token, `None` when the token is unknown or expired, or [`end_all`](Self::end_all) ended it.
     ///
     /// # Errors
     ///
     /// When the store cannot be read, or the session holds values of another type.
     pub async fn find<T: DeserializeOwned>(&self, token: &str) -> io::Result<Option<Session<T>>> {
-        let record = self.store.load(&id(token)).await.map_err(io::Error::other)?;
-        let values =
-            record.and_then(|mut record| record.data.remove(VALUES)).map(serde_json::from_value).transpose()?;
+        let Some((owner, values)) = self.kept::<(Owner, T)>(token, SESSION).await? else { return Ok(None) };
+        let mark = self.mark(&owner.account).await?;
 
-        Ok(values.map(|values| Session { token: token.to_owned(), values }))
+        Ok(owner.is_current(mark.as_deref()).then(|| Session { token: token.to_owned(), owner, values }))
     }
 
-    /// Gives the session a new token and ends the old one, for example when a user signs in or changes a password: a
-    /// token that leaked before stops working. Give the new token, or the new cookie, to the client.
+    /// Ends every session of the account, on every server that shares the store, for example when its password changes:
+    /// then [`start`](Self::start) a new one for the client that changed it.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read or written: the sessions may then go on.
+    pub async fn end_all(&self, account: &str) -> io::Result<()> {
+        let key = owner::key(account);
+        let mut record = record(&key, MARK, token::random()?.into(), MARK_LIFETIME);
+        self.store.save(&record).await.map_err(io::Error::other)?;
+
+        // Some stores, such as that of Redis, save only a record that exists. When two calls create the first mark at
+        // once, the store keeps the second one apart, which no session has: the first one ends them all the same.
+        if self.mark(account).await?.is_none() {
+            self.store.create(&mut record).await.map_err(io::Error::other)?;
+        }
+
+        Ok(())
+    }
+
+    /// The mark of the last [`end_all`](Self::end_all) of the account.
+    async fn mark(&self, account: &str) -> io::Result<Option<String>> {
+        self.kept(&owner::key(account), MARK).await
+    }
+
+    /// What the store keeps for the key, at its place in the record.
+    async fn kept<T: DeserializeOwned>(&self, key: &str, place: &str) -> io::Result<Option<T>> {
+        let record = self.store.load(&id(key)).await.map_err(io::Error::other)?;
+        let kept = record.and_then(|mut record| record.data.remove(place));
+
+        Ok(kept.map(serde_json::from_value).transpose()?)
+    }
+
+    /// Gives the session a new token and ends the old one, for example when a user gets more rights: a token that
+    /// leaked before stops working. The other sessions of the account go on, see [`end_all`](Self::end_all). Give the
+    /// new token, or the new cookie, to the client.
     ///
     /// # Errors
     ///
     /// When the store cannot keep the new session or end the old one, which then goes on alone.
     pub async fn rotate<T: Serialize + Send + Sync>(&self, session: Session<T>) -> io::Result<Session<T>> {
         let old = id(&session.token);
-        let rotated = self.start(session.values).await?;
+        let rotated = self.open(session.owner, session.values).await?;
 
         if let Err(error) = self.store.delete(&old).await {
             return self.end(&rotated).await.and(Err(io::Error::other(error)));
@@ -144,7 +201,7 @@ impl Sessions {
     /// use orbel::{NoContent, Result, Router, Sessions, State};
     ///
     /// async fn sign_in(State(sessions): State<Sessions>) -> Result<([(HeaderName, String); 1], NoContent)> {
-    ///     let session = sessions.start(String::from("Ada")).await?;
+    ///     let session = sessions.start("1", String::from("Ada")).await?;
     ///
     ///     Ok(([(SET_COOKIE, sessions.cookie(&session))], NoContent))
     /// }
@@ -162,11 +219,17 @@ impl Sessions {
     }
 }
 
+fn record(key: &str, place: &str, kept: Value, lifetime: Duration) -> Record {
+    let expiry_date = OffsetDateTime::now_utc() + lifetime;
+
+    Record { id: id(key), data: HashMap::from([(place.to_owned(), kept)]), expiry_date }
+}
+
 fn set_cookie(token: &str, lifetime: Duration) -> String {
     format!("{COOKIE}={token}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax", lifetime.as_secs())
 }
 
-/// The id of a session in its store.
-fn id(token: &str) -> Id {
-    Id(token::id(token))
+/// The id of a record in the store, from the token of its session or the key of its account.
+fn id(key: &str) -> Id {
+    Id(token::id(key))
 }

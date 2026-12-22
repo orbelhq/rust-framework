@@ -20,6 +20,8 @@ use crate::reply::Result;
 const MAX_CLIENTS: usize = 100_000;
 /// The bits of an IPv6 address that name a network of a client, the smallest block that a provider hands out.
 const NETWORK_BITS: u32 = 64;
+/// The header of the requests that the client has left.
+const REMAINING: HeaderName = HeaderName::from_static("ratelimit-remaining");
 
 /// Limits each client, by its IP address, to a number of requests per window: beyond it, `429` with `Retry-After`.
 ///
@@ -33,7 +35,9 @@ const NETWORK_BITS: u32 = 64;
 /// let throttle = orbel::Throttle::new(60, Duration::from_mins(1));
 /// ```
 ///
-/// Its clones share the same count, which a request adds to once, however many of them it goes through.
+/// Its clones share the same count, which a request adds to once, however many of them it goes through. A request that
+/// goes through several limits shows the one that has the fewest requests left. A window starts at a fixed time, not at
+/// the first request of the client, so that the requests of two windows may follow each other.
 #[derive(Debug, Clone)]
 pub struct Throttle {
     requests: u32,
@@ -61,7 +65,7 @@ impl Throttle {
         }
 
         let mut response = next.run(request).await;
-        response.headers_mut().extend(usage.headers());
+        usage.show(response.headers_mut());
         Ok(response)
     }
 
@@ -115,10 +119,23 @@ struct Usage {
 }
 
 impl Usage {
+    const fn remaining(self) -> u32 {
+        self.limit.saturating_sub(self.count)
+    }
+
+    /// Shows the limit in the headers of an answer, unless they show one inside it that is as close or closer.
+    fn show(self, headers: &mut HeaderMap) {
+        let shown = headers.get(REMAINING).and_then(|shown| shown.to_str().ok()?.parse::<u32>().ok());
+
+        if shown.is_none_or(|shown| self.remaining() < shown) {
+            headers.extend(self.headers());
+        }
+    }
+
     fn headers(self) -> HeaderMap {
         HeaderMap::from_iter([
             (HeaderName::from_static("ratelimit-limit"), HeaderValue::from(self.limit)),
-            (HeaderName::from_static("ratelimit-remaining"), HeaderValue::from(self.limit.saturating_sub(self.count))),
+            (REMAINING, HeaderValue::from(self.remaining())),
             (HeaderName::from_static("ratelimit-reset"), HeaderValue::from(self.reset)),
         ])
     }

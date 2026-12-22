@@ -8,7 +8,7 @@ use tower_sessions_core::session_store::{Error, Result};
 
 use crate::cache::Cache;
 
-/// The sessions in the files of the cache, for the processes of one server.
+/// The sessions in files that work as those of a cache, in a folder of their own, for the processes of one server.
 #[derive(Debug)]
 pub(super) struct CachedSessions(pub(super) Cache);
 

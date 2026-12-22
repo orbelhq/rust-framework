@@ -16,7 +16,8 @@ use folder::Folder;
 
 /// Values kept for a while in files, one for each key, under `CACHE_PATH`: every process of the API shares them.
 ///
-/// The folder is created at the first [`set`](Self::set). Its files are for the API alone: sessions live here.
+/// The folder is created at the first [`set`](Self::set). Every value may go at any time, by [`clear`](Self::clear)
+/// for example: keep nothing here that cannot be computed again.
 ///
 /// ```
 /// use std::time::Duration;
@@ -139,7 +140,8 @@ impl Cache {
 
     /// Prunes the cache, and warns when it cannot: the API goes on.
     async fn prune_logged(self) {
-        self.prune().await.unwrap_or_else(|error| tracing::warn!(%error, "the cache could not be pruned"));
+        let folder = self.0.path().display().to_string();
+        self.prune().await.unwrap_or_else(|error| tracing::warn!(%error, folder, "expired files could not be removed"));
     }
 
     /// Runs the work on the files of the cache apart from the threads that answer the requests.

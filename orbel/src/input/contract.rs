@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::form::{Node, Sent};
 use super::optional::refuse_null;
-use super::{query, refusal};
+use super::{nul, query, refusal};
 use crate::reply::Result;
 
 /// The schema of an input, ready to check a request.
@@ -58,7 +58,7 @@ impl Contract {
         definitions.cloned().into_iter().flatten()
     }
 
-    /// Reads the members of a JSON body, or answers the 422 with every wrong field.
+    /// Reads the members of a JSON body, or answers the 422 of [`check`](Self::check).
     pub(crate) fn read<T: DeserializeOwned>(&self, sent: Map<String, Value>) -> Result<T> {
         let sent = Value::Object(sent);
         self.check(&sent)?;
@@ -66,14 +66,14 @@ impl Contract {
         typed(sent)
     }
 
-    /// Reads the parameters of a query string, or answers the 422 with every wrong one.
+    /// Reads the parameters of a query string, or answers the 422 of [`check`](Self::check).
     pub(crate) fn read_query<T: DeserializeOwned>(&self, text: &str) -> Result<T> {
         let sent = form_urlencoded::parse(text.as_bytes()).into_owned();
 
         self.read(query::members(sent, &self.schema))
     }
 
-    /// Reads the texts and the files of a form, or answers the 422 with every wrong field.
+    /// Reads the texts and the files of a form, or answers the 422 of [`check`](Self::check).
     pub(crate) fn read_form<T: DeserializeOwned>(&self, sent: Sent) -> Result<T> {
         let mut members = query::members(sent.texts.into_iter(), &self.schema);
         // For the schema, a file is a text: only its presence counts there.
@@ -84,11 +84,16 @@ impl Contract {
         typed(Node::of(&checked, sent.files))
     }
 
-    /// Answers the 422 with every field that breaks the schema.
+    /// Answers the 422 with every field that breaks the schema, up to [`refusal::MAX_ERRORS`], or with the first text
+    /// that holds a NUL character: not every storage can keep one.
     fn check(&self, sent: &Value) -> Result<()> {
-        let errors: Vec<ValidationError<'_>> = self.validator.iter_errors(sent).collect();
+        let errors: Vec<ValidationError<'_>> = self.validator.iter_errors(sent).take(refusal::MAX_ERRORS).collect();
 
-        if errors.is_empty() { Ok(()) } else { Err(refusal::of_schema(&self.schema, &errors)) }
+        if !errors.is_empty() {
+            return Err(refusal::of_schema(&self.schema, &errors));
+        }
+
+        nul::place(sent).map_or(Ok(()), |place| Err(refusal::of_nul(&place)))
     }
 }
 

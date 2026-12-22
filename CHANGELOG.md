@@ -11,15 +11,25 @@ All notable changes to this project are documented in this file. The format foll
 - `Table::update_if` and `Table::delete_if` change a model unless a check refuses the one that is stored, in one step on
   JSON files and on each database. With `Precondition::check`, two clients that send the same `If-Match` can no longer undo
   each other: the second one gets the `412`.
+- `Sessions::end_all` ends every session of an account, for example when its password changes, on every server that shares
+  them.
 
 ### Changed
 
+- **Breaking:** `Sessions::start` takes the account of the session before its values, which `end_all` needs.
+- **Breaking:** the sessions are in a folder of their own, `SESSION_PATH` (`storage/sessions`), and no longer in the cache:
+  `orbel cache clear` signs nobody out. The sessions of the previous version end, and
+  `orbel cache clear` removes their files.
+- **Breaking:** a text with a NUL character answers `422` in a body, a query string or a form, and `404` in a path. On
+  `PostgreSQL`, it answered `500`.
 - **Breaking:** an `Option<T>` of an input is a field that the client may leave out: `null` answers `422`, where it was
   ignored, and the OpenAPI document no longer shows it. A field that takes `null` is a `Patch<T>`.
 
 ### Fixed
 
 - `Throttle` counts the call of a tool of `POST /mcp` once, where it counted the message then its request.
+- A `422` reports 100 errors at most, so that a body of wrong entries cannot make a far larger answer.
+- `Throttle` inside another one shows its own limit when it is the closest, on a `429` too.
 
 ## [0.1.0-alpha.1] - 2026-12-22
 

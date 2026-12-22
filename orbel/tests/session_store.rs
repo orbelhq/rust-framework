@@ -22,7 +22,7 @@ async fn server(folder: &TempDir) -> Outcome<Config> {
     let store = SqliteStore::new(pool);
     store.migrate().await?;
 
-    Ok(Config { cache_path: "missing".into(), session_store: Some(Arc::new(store)), ..Config::default() })
+    Ok(Config { session_path: "missing".into(), session_store: Some(Arc::new(store)), ..Config::default() })
 }
 
 /// The status of `GET /me` on the server, for the client of this token.
@@ -38,7 +38,7 @@ async fn status(config: &Config, token: &str) -> Outcome<StatusCode> {
 async fn opens_on_a_server_the_session_that_another_one_started() -> Outcome<()> {
     let folder = tempfile::tempdir()?;
     let (first, second) = (server(&folder).await?, server(&folder).await?);
-    let session = Sessions::new(&first).start(String::from("Ada")).await?;
+    let session = Sessions::new(&first).start("1", String::from("Ada")).await?;
     let rotated = Sessions::new(&second).rotate(session.clone()).await?;
 
     assert_eq!(status(&first, session.token()).await?, StatusCode::UNAUTHORIZED);
@@ -50,7 +50,7 @@ async fn opens_on_a_server_the_session_that_another_one_started() -> Outcome<()>
 async fn ends_a_session_on_every_server() -> Outcome<()> {
     let folder = tempfile::tempdir()?;
     let (first, second) = (server(&folder).await?, server(&folder).await?);
-    let session = Sessions::new(&first).start(String::from("Ada")).await?;
+    let session = Sessions::new(&first).start("1", String::from("Ada")).await?;
     assert_eq!(status(&second, session.token()).await?, StatusCode::OK);
 
     Sessions::new(&first).end(&session).await?;
@@ -62,7 +62,7 @@ async fn ends_a_session_on_every_server() -> Outcome<()> {
 async fn ends_a_shared_session_after_its_lifetime() -> Outcome<()> {
     let folder = tempfile::tempdir()?;
     let config = Config { session_lifetime: Duration::ZERO, ..server(&folder).await? };
-    let session = Sessions::new(&config).start(String::from("Ada")).await?;
+    let session = Sessions::new(&config).start("1", String::from("Ada")).await?;
 
     assert_eq!(status(&config, session.token()).await?, StatusCode::UNAUTHORIZED);
     Ok(())

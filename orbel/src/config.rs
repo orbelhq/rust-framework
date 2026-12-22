@@ -25,8 +25,9 @@ use tracing::Level;
 /// | `STORAGE_PATH` | `storage/data` | The folder of the tables of [`Storage::json`](crate::Storage::json) |
 /// | `STORAGE_DRIVER` | `json` | Where the tables are: `json`, or `database` for those of `DATABASE_URL` |
 /// | `CACHE_PATH` | `storage/cache` | The folder of the [`Cache`](crate::Cache) |
+/// | `SESSION_PATH` | `storage/sessions` | The folder of the [`Sessions`](crate::Sessions) |
 /// | `UPLOAD_PATH` | `storage/uploads` | The folder of the [`Uploads`](crate::Uploads) |
-/// | `SESSION_LIFETIME` | `7200` | How long a session lasts, in seconds |
+/// | `SESSION_LIFETIME` | `7200` | How long a session lasts, in seconds, 400 days at most |
 /// | `SESSION_COOKIE` | `false` | Reads the session of a browser from its cookie too |
 /// | `DATABASE_URL` | none | The database: `sqlite:storage/api.sqlite`, `postgres://...` or `mysql://...` |
 /// | `TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` names the client: `10.0.0.0/8,192.168.1.10` |
@@ -49,13 +50,15 @@ pub struct Config {
     pub storage_driver: StorageDriver,
     /// The folder of the cache.
     pub cache_path: PathBuf,
+    /// The folder of the sessions, unless `session_store` keeps them.
+    pub session_path: PathBuf,
     /// The folder of the files that the clients send.
     pub upload_path: PathBuf,
-    /// How long a session lasts after it starts.
+    /// How long a session lasts after it starts, 400 days at most.
     pub session_lifetime: Duration,
     /// Reads the session of a browser from its cookie too, with a CSRF token on a request that changes something.
     pub session_cookie: bool,
-    /// Where the sessions are kept: `None` keeps them in the cache, for one server. No variable sets it, see
+    /// Where the sessions are kept: `None` keeps them in `session_path`, for one server. No variable sets it, see
     /// [`Sessions`](crate::Sessions).
     pub session_store: Option<Arc<dyn SessionStore>>,
     /// The address of the database, with its password.
@@ -146,6 +149,7 @@ impl Default for Config {
             storage_path: PathBuf::from("storage/data"),
             storage_driver: StorageDriver::default(),
             cache_path: PathBuf::from("storage/cache"),
+            session_path: PathBuf::from("storage/sessions"),
             upload_path: PathBuf::from("storage/uploads"),
             session_lifetime: Duration::from_hours(2),
             session_cookie: false,
@@ -189,6 +193,7 @@ impl Config {
             storage_path: read(variables, "STORAGE_PATH")?.unwrap_or(defaults.storage_path),
             storage_driver: read(variables, "STORAGE_DRIVER")?.unwrap_or_default(),
             cache_path: read(variables, "CACHE_PATH")?.unwrap_or(defaults.cache_path),
+            session_path: read(variables, "SESSION_PATH")?.unwrap_or(defaults.session_path),
             upload_path: read(variables, "UPLOAD_PATH")?.unwrap_or(defaults.upload_path),
             session_lifetime: read(variables, "SESSION_LIFETIME")?.map_or(defaults.session_lifetime, seconds),
             session_cookie: read(variables, "SESSION_COOKIE")?.unwrap_or(false),

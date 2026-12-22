@@ -38,6 +38,8 @@ const FORM: &str = "multipart/form-data";
 ///
 /// A parameter that `T` cannot read answers `404`, as no such resource exists. The API checks at start that `T` has the
 /// parameters of the path.
+///
+/// A path with a NUL character, `%00`, answers `404` too: not every storage can look for one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Path<T>(pub T);
 
@@ -46,8 +48,10 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T>
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self> {
         let read = axum::extract::Path::from_request_parts(parts, state).await;
+        let path = parts.uri.path();
+        let known = read.ok().filter(|_| !path.contains("%00"));
 
-        read.map(|axum::extract::Path(value)| Self(value)).map_err(|_| no_route(parts.uri.path()))
+        known.map(|axum::extract::Path(value)| Self(value)).ok_or_else(|| no_route(path))
     }
 }
 
