@@ -52,7 +52,21 @@ fn keeps_the_application_layer_away_from_http_and_the_interface_layer() {
 }
 
 #[test]
-fn lets_other_layers_use_http() {
+fn keeps_the_order_of_the_layers() {
+    let layers = include_str!("../../fixtures/layers.rs.txt");
+    let infrastructure = "the infrastructure layer uses `application`, which it knows nothing of";
+
+    assert_eq!(
+        report("src/users/interface.rs", layers),
+        "3: the interface layer uses `infrastructure`, which it knows nothing of\n"
+    );
+    assert_eq!(report("src/users/domain.rs", layers).lines().count(), 3);
+    assert!(report("src/users/infrastructure.rs", layers).starts_with(&format!("1: {infrastructure}\n4: ")));
+    assert_eq!(report("src/users.rs", layers), "");
+}
+
+#[test]
+fn lets_the_interface_layer_use_http() {
     assert_eq!(report("src/users/interface.rs", include_str!("../../fixtures/application.rs.txt")), "");
 }
 

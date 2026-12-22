@@ -7,19 +7,23 @@ use serde_json::json;
 use toml::Table;
 
 use crate::command::Resource;
-use crate::edit::{declared, merged};
+use crate::edit::{declared, imported, merged};
 use crate::output::{Failure, Output};
 use crate::project::{Source, format, read, write};
 use crate::version::path;
 
-/// The files of a domain, `*` being its module, and their templates.
-const TEMPLATES: [(&str, &str); 5] = [
-    ("src/*.rs", include_str!("../templates/domain.rs.jinja")),
-    ("src/*/application.rs", include_str!("../templates/application.rs.jinja")),
+/// The files of a domain, `*` being its module, and their templates: its façade, its four layers, its test.
+const TEMPLATES: [(&str, &str); 6] = [
+    ("src/*.rs", include_str!("../templates/facade.rs.jinja")),
     ("src/*/interface.rs", include_str!("../templates/interface.rs.jinja")),
-    ("src/routes/*.rs", include_str!("../templates/routes.rs.jinja")),
+    ("src/*/application.rs", include_str!("../templates/application.rs.jinja")),
+    ("src/*/domain.rs", include_str!("../templates/domain.rs.jinja")),
+    ("src/*/infrastructure.rs", include_str!("../templates/infrastructure.rs.jinja")),
     ("tests/*.rs", include_str!("../templates/test.rs.jinja")),
 ];
+
+/// The function of the routes of a domain, in the file of its version.
+const ROUTES: &str = include_str!("../templates/routes.rs.jinja");
 
 /// Writes the domain that a line asks for.
 pub(crate) fn make(asked: &Resource) -> Result<Output, Failure> {
@@ -57,13 +61,18 @@ fn check(asked: &Resource) -> Result<(), Failure> {
 
 fn domain(asked: &Resource) -> Result<Vec<Source>, Failure> {
     let words = words(asked)?;
-    let mut environment = Environment::new();
-    environment.set_undefined_behavior(UndefinedBehavior::Strict);
-    let filled = TEMPLATES.iter().map(|(path, template)| {
-        Ok((path.replace('*', &asked.names.module), environment.render_str(template, words.clone())?))
-    });
+    let filled = TEMPLATES
+        .iter()
+        .map(|(path, template)| Ok((path.replace('*', &asked.names.module), filled(template, &words)?)));
 
     filled.collect()
+}
+
+fn filled(template: &str, words: &Value) -> Result<String, Failure> {
+    let mut environment = Environment::new();
+    environment.set_undefined_behavior(UndefinedBehavior::Strict);
+
+    Ok(environment.render_str(template, words.clone())?)
 }
 
 /// What the templates read.
@@ -82,14 +91,14 @@ fn library(folder: &Path) -> Result<String, Failure> {
 }
 
 /// The files of the project that declare the domain and its routes.
-fn registered(asked: &Resource) -> Result<[Source; 3], Failure> {
+fn registered(asked: &Resource) -> Result<[Source; 2], Failure> {
     let module = &asked.names.module;
     let library = declared(&read(&asked.folder, "src/lib.rs")?, module)?;
-    let routes = declared(&read(&asked.folder, "src/routes.rs")?, module)?;
     let file = path(asked.version);
-    let version = merged(&read(&asked.folder, &file)?, &format!("super::{module}::routes(storage)"))?;
+    let version = merged(&read(&asked.folder, &file)?, &format!("{module}(storage)"))?;
+    let version = imported(&version, module)? + &filled(ROUTES, &words(asked)?)?;
 
-    Ok([(String::from("src/lib.rs"), library), (String::from("src/routes.rs"), routes), (file, version)])
+    Ok([(String::from("src/lib.rs"), library), (file, version)])
 }
 
 fn report(asked: &Resource, created: &[Source]) -> Output {

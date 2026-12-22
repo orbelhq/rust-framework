@@ -26,6 +26,11 @@ All notable changes to this project are documented in this file. The format foll
   ignored, and the OpenAPI document no longer shows it. A field that takes `null` is a `Patch<T>`.
 - The log line of an error of 500 or more gives every cause behind it, the closest first, where it gave one:
   `cause="price not read: No such file or directory (os error 2)"`. Its detail is a field of its own.
+- `orbel make resource` and `make api` write a domain as a façade and four layers, `interface`, `application`, `domain`
+  and `infrastructure`, and its routes as a function of the file of the version, `src/routes/v1.rs`, no longer as a file
+  of their own.
+- `orbel-check` holds the four layers of a domain to their order: `domain` names no other layer, `infrastructure` neither
+  `application` nor `interface`, `interface` not `infrastructure`, and only `interface` names HTTP.
 
 ### Fixed
 

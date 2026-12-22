@@ -10,7 +10,8 @@ use syn::{
     UseGlob, UseName, UsePath, UseRename, Variant, Visibility,
 };
 
-use crate::syntax::{attribute_words, is_application_layer, is_crate_root, last_name};
+use crate::layer::Layer;
+use crate::syntax::{attribute_words, is_crate_root, last_name};
 use crate::violation::Violation;
 
 /// Attributes that quiet a lint, skip a test or move a module out of sight.
@@ -43,7 +44,7 @@ pub(crate) fn check(path: &str, text: &str) -> Vec<Violation> {
 #[derive(Debug)]
 struct FileKind {
     crate_root: bool,
-    application: bool,
+    layer: Option<&'static Layer>,
 }
 
 /// Walks a file and collects its violations.
@@ -62,7 +63,7 @@ impl<'path> Checker<'path> {
 
         Self {
             path,
-            kind: FileKind { crate_root: is_crate_root(file), application: is_application_layer(file) },
+            kind: FileKind { crate_root: is_crate_root(file), layer: Layer::of(file) },
             trait_impl: false,
             public_use: false,
             found: Vec::new(),

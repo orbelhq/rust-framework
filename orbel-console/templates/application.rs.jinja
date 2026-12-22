@@ -1,43 +1,9 @@
 {%- macro typed(field) %}{{ "Option<" ~ field.rust ~ ">" if field.optional else field.rust }}{% endmacro -%}
-use orbel::{Model, Page, Paging, {% if fields | selectattr("optional") | list %}Patch, {% endif %}Storage, StorageError, Table, Values};
+use orbel::{Page, Paging, {% if fields | selectattr("optional") | list %}Patch, {% endif %}StorageError, Table};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-/// {{ names.one | capitalize }} as it is stored. The API shows it as a response of its own, its public contract.
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub(crate) struct {{ names.model }} {
-    pub(crate) id: i64,
-{%- for field in fields %}
-{%- if field.json %}
-    #[sqlx(json{{ "(nullable)" if field.optional }})]
-{%- endif %}
-    pub(crate) {{ field.ident }}: {{ typed(field) }},
-{%- endfor %}
-}
-
-impl Model for {{ names.model }} {
-    const TABLE: &'static str = "{{ names.module }}";
-
-    fn id_mut(&mut self) -> &mut i64 {
-        &mut self.id
-    }
-
-    fn values(&self) -> Values {
-        vec![
-{%- for field in fields %}
-{%- if field.json and field.optional %}
-            ("{{ field.name }}", self.{{ field.ident }}.clone().map(serde_json::Value::from).into()),
-{%- elif field.json %}
-            ("{{ field.name }}", serde_json::Value::from(self.{{ field.ident }}.clone()).into()),
-{%- elif field.copy %}
-            ("{{ field.name }}", self.{{ field.ident }}.into()),
-{%- else %}
-            ("{{ field.name }}", self.{{ field.ident }}.clone().into()),
-{%- endif %}
-{%- endfor %}
-        ]
-    }
-}
+use super::domain::{{ names.model }};
 
 /// What it takes to create {{ names.one }}.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -69,8 +35,8 @@ pub(crate) struct Update{{ names.model }} {
 pub(crate) struct {{ names.models }}(Table<{{ names.model }}>);
 
 impl {{ names.models }} {
-    pub(crate) fn new(storage: &Storage) -> Self {
-        Self(Table::new(storage))
+    pub(super) const fn new(table: Table<{{ names.model }}>) -> Self {
+        Self(table)
     }
 
     pub(crate) async fn list(&self, paging: Paging) -> Result<Page<{{ names.model }}>, StorageError> {

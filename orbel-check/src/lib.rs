@@ -6,6 +6,7 @@
 //! lint or skip a test, public modules below a crate root, the layers of a domain, and the pinned configuration.
 
 mod files;
+mod layer;
 mod meter;
 mod names;
 mod pins;
