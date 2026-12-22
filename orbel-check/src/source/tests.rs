@@ -83,6 +83,20 @@ fn keeps_a_layer_away_from_the_facade_of_its_domain() {
 }
 
 #[test]
+fn keeps_sql_in_the_infrastructure_layer() {
+    let query = "fn count() {\n    sqlx::query(\"SELECT 1\");\n}\n";
+    let model = "#[derive(sqlx::FromRow)]\nstruct User {\n    #[sqlx(json)]\n    tags: Vec<String>,\n}\n";
+
+    for layer in ["interface", "application", "domain"] {
+        let expected = format!("2: the {layer} layer uses `sqlx`, which it knows nothing of\n");
+        assert_eq!(report(&format!("src/users/{layer}.rs"), query), expected);
+    }
+
+    assert_eq!(report("src/users/infrastructure.rs", query), "");
+    assert_eq!(report("src/users/domain.rs", model), "");
+}
+
+#[test]
 fn lets_the_interface_layer_use_http() {
     assert_eq!(report("src/users/interface.rs", include_str!("../../fixtures/application.rs.txt")), "");
 }

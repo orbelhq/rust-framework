@@ -31,6 +31,9 @@ All notable changes to this project are documented in this file. The format foll
   a slice of a text that can panic, an unused item hidden as `_legacy`, and a layer that goes through the façade of its
   domain. A variable can have the name of a layer. An arm of `select!` with braces opens a level, and the `&&` of an
   `assert!` counts.
+- **Breaking:** the check refuses `sqlx` in the `interface`, `application` and `domain` layers of a domain: move a query to
+  its `infrastructure`, and an `impl` of a trait of sqlx too. A model keeps its attributes, written with their full path:
+  `#[derive(sqlx::FromRow)]` and `#[sqlx(...)]`, without `use sqlx::FromRow`.
 - **Breaking:** the check reads every manifest and every file of settings of the repository, even of a package that the
   workspace does not name: `[lints]`, a target outside a `.rs` file, `test = false`, `harness = false` on a library, a nested `[workspace]`, a second
   `clippy.toml`, a `.cargo/audit.toml`. The `orbel` crates have the version of `orbel-check`.
