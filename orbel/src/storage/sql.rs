@@ -4,20 +4,21 @@ use futures_util::FutureExt;
 use sea_query::{SelectStatement, Values};
 use sea_query_sqlx::{SqlxBinder, SqlxValues};
 use sqlx::{
-    AssertSqlSafe, ColumnIndex, Decode, Executor, FromRow, IntoArguments, Pool, Type, query_as_with, query_scalar_with,
+    AssertSqlSafe, ColumnIndex, Decode, Executor, FromRow, IntoArguments, Type, query_as_with, query_scalar_with,
     query_with,
 };
 
+use super::connection::Source;
 use super::engine::Engine;
 use super::records::{Answer, Change, Check, Query, Records, Result};
 use super::statements::{count, delete, insert, select, select_one, select_to_change, update};
 use super::{Model, StorageError};
 use crate::page::{Page, Paging};
 
-/// The table of a model in the database of this pool.
+/// The table of a model in a database.
 ///
 /// A change reads the model back: the database can round a value, such as a date to the second.
-pub(super) struct SqlTable<E: Engine>(pub(super) Pool<E>);
+pub(super) struct SqlTable<E: Engine>(pub(super) Source<E>);
 
 impl<E: Engine> SqlTable<E>
 where
@@ -27,59 +28,64 @@ where
     usize: ColumnIndex<E::Row>,
 {
     async fn select_page<T: Row<E>>(&self, query: Query, paging: Paging) -> Result<Page<T>> {
-        let mut connection = self.0.acquire().await?;
-        let total = total::<E, T>(&mut *connection, &query).await?;
+        let mut connected = self.0.to_read().await?;
+        let total = total::<E, T>(connected.connection(), &query).await?;
         let mut page = select::<T>(&query);
         page.limit(paging.limit().unsigned_abs()).offset(paging.offset().unsigned_abs());
+        let models = rows(connected.connection(), &page).await?;
 
-        Ok(Page::new(rows(&mut *connection, &page).await?, paging.meta(total)))
+        connected.finish().await.map(|()| Page::new(models, paging.meta(total)))
     }
 
     async fn select_some<T: Row<E>>(&self, query: Query, limit: u32) -> Result<Vec<T>> {
-        let mut connection = self.0.acquire().await?;
+        let mut connected = self.0.to_read().await?;
+        let models = rows(connected.connection(), select::<T>(&query).limit(limit.into())).await?;
 
-        Ok(rows(&mut *connection, select::<T>(&query).limit(limit.into())).await?)
+        connected.finish().await.map(|()| models)
     }
 
     async fn count_all<T: Row<E>>(&self, query: Query) -> Result<u64> {
-        let mut connection = self.0.acquire().await?;
-        let total = total::<E, T>(&mut *connection, &query).await?;
+        let mut connected = self.0.to_read().await?;
+        let total = total::<E, T>(connected.connection(), &query).await?;
 
         // It is never negative.
-        Ok(total.unsigned_abs())
+        connected.finish().await.map(|()| total.unsigned_abs())
     }
 
     async fn insert<T: Row<E>>(&self, model: T) -> Result<T> {
-        let mut transaction = self.0.begin_with(E::BEGIN).await?;
-        write(&mut *transaction, &insert(&model)).await?;
-        let created = rows(&mut *transaction, &select_one::<T>(E::last_id(T::TABLE))).await?.pop();
-        transaction.commit().await?;
+        let mut connected = self.0.to_write().await?;
+        write(connected.connection(), &insert(&model)).await?;
+        let created = rows(connected.connection(), &select_one::<T>(E::last_id(T::TABLE))).await?.pop();
+        let created = created.ok_or(sqlx::Error::RowNotFound)?;
 
-        Ok(created.ok_or(sqlx::Error::RowNotFound)?)
+        connected.finish().await.map(|()| created)
     }
 
     async fn change<T: Row<E>>(&self, id: i64, allow: Check<T>, change: Change<T>) -> Result<Option<T>> {
-        let mut transaction = self.0.begin_with(E::BEGIN).await?;
-        let Some(mut model) = row_to_change(&mut *transaction, id, allow).await? else { return Ok(None) };
-        change(&mut model);
-        write(&mut *transaction, &update(id, &model)).await?;
-        let stored = rows(&mut *transaction, &select_one::<T>(id)).await?.pop();
-        transaction.commit().await?;
+        let mut connected = self.0.to_write().await?;
+        let Some(mut model) = row_to_change(connected.connection(), id, allow).await? else {
+            connected.finish().await?;
 
-        Ok(stored)
+            return Ok(None);
+        };
+        change(&mut model);
+        write(connected.connection(), &update(id, &model)).await?;
+        let stored = rows(connected.connection(), &select_one::<T>(id)).await?.pop();
+
+        connected.finish().await.map(|()| stored)
     }
 
     async fn remove<T: Row<E>>(&self, id: i64, allow: Check<T>) -> Result<bool> {
-        let mut transaction = self.0.begin_with(E::BEGIN).await?;
+        let mut connected = self.0.to_write().await?;
 
-        if row_to_change(&mut *transaction, id, allow).await?.is_none() {
+        if row_to_change(connected.connection(), id, allow).await?.is_none() {
+            connected.finish().await?;
+
             return Ok(false);
         }
 
-        write(&mut *transaction, &delete::<T>(id)).await?;
-        transaction.commit().await?;
-
-        Ok(true)
+        write(connected.connection(), &delete::<T>(id)).await?;
+        connected.finish().await.map(|()| true)
     }
 }
 

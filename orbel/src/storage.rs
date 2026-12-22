@@ -1,9 +1,11 @@
 //! The tables of the application. The storage keeps them; the models and the queries do not know how.
 
+mod connection;
 mod dates;
 mod engine;
 mod error;
 mod filter;
+mod folder;
 mod json;
 mod records;
 mod rows;
@@ -11,10 +13,9 @@ mod selection;
 mod sql;
 mod statements;
 mod table;
+mod transaction;
 
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
 
 use sea_query::Value;
 use serde::Serialize;
@@ -23,15 +24,15 @@ use sqlx::FromRow;
 use sqlx::mysql::MySqlRow;
 use sqlx::postgres::PgRow;
 use sqlx::sqlite::SqliteRow;
-use tokio::task::spawn_blocking;
 
 use crate::config::{Config, StorageDriver};
 use crate::database::{Database, unknown_address};
-use crate::file::try_write;
 
 pub use error::StorageError;
+pub use folder::JsonFolder;
 pub use selection::Selection;
 pub use table::Table;
+pub use transaction::Transaction;
 
 /// The values of the columns of a model, by name.
 pub type Values = Vec<(&'static str, Value)>;
@@ -95,7 +96,7 @@ pub enum Storage {
     /// Each call reads the file of its table whole, O(n) in the number of models, and a [`Table`] reads it for one call
     /// at a time. The file of a table holds 8 MiB at most: a change beyond answers `507`. Every process of the API
     /// shares the tables, on one computer.
-    Json(Arc<Path>),
+    Json(JsonFolder),
     /// The tables of a database, that its migrations create with a key `id` that it increments.
     Database(Database),
 }
@@ -110,9 +111,11 @@ impl Storage {
     pub async fn open(config: &Config) -> Result<Self, StorageError> {
         match config.storage_driver {
             StorageDriver::Json => {
-                try_folder(config.storage_path.as_path().into()).await?;
+                let storage = Self::json(&config.storage_path);
 
-                Ok(Self::json(&config.storage_path))
+                storage.ping().await?;
+
+                Ok(storage)
             }
             StorageDriver::Database => {
                 let address = config.database_url.as_ref().ok_or_else(unknown_address)?;
@@ -122,10 +125,23 @@ impl Storage {
         }
     }
 
-    /// The tables of this folder, which the first change or [`Self::ping`] creates.
+    /// The tables of this folder, which the first change or [`Self::ping`] creates. Clone it for the rest of the API,
+    /// rather than open the folder twice: the clones share its lock.
     #[must_use]
     pub fn json(folder: impl Into<PathBuf>) -> Self {
-        Self::Json(folder.into().into())
+        Self::Json(JsonFolder::new(folder.into().into()))
+    }
+
+    /// Starts several changes that are all stored, or none of them.
+    ///
+    /// On JSON files it has the whole folder until its end. The other changes of this process wait for 5 seconds, then
+    /// answer `503`; those of another process wait for as long as it lasts: end it soon.
+    ///
+    /// # Errors
+    ///
+    /// When the database does not answer, or the folder of the JSON files cannot be locked.
+    pub async fn begin(&self) -> Result<Transaction, StorageError> {
+        Transaction::begin(self).await
     }
 
     /// Tells whether the tables can answer now: when a file can be created in the folder of the JSON files, which it
@@ -137,12 +153,8 @@ impl Storage {
     /// change then answers `507`.
     pub async fn ping(&self) -> Result<(), StorageError> {
         match self {
-            Self::Json(folder) => try_folder(Arc::clone(folder)).await,
+            Self::Json(folder) => folder.ping().await,
             Self::Database(database) => database.ping().await,
         }
     }
-}
-
-async fn try_folder(folder: Arc<Path>) -> Result<(), StorageError> {
-    Ok(spawn_blocking(move || try_write(&folder)).await.map_err(io::Error::from)??)
 }

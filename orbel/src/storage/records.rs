@@ -3,9 +3,11 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 
+use super::connection::Source;
 use super::filter::Filter;
 use super::json::JsonTable;
 use super::sql::SqlTable;
+use super::transaction::{DatabaseParts, Parts};
 use super::{Model, Storage, StorageError};
 use crate::database::Database;
 use crate::page::{Page, Paging};
@@ -61,8 +63,24 @@ pub(super) fn records<T: Model>(storage: &Storage) -> Arc<dyn Records<T>> {
 
 fn database_records<T: Model>(database: &Database) -> Arc<dyn Records<T>> {
     match database {
-        Database::Sqlite(pool) => Arc::new(SqlTable(pool.clone())),
-        Database::Postgres(pool) => Arc::new(SqlTable(pool.clone())),
-        Database::MySql(pool) => Arc::new(SqlTable(pool.clone())),
+        Database::Sqlite(pool) => Arc::new(SqlTable(Source::Pool(pool.clone()))),
+        Database::Postgres(pool) => Arc::new(SqlTable(Source::Pool(pool.clone()))),
+        Database::MySql(pool) => Arc::new(SqlTable(Source::Pool(pool.clone()))),
+    }
+}
+
+/// The table of the model in this transaction.
+pub(super) fn records_within<T: Model>(parts: &Parts) -> Arc<dyn Records<T>> {
+    match parts {
+        Parts::Json(slot) => Arc::new(JsonTable::within(slot)),
+        Parts::Database(parts) => database_records_within(parts),
+    }
+}
+
+fn database_records_within<T: Model>(parts: &DatabaseParts) -> Arc<dyn Records<T>> {
+    match parts {
+        DatabaseParts::Sqlite(slot) => Arc::new(SqlTable(Source::Transaction(Arc::downgrade(slot)))),
+        DatabaseParts::Postgres(slot) => Arc::new(SqlTable(Source::Transaction(Arc::downgrade(slot)))),
+        DatabaseParts::MySql(slot) => Arc::new(SqlTable(Source::Transaction(Arc::downgrade(slot)))),
     }
 }

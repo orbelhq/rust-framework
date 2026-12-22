@@ -3,28 +3,30 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::io;
-use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use futures_util::FutureExt;
 use sea_query::{Value, sea_value_to_json_value};
 use serde_json::Value as Json;
 use tokio::sync::Mutex;
-use tokio::task::spawn_blocking;
 
 use super::dates::sortable;
 use super::filter::Filter;
+use super::folder::{Files, JsonFolder, Staged, blocking};
 use super::records::{Answer, Change, Check, Query, Records, Result, Sort};
 use super::rows;
+use super::transaction::{Held, Slot};
 use super::{Model, StorageError};
 use crate::page::{Page, Paging};
 
-/// The table of a model in a folder.
-pub(super) struct JsonTable {
-    folder: Arc<Path>,
-    /// Held during a read, so that many at once do not each keep the whole table in memory.
-    reading: Arc<Mutex<()>>,
+/// The table of a model in JSON files.
+pub(super) enum JsonTable {
+    Folder {
+        folder: JsonFolder,
+        /// Held during a read, so that many at once do not each keep the whole table in memory.
+        reading: Arc<Mutex<()>>,
+    },
+    Transaction(Weak<Slot<Staged>>),
 }
 
 /// A model with its columns as JSON, the id included.
@@ -34,32 +36,62 @@ struct Row<T> {
 }
 
 impl JsonTable {
-    pub(super) fn new(folder: &Arc<Path>) -> Self {
-        Self { folder: Arc::clone(folder), reading: Arc::default() }
+    pub(super) fn new(folder: &JsonFolder) -> Self {
+        Self::Folder { folder: folder.clone(), reading: Arc::default() }
     }
 
-    /// What `read` keeps of the models of the query, apart from the threads that answer the requests.
+    pub(super) fn within(slot: &Arc<Slot<Staged>>) -> Self {
+        Self::Transaction(Arc::downgrade(slot))
+    }
+
+    /// What `keep` keeps of the models of the query.
     async fn select<T: Model, R: Send + 'static>(
         &self,
         query: Query,
-        read: impl FnOnce(Vec<T>) -> R + Send + 'static,
+        keep: impl FnOnce(Vec<T>) -> R + Send + 'static,
     ) -> Result<R> {
-        let folder = Arc::clone(&self.folder);
-        // The work holds it until its end, even when the client leaves before.
-        let reading = Arc::clone(&self.reading).lock_owned().await;
-        let work = move || {
-            let _reading = reading;
+        self.read(move |files| select(files, &query).map(keep)).await
+    }
 
-            select(&folder, &query).map(read)
-        };
+    async fn read<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut dyn Files) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        match self {
+            Self::Folder { folder, reading } => folder.read(reading, work).await,
+            Self::Transaction(slot) => within(slot, work).await,
+        }
+    }
 
-        spawn_blocking(work).await.map_err(io::Error::from)?
+    async fn change<R: Send + 'static>(
+        &self,
+        table: &'static str,
+        work: impl FnOnce(&mut dyn Files) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        match self {
+            Self::Folder { folder, .. } => folder.change(table, work).await,
+            Self::Transaction(slot) => within(slot, work).await,
+        }
     }
 }
 
+/// Does the work on the files of a transaction, which it ends when it fails.
+async fn within<R: Send + 'static>(
+    slot: &Weak<Slot<Staged>>,
+    work: impl FnOnce(&mut dyn Files) -> Result<R> + Send + 'static,
+) -> Result<R> {
+    let mut held = Held::take(slot).await?;
+    let done = move || Ok((work(&mut held.state)?, held));
+    let (answer, held) = blocking(done).await?;
+    // Not before: a client that left meanwhile has ended the transaction.
+    held.keep();
+
+    Ok(answer)
+}
+
 /// The models of the query, in order: O(n log n) in the number of models of the table.
-fn select<T: Model>(folder: &Path, query: &Query) -> Result<Vec<T>> {
-    let rows: Vec<Row<T>> = rows::read(folder)?.into_values().flatten().map(Row::new).collect();
+fn select<T: Model>(files: &dyn Files, query: &Query) -> Result<Vec<T>> {
+    let rows: Vec<Row<T>> = rows::read(files)?.into_values().flatten().map(Row::new).collect();
     check(rows.first(), query)?;
     let filters: Vec<(&Filter, Json)> =
         query.filters.iter().map(|filter| (filter, json(filter.value.clone()))).collect();
@@ -86,15 +118,15 @@ impl<T: Model> Records<T> for JsonTable {
     }
 
     fn create(&self, model: T) -> Answer<'_, T> {
-        rows::locked::<T, _>(&self.folder, |folder| rows::insert(folder, model)).boxed()
+        self.change(T::TABLE, |files| rows::insert(files, model)).boxed()
     }
 
     fn update(&self, id: i64, allow: Check<T>, update: Change<T>) -> Answer<'_, Option<T>> {
-        rows::locked::<T, _>(&self.folder, move |folder| rows::change(folder, id, allow, update)).boxed()
+        self.change(T::TABLE, move |files| rows::change(files, id, allow, update)).boxed()
     }
 
     fn delete(&self, id: i64, allow: Check<T>) -> Answer<'_, bool> {
-        rows::locked::<T, _>(&self.folder, move |folder| rows::remove(folder, id, allow)).boxed()
+        self.change(T::TABLE, move |files| rows::remove(files, id, allow)).boxed()
     }
 }
 

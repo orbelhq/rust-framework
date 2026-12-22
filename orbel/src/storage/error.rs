@@ -61,12 +61,16 @@ pub enum StorageError {
     /// The file of the table cannot be read or written, or holds something else than its models.
     #[error(transparent)]
     File(#[from] io::Error),
-    /// The database is down, or too busy to answer. Nothing changed: the same request can succeed in a moment.
+    /// The database is down or too busy to answer, or the transactions keep the JSON files too long. Nothing changed:
+    /// the same request can succeed in a moment.
     #[error(transparent)]
-    Unavailable(sqlx::Error),
+    Unavailable(Box<dyn Error + Send + Sync>),
     /// The connection broke before the answer: the database may have made the change, or not.
     #[error(transparent)]
     Interrupted(sqlx::Error),
+    /// The transaction has ended: with its commit, with an error of one of its changes, or because it was dropped.
+    #[error("the transaction has ended: nothing more can be read or changed in it")]
+    Finished,
     /// The database has no valid address, or refuses the query, such as a value that a `CHECK` refuses.
     #[error(transparent)]
     Database(sqlx::Error),
@@ -105,7 +109,7 @@ const REFUSALS: [(Applies, Kind); 5] = [
     (is_duplicate, |error| StorageError::Duplicate(error.into())),
     (is_reference, |error| StorageError::Reference(error.into())),
     (is_full, |error| StorageError::Full(error.into())),
-    (is_busy, StorageError::Unavailable),
+    (is_busy, |error| StorageError::Unavailable(error.into())),
     (is_ending, StorageError::Interrupted),
 ];
 
@@ -148,9 +152,9 @@ fn has_number(refusal: &dyn DatabaseError, numbers: &[u16]) -> bool {
 }
 
 /// The error of a query without an answer: no connection was free, the connection broke, or the code is wrong.
-const fn unanswered(error: sqlx::Error) -> StorageError {
+fn unanswered(error: sqlx::Error) -> StorageError {
     match error {
-        sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => StorageError::Unavailable(error),
+        sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => StorageError::Unavailable(error.into()),
         sqlx::Error::Io(_) => StorageError::Interrupted(error),
         _ => StorageError::Database(error),
     }
@@ -166,7 +170,7 @@ impl From<StorageError> for Problem {
     }
 }
 
-fn unavailable(error: sqlx::Error) -> Problem {
+fn unavailable(error: Box<dyn Error + Send + Sync>) -> Problem {
     Problem::new(StatusCode::SERVICE_UNAVAILABLE, "The API is busy. Try again in a moment.")
         .with_header(RETRY_AFTER, HeaderValue::from_static("1"))
         .with_cause(error)

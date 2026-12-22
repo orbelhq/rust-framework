@@ -12,6 +12,23 @@ pub(crate) fn replace(folder: &Path, name: &str, content: &[u8]) -> io::Result<(
     write(folder, name, |file| file.write_all(content))
 }
 
+/// Replaces several files. A full disk leaves them all as they were, since the last one is written before the first one
+/// is renamed; a crash between two names does not.
+pub(crate) fn replace_all(folder: &Path, files: impl IntoIterator<Item = (String, Vec<u8>)>) -> io::Result<()> {
+    let written: Vec<(String, NamedTempFile)> =
+        files.into_iter().map(|(name, content)| apart(folder, name, &content)).collect::<io::Result<_>>()?;
+
+    for (name, file) in written {
+        file.persist(folder.join(name))?;
+    }
+
+    Ok(())
+}
+
+fn apart(folder: &Path, name: String, content: &[u8]) -> io::Result<(String, NamedTempFile)> {
+    Ok((name, written(folder, |file| file.write_all(content))?))
+}
+
 /// Writes the content as [`replace`] does, unless the file exists: of the calls made at once, by any process, one gets
 /// `true`.
 pub(crate) fn add(folder: &Path, name: &str, content: &[u8]) -> io::Result<bool> {
@@ -56,9 +73,18 @@ pub(crate) fn try_write(folder: &Path) -> io::Result<()> {
 /// Waits until no other holder has the lock of this name, in this process or another, and holds it until the file is
 /// dropped.
 pub(crate) fn lock(folder: &Path, name: &str) -> io::Result<File> {
+    locked(folder, name, File::lock)
+}
+
+/// Waits until nobody has the lock of this name for itself, and holds it with the others who share it.
+pub(crate) fn share(folder: &Path, name: &str) -> io::Result<File> {
+    locked(folder, name, File::lock_shared)
+}
+
+fn locked(folder: &Path, name: &str, lock: fn(&File) -> io::Result<()>) -> io::Result<File> {
     create(folder)?;
     let file = File::create(folder.join(name))?;
-    file.lock()?;
+    lock(&file)?;
 
     Ok(file)
 }

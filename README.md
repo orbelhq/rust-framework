@@ -105,6 +105,7 @@ its `Precondition` to `Table::update_if` answers `412` when the client changes a
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
 | MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP |
 | Tables | `Table<T>` keeps a model in `storage/data`, a JSON file for each table: `find`, `create`, `update`, `delete`, and `select()` with filters, ranges, a sort, pages, `take` and `count`; `Model::UNIQUE` for the values that no two models share |
+| Transactions | `storage.begin()` gives a `Transaction`, whose tables change together: `commit` stores everything, an error or a drop nothing |
 | Documentation | In debug, `GET /docs` shows the routes and tries them, from `GET /openapi.json` |
 | Compression | JSON and texts of 1 KB or more in gzip, with an `ETag` of their own |
 | Versions | `App::deprecate` announces the end of one: headers `Deprecation` and `Sunset` |
