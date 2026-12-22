@@ -66,7 +66,7 @@ its `Precondition` to `Table::update_if` answers `412` when the client changes a
 | Middlewares | Any layer of tower, your own with `axum::middleware::from_fn`, `cors`, and `Throttle` with the client behind `TRUSTED_PROXIES` |
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
 | MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP |
-| Tables | `Table<T>` keeps a model in `storage/data`, a JSON file for each table: `find`, `create`, `update`, `delete`, and `select()` with filters, a sort and pages |
+| Tables | `Table<T>` keeps a model in `storage/data`, a JSON file for each table: `find`, `create`, `update`, `delete`, and `select()` with filters, ranges, a sort, pages, `take` and `count`; `Model::UNIQUE` for the values that no two models share |
 | Documentation | In debug, `GET /docs` shows the routes and tries them, from `GET /openapi.json` |
 | Compression | JSON and texts of 1 KB or more in gzip, with an `ETag` of their own |
 | Versions | `App::deprecate` announces the end of one: headers `Deprecation` and `Sunset` |
@@ -74,7 +74,7 @@ its `Precondition` to `Table::update_if` answers `412` when the client changes a
 | Sessions | `Sessions` starts, rotates and ends them, one or all those of an account, stored as hashes; `.require_session()` after a route, whose handler takes `Session<T>`; a cookie with a CSRF token for browsers (`SESSION_COOKIE=true`); several servers share them with `Config::session_store`, any store of [tower-sessions](https://docs.rs/tower-sessions), such as Redis |
 | Database | `STORAGE_DRIVER=database` moves the tables to the SQLite, PostgreSQL or MySQL of `DATABASE_URL`, with the same code; migrations and your own queries with sqlx |
 | Log | `tracing::info!(id, "user created")` in your code: every line of a request carries its id, method and path; an error of 500 or more is logged with its causes, each request at `LOG_LEVEL=debug` |
-| Server | HTTP/1.1 on Tokio and Hyper, timeouts, a graceful stop on `SIGTERM`, `GET /health` |
+| Server | HTTP/1.1 on Tokio and Hyper, timeouts, a graceful stop on `SIGTERM`, `GET /health`, and `GET /ready` with `App::ready` |
 | Commands | The crate `orbel-console` gives a project its `orbel` command: `routes`, `openapi`, `migrate`, `migrate status`, `make migration`, `make resource`, `make api`, `version new`, `version deprecate`, `ai install`, `mcp`, `db seed`, `cache clear`, `cache prune`, each with `--json` |
 | Tests | `orbel::testing::Client`: requests without a server |
 

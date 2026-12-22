@@ -1,6 +1,7 @@
 //! The tables of the application, kept in a database.
 
 use std::error::Error;
+use std::ops::Bound::{Excluded, Unbounded};
 use std::path::Path;
 use std::time::Duration;
 
@@ -81,6 +82,7 @@ async fn apply(storage: &Storage) -> Test {
 
 /// Three books in a new table.
 async fn library(storage: &Storage, folder: &str) -> Result<Table<Book>, Box<dyn Error>> {
+    storage.ping().await?;
     migrate(storage, folder).await?;
     let books = Table::new(storage);
 
@@ -94,6 +96,7 @@ async fn library(storage: &Storage, folder: &str) -> Result<Table<Book>, Box<dyn
 /// What the service of an application does with its table, the same on every database.
 async fn use_table(books: &Table<Book>) -> Test {
     read_page(books).await?;
+    read_ranges(books).await?;
     change_models(books).await?;
     refuse_twice(books).await?;
     change_if_seen(books).await?;
@@ -105,6 +108,20 @@ async fn read_page(books: &Table<Book>) -> Test {
     let expected = json!({ "data": [1, 3], "meta": { "page": 1, "per_page": 2, "total": 3, "last_page": 2 } });
     assert_eq!(serde_json::to_value(page.map(|book| book.id))?, expected);
 
+    Ok(())
+}
+
+/// The filters keep the same books on every database, and in the JSON files.
+async fn read_ranges(books: &Table<Book>) -> Test {
+    let next = books.select().filter_range("id", (Excluded(1), Unbounded)).take(1).await?;
+    assert_eq!(next.into_iter().map(|book| book.id).collect::<Vec<_>>(), [2]);
+
+    let moment = datetime!(2026-12-22 09:30 +01:00);
+    assert_eq!(books.select().filter_range("added", moment..=moment).count().await?, 3);
+    assert_eq!(books.select().filter_range("added", moment - Duration::from_secs(1)..moment).count().await?, 0);
+    // A book without a number of pages is in no range of them.
+    assert_eq!(books.select().filter_range("pages", ..=400_i64).count().await?, 1);
+    assert_eq!(books.select().filter("pages", Some(None::<i64>)).count().await?, 0);
     Ok(())
 }
 
@@ -204,7 +221,13 @@ async fn keeps_the_models_in_a_server() -> Test {
 async fn keeps_the_models_in_files_by_default() -> Test {
     let folder = tempfile::tempdir()?;
     let config = Config { storage_path: folder.path().into(), ..Config::default() };
-    Table::new(&Storage::open(&config).await?).create(book("Emma", None)).await?;
+    let books = Table::new(&Storage::open(&config).await?);
+
+    for (title, pages) in [("Emma", Some(400)), ("Dune", Some(612)), ("Emma", None)] {
+        books.create(book(title, pages)).await?;
+    }
+
+    read_ranges(&books).await?;
 
     assert!(folder.path().join("books.json").exists());
     Ok(())

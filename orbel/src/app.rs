@@ -7,6 +7,7 @@ use axum::extract::{Request, State};
 use axum::middleware::{from_fn, map_request, map_response};
 use axum::response::IntoResponse;
 use axum::routing::{self, Route};
+use http::StatusCode;
 use http::header::CACHE_CONTROL;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -26,10 +27,11 @@ use crate::mcp::Toolbox;
 use crate::middleware::{Hosts, own_hosts_only};
 use crate::openapi::document;
 use crate::outgoing::{finished, panicked};
-use crate::problem::with_shown_cause;
+use crate::problem::{Problem, with_shown_cause};
 use crate::reply::{Resource, json};
 use crate::router::{Paths, RouteError, Router, refuse_method};
 use crate::session::SessionGuard;
+use crate::storage::Storage;
 use crate::version::versioned;
 
 /// A step that puts something around the routes of an API.
@@ -52,9 +54,11 @@ pub struct App {
     router: Router,
     layers: Vec<Around>,
     deprecations: Vec<Deprecation>,
+    /// What must answer for the API to be ready.
+    storage: Option<Storage>,
 }
 
-/// The body of `GET /health`.
+/// The body of `GET /health` and `GET /ready`.
 #[derive(Serialize, JsonSchema)]
 struct Health {
     status: &'static str,
@@ -64,7 +68,19 @@ impl App {
     /// An API without routes, but `GET /health`.
     #[must_use]
     pub const fn new(config: Config) -> Self {
-        Self { config, router: Router::new(), layers: Vec::new(), deprecations: Vec::new() }
+        Self { config, router: Router::new(), layers: Vec::new(), deprecations: Vec::new(), storage: None }
+    }
+
+    /// Answers `GET /ready` too, before the middlewares: `200` when the storage answers, `503` when its database is
+    /// down.
+    ///
+    /// A load balancer sends requests to the instance only while it is ready. `GET /health` never looks at the
+    /// database: an orchestrator that restarts the API on a failure would restart it in vain. Each call takes a
+    /// connection, and no `Throttle` counts it: let the proxy keep the path for the probes.
+    #[must_use]
+    pub fn ready(mut self, storage: &Storage) -> Self {
+        self.storage = Some(storage.clone());
+        self
     }
 
     /// Runs a middleware of tower, or one of [`axum::middleware::from_fn`], around every request, those that no route
@@ -118,7 +134,7 @@ impl App {
         let toolbox = Toolbox::new(&openapi, shown.routes())?;
         let tools = toolbox.into_router(app.around(shown.clone().into_axum()?).layer(Extension(Arc::clone(&inputs))));
         let routes = app.around(shown.merge(tools).into_axum()?).layer(Extension(inputs));
-        let service = finished(served(routes, &app.config));
+        let service = finished(served(routes, &app.config, app.storage));
 
         Ok(Api { service, config: Arc::new(app.config), openapi })
     }
@@ -149,9 +165,9 @@ async fn show_cause(response: axum::response::Response) -> axum::response::Respo
     with_shown_cause(response)
 }
 
-/// The routes, with `GET /health` before the middlewares and the check of the host, for a load balancer that calls the
-/// API by its address.
-fn served(routes: axum::Router, config: &Config) -> axum::Router {
+/// The routes, with `GET /health` and `GET /ready` before the middlewares and the check of the host: a load balancer
+/// calls the API by its address.
+fn served(routes: axum::Router, config: &Config, storage: Option<Storage>) -> axum::Router {
     let trusted = config.trusted_proxies.clone();
     let versions = ServiceBuilder::new()
         .map_request(move |request| identified(request, &trusted))
@@ -161,12 +177,25 @@ fn served(routes: axum::Router, config: &Config) -> axum::Router {
 
     axum::Router::new()
         .route("/health", routing::get(health))
+        .merge(storage.map(readiness).unwrap_or_default())
         .method_not_allowed_fallback(refuse_method)
         .fallback_service(versions)
 }
 
+/// The route `GET /ready` of an API that needs this storage.
+fn readiness(storage: Storage) -> axum::Router {
+    axum::Router::new().route("/ready", routing::get(ready)).with_state(storage)
+}
+
 async fn health() -> impl IntoResponse {
     ([(CACHE_CONTROL, "no-store")], Resource(Health { status: "ok" }))
+}
+
+async fn ready(State(storage): State<Storage>) -> Result<impl IntoResponse, Problem> {
+    let down = |error| Problem::new(StatusCode::SERVICE_UNAVAILABLE, "The database does not answer.").with_cause(error);
+    storage.ping().await.map_err(down)?;
+
+    Ok(health().await)
 }
 
 /// The routes of the document and of its page in debug, which the document does not show.
