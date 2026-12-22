@@ -37,6 +37,7 @@ percent-encoding = "2.3.2"
 pluralizer = "0.6.0"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 quote = "1.0.47"
+regex = "1.13.2"
 schemars = "1.2.3"
 sea-query = { version = "1.0.2", default-features = false, features = [
     "backend-mysql", "backend-postgres", "backend-sqlite", "thread-safe", "with-json", "with-time",

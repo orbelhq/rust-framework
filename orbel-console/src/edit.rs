@@ -39,7 +39,7 @@ fn place(node: &impl Spanned) -> Range<usize> {
     node.span().byte_range()
 }
 
-fn inserted(code: &str, place: usize, addition: &str) -> String {
+pub(crate) fn inserted(code: &str, place: usize, addition: &str) -> String {
     let (before, after) = code.split_at(place);
 
     [before, addition, after].concat()
