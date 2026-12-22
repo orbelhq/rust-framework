@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `Throttle::shared` counts the requests in a `RateCounter` of your own, on a store that several servers share such as
+  Redis, so that a limit holds for all of them. A counter that fails answers `500`. Without `shared`,
+  each process still counts in its memory.
+
 ## [0.1.0-alpha.2] - 2026-12-22
 
 ### Added
