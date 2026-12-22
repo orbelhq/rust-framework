@@ -112,6 +112,10 @@ pub(crate) enum Make {
     /// Create a domain with its routes: `make resource Product name:string price:float`.
     Resource(Box<Resource>),
     /// Create the domain of each `POST /v1/products` of an `OpenAPI` document, with the rules of its body.
+    ///
+    /// A domain has five operations: list, create, show, change and delete. The command names the other operations of
+    /// the document, whose routes are to write by hand, and those of the domains that the document does not have. It
+    /// reads the JSON body of the `POST`; it does not read the parameters, the answers, nor the security.
     Api {
         /// The document, in JSON.
         #[arg(default_value = "openapi.json")]
@@ -150,7 +154,7 @@ fn day(text: &str) -> Result<Date, Parse> {
     Date::parse(text, format_description!("[year]-[month]-[day]"))
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 pub(crate) struct Resource {
     /// The model, such as `Product` or `ProductLine`.
     #[arg(value_name = "MODEL")]

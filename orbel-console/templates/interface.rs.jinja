@@ -15,50 +15,52 @@ pub(crate) struct {{ names.model }}Response {
 {%- endfor %}
 }
 
-pub(crate) async fn list(State({{ names.module }}): State<{{ names.models }}>, paging: Paging) -> Result<Page<{{ names.model }}Response>> {
-    Ok({{ names.module }}.list(paging).await?.map({{ names.model }}Response::from))
+pub(crate) async fn list(State(service): State<{{ names.models }}>, paging: Paging) -> Result<Page<{{ names.model }}Response>> {
+    Ok(service.list(paging).await?.map({{ names.model }}Response::from))
 }
 
-pub(crate) async fn show(State({{ names.module }}): State<{{ names.models }}>, Path(id): Path<i64>) -> Result<Resource<{{ names.model }}Response>> {
-    Ok(Resource(shown(id, {{ names.module }}.find(id).await?)?))
+pub(crate) async fn show(State(service): State<{{ names.models }}>, Path(id): Path<i64>) -> Result<Resource<{{ names.model }}Response>> {
+    Ok(Resource(shown(id, service.find(id).await?)?))
 }
 
 pub(crate) async fn create(
-    State({{ names.module }}): State<{{ names.models }}>,
+    State(service): State<{{ names.models }}>,
     target: Target,
     Json(input): Json<Create{{ names.model }}>,
 ) -> Result<Created<{{ names.model }}Response>> {
-    let {{ names.variable }} = {{ names.module }}.create(input).await?;
+    let created = service.create(input).await?;
 
-    Ok(Created::new(target.member({{ names.variable }}.id), {{ names.variable }}.into()))
+    Ok(Created::new(target.member(created.id), created.into()))
 }
 
-/// Changes the fields sent, unless `If-Match` names another version than the current one.
+/// Changes the fields sent, unless `If-Match` names another version than the stored one.
 pub(crate) async fn update(
-    State({{ names.module }}): State<{{ names.models }}>,
+    State(service): State<{{ names.models }}>,
     Path(id): Path<i64>,
     precondition: Precondition,
     Json(input): Json<Update{{ names.model }}>,
 ) -> Result<Resource<{{ names.model }}Response>> {
-    precondition.check(&shown(id, {{ names.module }}.find(id).await?)?)?;
-
-    Ok(Resource(shown(id, {{ names.module }}.update(id, input).await?)?))
+    Ok(Resource(shown(id, service.update(id, input, unchanged(precondition)).await?)?))
 }
 
 pub(crate) async fn delete(
-    State({{ names.module }}): State<{{ names.models }}>,
+    State(service): State<{{ names.models }}>,
     Path(id): Path<i64>,
     precondition: Precondition,
 ) -> Result<NoContent> {
-    precondition.check(&shown(id, {{ names.module }}.find(id).await?)?)?;
-    let existed = {{ names.module }}.delete(id).await?;
+    let existed = service.delete(id, unchanged(precondition)).await?;
 
     if existed { Ok(NoContent) } else { Err(missing(id)) }
 }
 
+/// Refuses the stored {{ names.singular }} when `If-Match` names another version, as the API shows it.
+fn unchanged(precondition: Precondition) -> impl FnOnce(&{{ names.model }}) -> Result<()> {
+    move |stored| precondition.check(&{{ names.model }}Response::from(stored.clone()))
+}
+
 /// The {{ names.singular }} as the API shows it, or `404` when the id has none.
-fn shown(id: i64, {{ names.variable }}: Option<{{ names.model }}>) -> Result<{{ names.model }}Response> {
-    {{ names.variable }}.map(Into::into).ok_or_else(|| missing(id))
+fn shown(id: i64, stored: Option<{{ names.model }}>) -> Result<{{ names.model }}Response> {
+    stored.map(Into::into).ok_or_else(|| missing(id))
 }
 
 fn missing(id: i64) -> Problem {
@@ -66,11 +68,11 @@ fn missing(id: i64) -> Problem {
 }
 
 impl From<{{ names.model }}> for {{ names.model }}Response {
-    fn from({{ names.variable }}: {{ names.model }}) -> Self {
+    fn from(stored: {{ names.model }}) -> Self {
         Self {
-            id: {{ names.variable }}.id,
+            id: stored.id,
 {%- for field in fields %}
-            {{ field.ident }}: {{ names.variable }}.{{ field.ident }},
+            {{ field.ident }}: stored.{{ field.ident }},
 {%- endfor %}
         }
     }

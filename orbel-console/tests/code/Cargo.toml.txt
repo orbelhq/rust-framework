@@ -1,7 +1,10 @@
 [package]
 name = "my-api"
+description = "An API"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+publish = false
 
 [dependencies]
 orbel = { path = "CORE" }
@@ -14,4 +17,8 @@ sqlx = { version = "0.9.1", default-features = false, features = ["macros"] }
 tempfile = "3.27.0"
 tokio = { version = "1.55.0", features = ["macros", "rt"] }
 
+[lints]
+workspace = true
+
 [workspace]
+

@@ -28,22 +28,27 @@ async fn adds_each_domain_to_the_version() -> Test {
     let project = project()?;
     make(&project, &["Category", "name:string"]).await?;
     make(&project, &["Address", "lines:array"]).await?;
-    let version: String = read(&project, "src/routes/v1.rs")?.split_whitespace().collect();
-    let written = [
-        "useorbel::{Router,Storage};usecrate::addresses;usecrate::categories;pub(super)fnroutes(",
-        ".merge(categories(storage)).merge(addresses(storage))}",
-        "fncategories(storage:&Storage)->Router{Router::new()",
-    ];
+    let version = read(&project, "src/routes/v1.rs")?;
 
     assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod categories;\nmod routes;\n"));
-    assert!(written.iter().all(|code| version.contains(code)), "{version}");
+    assert!(version.contains("= &[crate::categories::routes, crate::addresses::routes];\n"), "{version}");
     Ok(())
 }
 
 #[tokio::test]
 async fn refuses_a_name_that_the_code_cannot_carry() -> Test {
     let project = project()?;
-    let models = ["product", "Page", "OrderItem", "Equipment", "Crate", "AModelWhoseNameIsLongerThanTheLimit"];
+    let models = [
+        "product",
+        "Page",
+        "OrderItem",
+        "Equipment",
+        "Self",
+        "Send",
+        "Datum",
+        "Migration",
+        "AModelWhoseNameIsLongerThanTheLimit",
+    ];
     let fields = ["name", "name:text", "Name:string", "id:int", "data:string", "self:string"];
     let lines = models.map(|model| [model, "name:string"]).into_iter().chain(fields.map(|field| ["Product", field]));
 
@@ -67,6 +72,16 @@ async fn never_writes_over_a_file() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn refuses_more_fields_than_a_function_can_hold() -> Test {
+    let fields: Vec<String> = ('a'..='q').map(|letter| format!("{letter}_size:int")).collect();
+    let line = [vec!["Price"], fields.iter().map(String::as_str).collect()].concat();
+    let refused = make(&project()?, &line).await?;
+
+    assert_eq!(refused.errors, "16 fields at most: put the others in a domain of their own.\n");
+    Ok(())
+}
+
 /// What the command says, and writes, when a file of the project holds this instead.
 async fn made_with(path: &str, code: &str) -> Result<(String, bool), Box<dyn Error>> {
     let project = project()?;
@@ -79,13 +94,13 @@ async fn made_with(path: &str, code: &str) -> Result<(String, bool), Box<dyn Err
 #[tokio::test]
 async fn writes_nothing_in_a_project_laid_out_otherwise() -> Test {
     let unnamed = made_with("Cargo.toml", "[package]\n").await?;
-    let empty = made_with("src/routes/v1.rs", "const ROUTES: u8 = 1;\n\nfn routes() {}\n").await?;
+    let empty = made_with("src/routes/v1.rs", "const ROUTES: &[u8] = &[];\n\nfn routes() {}\n").await?;
     let folder = tempfile::tempdir()?;
     let nothing = make(&folder, &["Product", "name:string"]).await?;
 
     assert_eq!(unnamed, (String::from("Cargo.toml names no package.\n"), false));
-    assert_eq!(empty, (String::from("No function `routes` that ends with its router.\n"), false));
-    assert!(nothing.errors.starts_with("Cargo.toml: "));
+    assert_eq!(empty, (String::from("No constant `DOMAINS` that lists the routes of the domains.\n"), false));
+    assert_eq!(nothing.errors, "No src/routes/v1.rs: there is no version to start from.\n");
     Ok(())
 }
 

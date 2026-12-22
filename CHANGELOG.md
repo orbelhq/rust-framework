@@ -59,14 +59,26 @@ All notable changes to this project are documented in this file. The format foll
   ignored, and the OpenAPI document no longer shows it. A field that takes `null` is a `Patch<T>`.
 - The log line of an error of 500 or more gives every cause behind it, the closest first, where it gave one:
   `cause="price not read: No such file or directory (os error 2)"`. Its detail is a field of its own.
+- `orbel make resource` and `make api` write the `If-Match` check into the change of the table, so that two clients never
+  undo each other.
 - `orbel make resource` and `make api` write a domain as a façade and four layers, `interface`, `application`, `domain`
-  and `infrastructure`, and its routes as a function of the file of the version, `src/routes/v1.rs`, no longer as a file
-  of their own.
+  and `infrastructure`. Its routes are the function `routes` of its façade, no longer a file of their own.
+- `orbel make resource` adds the domain to the last version of the API, no longer to the first one.
+- **Breaking:** the file of a version, `src/routes/v1.rs`, is the list of its domains, the constant `DOMAINS`, to which
+  `orbel make resource` and `make api` add one line. A version has as many domains as the project needs, and
+  `orbel version new` copies that list alone.
 - `orbel-check` holds the four layers of a domain to their order: `domain` names no other layer, `infrastructure` neither
   `application` nor `interface`, `interface` not `infrastructure`, and only `interface` names HTTP.
 
 ### Fixed
 
+- `orbel make resource` and `make api` no longer write code that the project refuses: for a model such as `Shelf` or
+  `Send`, for a long name, for a first field that is a `float`, for a large number or a long list of a document. They refuse
+  more than 16 fields and a field of more than 27 letters, over the limits of a function and of a line.
+- `orbel make api` names the operations of the document that it leaves out, and those that it adds. It tries the `example`,
+  `examples` and `default` of a field, so that a `pattern` no longer refuses the whole domain.
+- `cargo xtask` ignores the flags of rustc, of rustdoc and of clippy that the shell sets, which could silence a lint: a
+  path for the linker belongs in the configuration of cargo. It works in a git worktree.
 - A line break in the message of an error, such as a value that a client sent, no longer starts a line of its own in the
   log.
 - `LOG_LEVEL=debug` writes one line for each request, no longer followed by `end of stream`.

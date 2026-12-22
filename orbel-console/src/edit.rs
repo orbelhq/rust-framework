@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use syn::spanned::Spanned;
-use syn::{Expr, File, Item, ItemFn, Stmt, UseTree};
+use syn::{Expr, ExprArray, ExprReference, File, Item, ItemConst};
 
 use crate::output::Failure;
 
@@ -13,49 +13,29 @@ pub(crate) fn declared(code: &str, module: &str) -> Result<String, Failure> {
     Ok(inserted(code, first, &format!("mod {module};\n")))
 }
 
-/// The code that uses one more module of the crate, with the others or in a group before its first item: `cargo fmt`
-/// sorts them.
-pub(crate) fn imported(code: &str, module: &str) -> Result<String, Failure> {
+/// The code of a version with the routes of one more domain, at the end of its list.
+pub(crate) fn served(code: &str, module: &str) -> Result<String, Failure> {
     let file: File = syn::parse_str(code)?;
-    let group = file.items.iter().find(|declaration| is_own(declaration));
-    let end = if group.is_some() { "\n" } else { "\n\n" };
-    let place = group.or_else(|| after_uses(&file)).map_or(code.len(), |next| place(next).start);
+    let list = file.items.iter().find_map(domains);
+    let list = list.ok_or_else(|| Failure::new("No constant `DOMAINS` that lists the routes of the domains."))?;
+    let comma = if list.elems.empty_or_trailing() { "" } else { "," };
 
-    Ok(inserted(code, place, &format!("use crate::{module};{end}")))
+    Ok(inserted(code, place(list).end - 1, &format!("{comma}crate::{module}::routes,")))
 }
 
-/// The first declaration after those that name what the file uses.
-fn after_uses(file: &File) -> Option<&Item> {
-    file.items.iter().find(|declaration| !matches!(declaration, Item::Use(_)))
+/// The list of the constant `DOMAINS`.
+fn domains(declaration: &Item) -> Option<&ExprArray> {
+    let Item::Const(ItemConst { ident, expr, .. }) = declaration else { return None };
+
+    if ident == "DOMAINS" { referred(expr) } else { None }
 }
 
-/// Whether the declaration uses a module of the crate.
-fn is_own(declaration: &Item) -> bool {
-    let Item::Use(declaration) = declaration else { return false };
+/// The list in `&[...]`.
+fn referred(code: &Expr) -> Option<&ExprArray> {
+    let Expr::Reference(ExprReference { expr, .. }) = code else { return None };
+    let Expr::Array(list) = expr.as_ref() else { return None };
 
-    matches!(&declaration.tree, UseTree::Path(path) if path.ident == "crate")
-}
-
-/// The code of a version whose function `routes` also gives the routes of the addition.
-pub(crate) fn merged(code: &str, addition: &str) -> Result<String, Failure> {
-    let file: File = syn::parse_str(code)?;
-    let router = file.items.iter().find_map(routes_of).and_then(answer);
-    let router = router.ok_or_else(|| Failure::new("No function `routes` that ends with its router."))?;
-
-    Ok(inserted(code, place(router).end, &format!("\n.merge({addition})")))
-}
-
-fn routes_of(declaration: &Item) -> Option<&ItemFn> {
-    let Item::Fn(function) = declaration else { return None };
-
-    (function.sig.ident == "routes").then_some(function)
-}
-
-/// The expression whose value the function gives back.
-fn answer(function: &ItemFn) -> Option<&Expr> {
-    let Some(Stmt::Expr(answer, None)) = function.block.stmts.last() else { return None };
-
-    Some(answer)
+    Some(list)
 }
 
 fn place(node: &impl Spanned) -> Range<usize> {

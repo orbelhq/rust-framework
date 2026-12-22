@@ -1,7 +1,8 @@
 use std::fmt;
 use std::path::Path;
-use std::process::{Command, ExitCode, ExitStatus};
+use std::process::{ExitCode, ExitStatus};
 
+use crate::command::command;
 use crate::files;
 use crate::strict;
 
@@ -74,12 +75,9 @@ impl Step {
     fn passes(&self, root: &Path) -> bool {
         match self {
             Self::Strict => strict::passes(root),
-            Self::Run(program, arguments) => Command::new(program)
-                .args(*arguments)
-                .current_dir(root)
-                .status()
-                .as_ref()
-                .is_ok_and(ExitStatus::success),
+            Self::Run(program, arguments) => {
+                command(program, root).args(*arguments).status().as_ref().is_ok_and(ExitStatus::success)
+            }
         }
     }
 }

@@ -26,8 +26,10 @@ impl Model for {{ names.model }} {
     }
 }
 
-/// The table of the {{ names.many }}: `storage/data/{{ names.module }}.json`, or the SQL table `{{ names.module }}` with
-/// `STORAGE_DRIVER=database`.
+/// The table of the {{ names.many }}.
+///
+/// It is the file `storage/data/{{ names.module }}.json`, or the SQL table of this name
+/// with `STORAGE_DRIVER=database`.
 pub(super) fn table(storage: &Storage) -> Table<{{ names.model }}> {
     Table::new(storage)
 }

@@ -9,6 +9,9 @@ use crate::names::identifier;
 use crate::samples::samples;
 use crate::schema::{Shape, shape};
 
+/// A line of the code of a domain holds the name three times: a longer one would be cut in several lines.
+const LONGEST: usize = 27;
+
 /// A field of a model, written `price:float` in a command.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Field {
@@ -69,7 +72,7 @@ impl FromStr for Field {
 
 fn check(name: &str) -> Result<(), String> {
     if !is_written(name) {
-        return Err(String::from("write its name as price or in_stock, in 32 letters at most"));
+        return Err(format!("write its name as price or in_stock, in {LONGEST} letters at most"));
     }
 
     if is_refused(name) {
@@ -84,5 +87,5 @@ fn is_refused(name: &str) -> bool {
 }
 
 fn is_written(name: &str) -> bool {
-    name.is_ascii() && name.len() <= 32 && name.to_snake_case() == name
+    name.is_ascii() && name.len() <= LONGEST && name.to_snake_case() == name
 }

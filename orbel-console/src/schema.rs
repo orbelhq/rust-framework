@@ -1,6 +1,7 @@
-use proc_macro2::TokenStream;
 use serde::Serialize;
 use serde_json::{Map, Value};
+
+use crate::literal::literal;
 
 /// What a JSON Schema says that is no rule, or that the type of the field or an attribute with a name says already.
 const SAID: [&str; 17] = [
@@ -47,7 +48,7 @@ pub(crate) fn shape(schema: &Value) -> Result<Shape, String> {
         nullable,
         json: ["array", "object"].contains(&kind),
         copy: ["integer", "number", "boolean"].contains(&kind),
-        rules: rules(&members, kind)?,
+        rules: rules(&members, kind),
     })
 }
 
@@ -90,7 +91,7 @@ fn element(schema: &Value) -> Result<String, String> {
     Ok(if nullable { format!("Vec<Option<{rust}>>") } else { format!("Vec<{rust}>") })
 }
 
-fn rules(members: &Map<String, Value>, kind: &str) -> Result<Vec<String>, String> {
+fn rules(members: &Map<String, Value>, kind: &str) -> Vec<String> {
     let bounds = [
         bound(members, "length", ["minLength", "maxLength"]),
         bound(members, "length", ["minItems", "maxItems"]),
@@ -98,15 +99,14 @@ fn rules(members: &Map<String, Value>, kind: &str) -> Result<Vec<String>, String
     ];
     let others = members.iter().filter(|(name, _)| !SAID.contains(&name.as_str()) && !name.starts_with("x-"));
     let others = others.filter(|(name, value)| !is_in_type(name, value, kind));
-    let others = others.map(|(name, value)| rule(name, value)).collect::<Result<Vec<_>, _>>()?;
 
-    Ok(bounds.into_iter().flatten().chain(others).collect())
+    bounds.into_iter().flatten().chain(others.map(|(name, value)| rule(name, value))).collect()
 }
 
 /// `length(min = 1, max = 80)`, `None` when the schema sets neither.
 fn bound(members: &Map<String, Value>, rule: &str, [min, max]: [&str; 2]) -> Option<String> {
     let bounds = [("min", min), ("max", max)];
-    let set = bounds.into_iter().filter_map(|(side, name)| Some(format!("{side} = {}", members.get(name)?)));
+    let set = bounds.into_iter().filter_map(|(side, name)| Some(format!("{side} = {}", literal(members.get(name)?))));
     let set: Vec<String> = set.collect();
 
     (!set.is_empty()).then(|| format!("{rule}({})", set.join(", ")))
@@ -127,14 +127,11 @@ fn is_plain(schema: &Value) -> bool {
 }
 
 /// The attribute of any other rule: `extend` writes it in the schema as it is.
-fn rule(name: &str, value: &Value) -> Result<String, String> {
-    let code = value.to_string();
-    // A control character is written in JSON in a way that Rust does not read.
-    syn::parse_str::<TokenStream>(&code).map_err(|_| format!("its `{name}` cannot be written in Rust"))?;
-
-    Ok(match (name, code.as_str()) {
-        ("format", "\"email\"") => String::from("email"),
-        ("format", "\"uri\"") => String::from("url"),
-        _ => format!("extend({name:?} = {code})"),
-    })
+fn rule(name: &str, value: &Value) -> String {
+    match (name, value.as_str()) {
+        ("format", Some("email")) => String::from("email"),
+        ("format", Some("uri")) => String::from("url"),
+        // The lines of a long value are in an attribute of a field.
+        _ => format!("extend({name:?} = {})", literal(value).replace('\n', "\n    ")),
+    }
 }

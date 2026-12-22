@@ -1,4 +1,6 @@
-//! The façade of the {{ names.many }}: the routes and the other domains use what it exports, and nothing else.
+//! The façade of the {{ names.many }}.
+//!
+//! The routes and the other domains use what it exports, and nothing else.
 //!
 //! `interface` holds the handlers of their routes, `application` their use cases, `domain` their model and
 //! `infrastructure` their table.
@@ -8,12 +10,30 @@ mod domain;
 mod infrastructure;
 mod interface;
 
-use orbel::Storage;
+use orbel::{Router, Storage};
 
 pub(crate) use application::{{ names.models }};
-pub(crate) use interface::{create, delete, list, show, update};
 
 /// The use cases of the {{ names.many }} kept in this storage.
 pub(crate) fn service(storage: &Storage) -> {{ names.models }} {
     {{ names.models }}::new(infrastructure::table(storage))
+}
+
+/// The routes of the {{ names.many }}.
+///
+/// They are open to anyone: before you put the API online, protect those that change something with
+/// `.require_session()`.
+pub(crate) fn routes(storage: &Storage) -> Router {
+    Router::new()
+        .get("/{{ names.path }}", interface::list)
+        .summary("List the {{ names.many }}")
+        .post("/{{ names.path }}", interface::create)
+        .summary("Create {{ names.one }}")
+        .get("/{{ names.path }}/{id}", interface::show)
+        .summary("Show {{ names.one }}")
+        .patch("/{{ names.path }}/{id}", interface::update)
+        .summary("Change {{ names.one }}")
+        .delete("/{{ names.path }}/{id}", interface::delete)
+        .summary("Delete {{ names.one }}")
+        .with_state(service(storage))
 }

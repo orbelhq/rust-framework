@@ -1,20 +1,35 @@
 use std::fs;
 use std::path::Path;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::command::Resource;
 use crate::document::{Collection, collections, resource};
+use crate::operations::{missing, operations, served};
 use crate::output::{Failure, Output};
+use crate::project::{format, read};
 use crate::resource::create;
+use crate::version::path;
 
 /// What became of the collections of a document, by their path.
-#[derive(Default)]
+#[derive(Default, Serialize)]
 struct Made {
     created: Vec<String>,
     /// Those whose domain exists, left as they are.
     skipped: Vec<String>,
     /// Those that no code can hold, and why.
-    refused: Vec<(String, String)>,
+    refused: Vec<Refusal>,
+    /// The operations of the document that no domain has: their routes are to write by hand.
+    missing: Vec<String>,
+    /// The operations of the created domains that the document does not have.
+    added: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Refusal {
+    path: String,
+    reason: String,
 }
 
 /// Writes the domain of each collection of an `OpenAPI` document that the project does not have yet.
@@ -30,8 +45,9 @@ pub(crate) fn make(document: &Path, folder: &Path) -> Result<Output, Failure> {
     let made = collections(&document)
         .iter()
         .fold(Made::default(), |made, collection| made.with(collection, domain(&document, collection, folder)));
+    format(folder)?;
 
-    Ok(made.report())
+    Ok(made.compared(&operations(&document)).report())
 }
 
 /// Whether the domain was written: it is not when it exists.
@@ -39,10 +55,18 @@ fn domain(document: &Value, of: &Collection<'_>, folder: &Path) -> Result<bool, 
     let resource = resource(document, of, folder)?;
 
     if folder.join(format!("src/{}.rs", resource.names.module)).exists() {
-        return Ok(false);
+        return kept(&resource);
     }
 
     create(&resource).map(|_| true).map_err(|failure| failure.to_string())
+}
+
+/// Leaves a domain that exists, and refuses one that the version of the document does not serve.
+fn kept(Resource { names, version, folder, .. }: &Resource) -> Result<bool, String> {
+    let (routes, file) = (format!("crate::{}::routes", names.module), path(*version));
+    let code = read(folder, &file).map_err(|failure| failure.to_string())?;
+
+    if code.contains(&routes) { Ok(false) } else { Err(format!("the domain exists: add {routes} to {file}")) }
 }
 
 impl Made {
@@ -52,20 +76,39 @@ impl Made {
         match result {
             Ok(true) => self.created.push(path),
             Ok(false) => self.skipped.push(path),
-            Err(reason) => self.refused.push((path, reason)),
+            Err(reason) => self.refused.push(Refusal { path, reason }),
         }
 
         self
     }
 
-    fn report(self) -> Output {
-        let created = if self.created.is_empty() { String::from("nothing") } else { self.created.join(", ") };
-        let skipped = self.skipped.iter().map(|path| format!("\nAlready there: {path}"));
-        let refused = self.refused.iter().map(|(path, reason)| format!("\nNot created: {path}, {reason}"));
-        let text = format!("Created: {created}") + &skipped.chain(refused).collect::<String>();
-        let refused: Vec<Value> =
-            self.refused.iter().map(|(path, reason)| json!({ "path": path, "reason": reason })).collect();
+    /// Tells what differs between the operations of the document and those of the domains.
+    fn compared(mut self, declared: &[String]) -> Self {
+        let created: Vec<String> = self.created.iter().flat_map(|path| served(path)).collect();
+        let skipped = self.skipped.iter().flat_map(|path| served(path));
+        let known: Vec<String> = created.iter().cloned().chain(skipped).collect();
+        self.missing = missing(declared, &known);
+        self.added = missing(&created, declared);
 
-        Output { json: json!({ "created": self.created, "skipped": self.skipped, "refused": refused }), text }
+        self
     }
+
+    fn report(&self) -> Output {
+        let created = if self.created.is_empty() { String::from("nothing") } else { self.created.join(", ") };
+        let refused = self.refused.iter().map(|Refusal { path, reason }| format!("{path}, {reason}"));
+        let text = [
+            vec![format!("Created: {created}")],
+            lines("Already there", &self.skipped),
+            lines("Not created", &refused.collect::<Vec<_>>()),
+            lines("To write by hand", &self.missing),
+            lines("Not in the document", &self.added),
+        ];
+
+        Output { json: json!(self), text: text.concat().join("\n") }
+    }
+}
+
+/// A line for each value, after what it is.
+fn lines(title: &str, values: &[String]) -> Vec<String> {
+    values.iter().map(|value| format!("{title}: {value}")).collect()
 }

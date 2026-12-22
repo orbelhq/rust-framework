@@ -50,7 +50,7 @@ pub(crate) fn path(version: u32) -> String {
 }
 
 /// The number of the last version that has a file.
-fn last(folder: &Path) -> Result<u32, Failure> {
+pub(crate) fn last(folder: &Path) -> Result<u32, Failure> {
     let files = fs::read_dir(folder.join("src/routes")).into_iter().flatten().flatten();
     let versions = files.filter_map(|file| number(&file.file_name()));
 
