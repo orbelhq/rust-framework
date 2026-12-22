@@ -1,0 +1,33 @@
+use orbel::{Model, Storage, Table, Values};
+
+use super::domain::{{ names.model }};
+
+impl Model for {{ names.model }} {
+    const TABLE: &'static str = "{{ names.module }}";
+
+    fn id_mut(&mut self) -> &mut i64 {
+        &mut self.id
+    }
+
+    fn values(&self) -> Values {
+        vec![
+{%- for field in fields %}
+{%- if field.json and field.optional %}
+            ("{{ field.name }}", self.{{ field.ident }}.clone().map(serde_json::Value::from).into()),
+{%- elif field.json %}
+            ("{{ field.name }}", serde_json::Value::from(self.{{ field.ident }}.clone()).into()),
+{%- elif field.copy %}
+            ("{{ field.name }}", self.{{ field.ident }}.into()),
+{%- else %}
+            ("{{ field.name }}", self.{{ field.ident }}.clone().into()),
+{%- endif %}
+{%- endfor %}
+        ]
+    }
+}
+
+/// The table of the {{ names.many }}: `storage/data/{{ names.module }}.json`, or the SQL table `{{ names.module }}` with
+/// `STORAGE_DRIVER=database`.
+pub(super) fn table(storage: &Storage) -> Table<{{ names.model }}> {
+    Table::new(storage)
+}

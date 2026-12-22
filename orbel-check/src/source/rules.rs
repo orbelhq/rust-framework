@@ -13,8 +13,6 @@ const MAX_CONSTRUCTOR_PARAMETERS: usize = 2;
 const MAX_FILE_LINES: usize = 300;
 /// Characters of a line.
 const MAX_LINE_CHARACTERS: usize = 120;
-/// Names that the application layer of a domain never uses: it knows nothing of HTTP nor of the interface layer.
-const OUTER_LAYERS: [&str; 5] = ["interface", "http", "hyper", "axum", "tower"];
 
 impl Checker<'_> {
     pub(super) fn flag(&mut self, line: usize, message: String) {
@@ -70,8 +68,8 @@ impl Checker<'_> {
     }
 
     pub(super) fn outer_layer(&mut self, ident: &Ident) {
-        if self.kind.application && OUTER_LAYERS.contains(&ident.to_string().as_str()) {
-            let message = format!("the application layer uses `{ident}`: only the interface layer knows of it");
+        if let Some(layer) = self.kind.layer.filter(|layer| layer.refuses(&ident.to_string())) {
+            let message = format!("the {} layer uses `{ident}`, which it knows nothing of", layer.name);
             self.flag(ident.span().start().line, message);
         }
     }

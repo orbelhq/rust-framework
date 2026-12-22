@@ -3,7 +3,8 @@ use orbel::{Created, Json, NoContent, Page, Paging, Path, Precondition, Problem,
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::application::{Create{{ names.model }}, {{ names.model }}, {{ names.models }}, Update{{ names.model }}};
+use super::application::{Create{{ names.model }}, {{ names.models }}, Update{{ names.model }}};
+use super::domain::{{ names.model }};
 
 /// The JSON of {{ names.one }}: the public contract of the API.
 #[derive(Debug, Serialize, JsonSchema)]
