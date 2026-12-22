@@ -75,7 +75,7 @@ pub use extract::{Form, Json, Path, Query, Target};
 pub use handler::DescribeHandler;
 pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 pub use input::Patch;
-pub use middleware::{Host, HostError, Throttle, cors};
+pub use middleware::{Host, HostError, RateCounter, Throttle, cors};
 pub use page::{Meta, Page, Paging};
 pub use problem::Problem;
 pub use reply::{Created, NoContent, Resource, Result};
