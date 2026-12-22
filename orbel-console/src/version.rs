@@ -44,7 +44,8 @@ fn next(folder: &Path, last: u32) -> Result<[Source; 2], Failure> {
     Ok([(path(last + 1), routes), (VERSIONS.to_owned(), versions)])
 }
 
-fn path(version: u32) -> String {
+/// The file of the routes of a version.
+pub(crate) fn path(version: u32) -> String {
     format!("src/routes/v{version}.rs")
 }
 

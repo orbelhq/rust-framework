@@ -1375,6 +1375,7 @@ dependencies = [
  "clap",
  "futures-util",
  "heck",
+ "jsonschema",
  "minijinja",
  "orbel",
  "orbel-check",

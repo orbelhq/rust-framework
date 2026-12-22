@@ -15,6 +15,7 @@ authors.workspace = true
 clap.workspace = true
 futures-util.workspace = true
 heck.workspace = true
+jsonschema.workspace = true
 minijinja.workspace = true
 orbel.workspace = true
 orbel-check.workspace = true

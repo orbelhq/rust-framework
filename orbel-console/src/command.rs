@@ -106,6 +106,15 @@ pub(crate) enum Make {
     },
     /// Create a domain with its routes: `make resource Product name:string price:float`.
     Resource(Box<Resource>),
+    /// Create the domain of each `POST /v1/products` of an `OpenAPI` document, with the rules of its body.
+    Api {
+        /// The document, in JSON.
+        #[arg(default_value = "openapi.json")]
+        document: PathBuf,
+        /// The folder of the project.
+        #[arg(long, default_value = ".")]
+        folder: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Subcommand)]
@@ -134,6 +143,9 @@ pub(crate) struct Resource {
     /// Its fields, such as `name:string`, of the types string, int, float, bool and array.
     #[arg(value_name = "NAME:TYPE", required = true)]
     pub(crate) fields: Vec<Field>,
+    /// The version that serves it.
+    #[arg(skip = 1_u32)]
+    pub(crate) version: u32,
     /// The folder of the project.
     #[arg(long, default_value = ".")]
     pub(crate) folder: PathBuf,

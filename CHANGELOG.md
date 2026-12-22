@@ -53,6 +53,8 @@ All notable changes to this project are documented in this file. The format foll
   one JSON object for `--json`. `Database::applied` gives the migrations that a database has.
 - `orbel make resource Product name:string price:float` writes a domain: its model, its use cases, its handlers, its
   routes in version 1 and its test. The fields are of the types `string`, `int`, `float`, `bool` and `array`.
+- `orbel make api openapi.json` writes the domain of each `POST /v1/products` of an OpenAPI document, with the rules of its
+  body, and says which paths it could not write, and why. `Patch::or` gives the value of a field once changed.
 - `orbel version new` starts the next version from the last one. `orbel version deprecate 1 --sunset 2027-07-01` announces
   the end of a version from today, and adds the crate `time` to the project.
 - Workspace with the crate `orbel`, the checker `orbel-check` and `cargo xtask`.

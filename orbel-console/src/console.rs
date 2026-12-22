@@ -12,7 +12,7 @@ use sqlx::migrate::Migrator;
 
 use crate::command::{CacheChange, Code, Command, Inspect, Line, Make, Stored};
 use crate::output::{Failure, Outcome, Output};
-use crate::{inspect, migration, resource, version};
+use crate::{api, inspect, migration, resource, version};
 
 /// What the project does with its settings.
 type Task<T> = Box<dyn Fn(Config) -> BoxFuture<'static, Result<T, Failure>> + Send + Sync>;
@@ -146,6 +146,7 @@ fn make(code: Make) -> Result<Output, Failure> {
     match code {
         Make::Migration { name, folder } => migration::make(&name, &folder),
         Make::Resource(asked) => resource::make(&asked),
+        Make::Api { document, folder } => api::make(&document, &folder),
     }
 }
 

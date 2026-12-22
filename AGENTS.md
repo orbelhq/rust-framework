@@ -116,7 +116,9 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 
 `orbel-console` is the `orbel` command of a project: `command.rs` declares the lines that clap reads, `console.rs` runs
 them, and `output.rs` prints each result as a text or as JSON. `resource.rs` fills `templates/` to write a domain, whose
-names come from `names.rs` and `field.rs`, and `edit.rs` declares it in the project; `version.rs` starts and ends the versions. It uses only what `orbel` makes
+names come from `names.rs` and `field.rs`, and `edit.rs` declares it in the project; `version.rs` starts and ends the versions. `api.rs`
+reads the domains of an OpenAPI document: `document.rs` finds them, `schema.rs` gives the code of a field, `samples.rs`
+its examples. It uses only what `orbel` makes
 public. A template follows the skeleton: its code must pass `cargo xtask check` there.
 
 A request goes through: request id and log span, `GET /health`, the client address, the version, the layers of the app,

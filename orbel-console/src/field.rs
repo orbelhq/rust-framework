@@ -3,38 +3,49 @@ use std::str::FromStr;
 use heck::ToSnakeCase;
 use orbel_check::vague_word;
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::names::identifier;
+use crate::samples::samples;
+use crate::schema::{Shape, shape};
 
-/// What the code of a field takes from its type.
-#[derive(Debug, Clone, Copy, Serialize)]
-struct Kind {
-    /// The word that names it in a command.
-    #[serde(skip)]
-    word: &'static str,
-    rust: &'static str,
-    /// Two values in JSON, for the tests.
-    sample: &'static str,
-    other: &'static str,
-}
-
-const KINDS: [Kind; 5] = [
-    Kind { word: "string", rust: "String", sample: "\"First\"", other: "\"Second\"" },
-    Kind { word: "int", rust: "i64", sample: "1", other: "2" },
-    Kind { word: "float", rust: "f64", sample: "1.5", other: "2.5" },
-    Kind { word: "bool", rust: "bool", sample: "true", other: "false" },
-    Kind { word: "array", rust: "Vec<String>", sample: "[\"First\"]", other: "[\"Second\"]" },
-];
-
-/// A field of a model, written `price:float`.
+/// A field of a model, written `price:float` in a command.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Field {
     /// Its name in JSON and in the table.
     pub(crate) name: String,
     /// Its name in the code: `r#type` for `type`.
     ident: String,
+    /// Whether it may be missing or `null`.
+    optional: bool,
     #[serde(flatten)]
-    kind: Kind,
+    shape: Shape,
+    /// Two valid values, as the code of a test writes them.
+    samples: [String; 2],
+}
+
+/// A property of a JSON Schema.
+pub(crate) struct Property<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) schema: &'a Value,
+    pub(crate) required: bool,
+}
+
+impl TryFrom<Property<'_>> for Field {
+    type Error = String;
+
+    fn try_from(Property { name, schema, required }: Property<'_>) -> Result<Self, String> {
+        check(name)?;
+        let shape = shape(schema)?;
+
+        Ok(Self {
+            name: name.to_owned(),
+            ident: identifier(name)?,
+            optional: shape.nullable || !required,
+            shape,
+            samples: samples(schema)?,
+        })
+    }
 }
 
 impl FromStr for Field {
@@ -42,11 +53,17 @@ impl FromStr for Field {
 
     fn from_str(written: &str) -> Result<Self, String> {
         let (name, word) = written.split_once(':').ok_or("write it as name:string")?;
-        let kind = KINDS.into_iter().find(|kind| kind.word == word);
-        let kind = kind.ok_or("the types are string, int, float, bool and array")?;
-        check(name)?;
+        let types = [
+            ("string", json!({ "type": "string", "minLength": 1, "maxLength": 255 })),
+            ("int", json!({ "type": "integer" })),
+            ("float", json!({ "type": "number" })),
+            ("bool", json!({ "type": "boolean" })),
+            ("array", json!({ "type": "array", "items": { "type": "string" } })),
+        ];
+        let schema = types.iter().find_map(|(known, schema)| (*known == word).then_some(schema));
+        let schema = schema.ok_or("the types are string, int, float, bool and array")?;
 
-        Ok(Self { name: name.to_owned(), ident: identifier(name)?, kind })
+        Self::try_from(Property { name, schema, required: true })
     }
 }
 

@@ -99,10 +99,22 @@ fn is_written(model: &str) -> bool {
     model.is_ascii() && model.len() <= LONGEST && model.to_upper_camel_case() == model
 }
 
+/// The model of a path: `ProductLine` for `product-lines`.
+pub(crate) fn model_at(path: &str) -> String {
+    let name = path.to_snake_case();
+    let (before, last) = name.split_at(last_word(&name));
+
+    (before.to_owned() + &pluralize(last, 1, false)).to_upper_camel_case()
+}
+
+/// Where the last word of the name starts.
+fn last_word(name: &str) -> usize {
+    name.rfind('_').map_or(0, |underscore| underscore + 1)
+}
+
 /// The plural of the last word of the name: `product_lines` for `product_line`.
 fn plural(name: &str) -> Result<String, String> {
-    let start = name.rfind('_').map_or(0, |underscore| underscore + 1);
-    let (before, last) = name.split_at(start);
+    let (before, last) = name.split_at(last_word(name));
     let several = pluralize(last, 2, false);
 
     if several == last {

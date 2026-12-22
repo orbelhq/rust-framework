@@ -1,3 +1,4 @@
+{%- macro typed(field) %}{{ "Option<" ~ field.rust ~ ">" if field.optional else field.rust }}{% endmacro -%}
 use orbel::{Created, Json, NoContent, Page, Paging, Path, Precondition, Problem, Resource, Result, State, StatusCode, Target};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -9,7 +10,7 @@ use super::application::{Create{{ names.model }}, {{ names.model }}, {{ names.mo
 pub(crate) struct {{ names.model }}Response {
     id: i64,
 {%- for field in fields %}
-    {{ field.ident }}: {{ field.rust }},
+    {{ field.ident }}: {{ typed(field) }},
 {%- endfor %}
 }
 
