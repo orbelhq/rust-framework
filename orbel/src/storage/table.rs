@@ -52,7 +52,11 @@ impl<T: Model> Table<T> {
     /// The table of the model in the storage.
     #[must_use]
     pub fn new(storage: &Storage) -> Self {
-        Self { records: records(storage) }
+        Self::of(records(storage))
+    }
+
+    pub(super) fn of(records: Arc<dyn Records<T>>) -> Self {
+        Self { records }
     }
 
     /// Selects models, to read a page of them or the first one.

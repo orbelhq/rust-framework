@@ -125,7 +125,7 @@ says where each one keeps each concept.
 | `config.rs`, `client.rs` | `Config` from `.env` and the environment, whose `Variables` hold the settings of the project; `ClientIp`, behind the trusted proxies |
 | `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes |
 | `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
-| `storage.rs` | `Storage`: JSON files or a `Database`, by `STORAGE_DRIVER`; `Table<T>`, `Model` and `Selection`, the same on both. `Records` is what each kind of storage does: `json.rs` in memory, `sql.rs` with the statements of sea-query; `Engine` is what differs between the databases |
+| `storage.rs` | `Storage`: JSON files or a `Database`, by `STORAGE_DRIVER`; `Table<T>`, `Model` and `Selection`, the same on both. `Records` is what each kind of storage does: `json.rs` in memory, `sql.rs` with the statements of sea-query; `Engine` is what differs between the databases. `Transaction` puts what its tables work on in a `Slot`, where a call that succeeds puts it back: `folder.rs` keeps the changes of JSON files until the commit, `connection.rs` shares the transaction of a database |
 | `file.rs` | The files that the cache, the tables and the uploads write, each replaced whole |
 | `upload.rs` | `Upload` and `Image`, the files of a form; `Uploads`, the folder that keeps them |
 | `cache.rs` | `Cache`: one file for each key, written apart then renamed |

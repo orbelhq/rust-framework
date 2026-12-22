@@ -81,6 +81,6 @@ pub use problem::Problem;
 pub use reply::{Created, NoContent, Resource, Result};
 pub use router::{RouteError, Router};
 pub use session::{DatabaseSessions, Session, Sessions};
-pub use storage::{Model, Selection, Storage, StorageError, Table, Values};
+pub use storage::{JsonFolder, Model, Selection, Storage, StorageError, Table, Transaction, Values};
 pub use tower_sessions_core::{ExpiredDeletion, SessionStore};
 pub use upload::{Image, Upload, Uploads};

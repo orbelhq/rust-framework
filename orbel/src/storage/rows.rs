@@ -1,16 +1,12 @@
 use std::collections::BTreeMap;
-use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::Path;
-use std::sync::Arc;
 
 use serde_json::Value as Json;
-use tokio::task::spawn_blocking;
 
+use super::folder::Files;
 use super::json::json;
 use super::records::{Change, Check, Result};
 use super::{Model, StorageError};
-use crate::file::{found, lock, replace};
 
 /// The models by id. A deleted one stays as `null`, so that no new one takes its id, as with a key of SQL.
 pub(super) type Rows<T> = BTreeMap<i64, Option<T>>;
@@ -19,26 +15,31 @@ pub(super) type Rows<T> = BTreeMap<i64, Option<T>>;
 const MAX_SIZE: usize = 8 * 1024 * 1024;
 
 /// Adds the model with the id after the largest one, those of the deleted models included.
-pub(super) fn insert<T: Model>(folder: &Path, mut model: T) -> Result<T> {
-    let rows = read(folder)?;
+pub(super) fn insert<T: Model>(files: &mut dyn Files, mut model: T) -> Result<T> {
+    let rows = read(files)?;
     let id = rows.last_key_value().map_or(1, |(last, _)| last + 1);
     *model.id_mut() = id;
-    keep(folder, rows, id, model)
+    keep(files, rows, id, model)
 }
 
 /// Changes the model of the id, which it keeps. The file stays as it is without such a model, or when `allow` refuses
 /// it.
-pub(super) fn change<T: Model>(folder: &Path, id: i64, allow: Check<T>, change: Change<T>) -> Result<Option<T>> {
-    let mut rows = read(folder)?;
+pub(super) fn change<T: Model>(
+    files: &mut dyn Files,
+    id: i64,
+    allow: Check<T>,
+    change: Change<T>,
+) -> Result<Option<T>> {
+    let mut rows = read(files)?;
     let Some(mut model) = take(&mut rows, id, allow)? else { return Ok(None) };
     change(&mut model);
     *model.id_mut() = id;
 
-    keep(folder, rows, id, model).map(Some)
+    keep(files, rows, id, model).map(Some)
 }
 
 /// Writes the model with the others, unless it takes the unique value of another one, or makes the file too large.
-fn keep<T: Model>(folder: &Path, mut rows: Rows<T>, id: i64, model: T) -> Result<T> {
+fn keep<T: Model>(files: &mut dyn Files, mut rows: Rows<T>, id: i64, model: T) -> Result<T> {
     check_unique(&rows, &model)?;
     rows.insert(id, Some(model.clone()));
     let content = serde_json::to_vec_pretty(&rows).map_err(io::Error::from)?;
@@ -47,7 +48,7 @@ fn keep<T: Model>(folder: &Path, mut rows: Rows<T>, id: i64, model: T) -> Result
         return Err(StorageError::full(T::TABLE));
     }
 
-    replace(folder, &file_name(T::TABLE), &content)?;
+    files.write(&file_name(T::TABLE), content)?;
     Ok(model)
 }
 
@@ -71,14 +72,14 @@ fn value_of<T: Model>(model: &T, column: &'static str) -> Result<Json> {
 }
 
 /// Leaves `null` in the place of the model, and tells whether there was one.
-pub(super) fn remove<T: Model>(folder: &Path, id: i64, allow: Check<T>) -> Result<bool> {
-    let mut rows = read(folder)?;
+pub(super) fn remove<T: Model>(files: &mut dyn Files, id: i64, allow: Check<T>) -> Result<bool> {
+    let mut rows = read(files)?;
     let found = take(&mut rows, id, allow)?.is_some();
 
     if found {
         // It has no limit of size, so that a table that is full can always lose a model.
         let content = serde_json::to_vec_pretty(&rows).map_err(io::Error::from)?;
-        replace(folder, &file_name(T::TABLE), &content)?;
+        files.write(&file_name(T::TABLE), content)?;
     }
 
     Ok(found)
@@ -92,33 +93,18 @@ fn take<T>(rows: &mut Rows<T>, id: i64, allow: Check<T>) -> Result<Option<T>> {
     Ok(found)
 }
 
-/// Does the work on the file of a table while no one else does, in this process or another.
-pub(super) async fn locked<T: Model, R: Send + 'static>(
-    folder: &Arc<Path>,
-    work: impl FnOnce(&Path) -> Result<R> + Send + 'static,
-) -> Result<R> {
-    let folder = Arc::clone(folder);
-    let locked = move || {
-        let _held = lock(&folder, &format!("{}.lock", T::TABLE))?;
-
-        work(&folder)
-    };
-
-    spawn_blocking(locked).await.map_err(io::Error::from)?
-}
-
 /// The models of the file, none when it does not exist yet.
-pub(super) fn read<T: Model>(folder: &Path) -> io::Result<Rows<T>> {
-    let file = folder.join(file_name(T::TABLE));
-    let content = found(fs::read(&file))?.unwrap_or_else(|| b"{}".to_vec());
+pub(super) fn read<T: Model>(files: &dyn Files) -> io::Result<Rows<T>> {
+    let name = file_name(T::TABLE);
+    let content = files.read(&name)?.unwrap_or_else(|| b"{}".to_vec());
 
-    serde_json::from_slice(&content).map_err(|error| damaged(&file, &error))
+    serde_json::from_slice(&content).map_err(|error| damaged(&name, &error))
 }
 
 fn file_name(table: &str) -> String {
     format!("{table}.json")
 }
 
-fn damaged(file: &Path, error: &serde_json::Error) -> io::Error {
-    io::Error::new(ErrorKind::InvalidData, format!("{} does not hold these models: {error}", file.display()))
+fn damaged(name: &str, error: &serde_json::Error) -> io::Error {
+    io::Error::new(ErrorKind::InvalidData, format!("the file {name} does not hold these models: {error}"))
 }
