@@ -8,10 +8,10 @@ use sqlx::{
     query_with,
 };
 
-use super::Model;
 use super::engine::Engine;
-use super::records::{Answer, Change, Query, Records, Result};
+use super::records::{Answer, Change, Check, Query, Records, Result};
 use super::statements::{count, delete, insert, select, select_one, select_to_change, update};
+use super::{Model, StorageError};
 use crate::page::{Page, Paging};
 
 /// The table of a model in the database of this pool.
@@ -44,43 +44,64 @@ where
 
     async fn insert<T: Row<E>>(&self, model: T) -> Result<T> {
         let mut transaction = self.0.begin_with(E::BEGIN).await?;
-        let (sql, values) = insert(&model).build_sqlx(E::Builder::default());
-        query_with(AssertSqlSafe(sql), values).execute(&mut *transaction).await?;
+        write(&mut *transaction, &insert(&model)).await?;
         let created = rows(&mut *transaction, &select_one::<T>(E::last_id(T::TABLE))).await?.pop();
         transaction.commit().await?;
 
         Ok(created.ok_or(sqlx::Error::RowNotFound)?)
     }
 
-    async fn change<T: Row<E>>(&self, id: i64, change: Change<T>) -> Result<Option<T>> {
+    async fn change<T: Row<E>>(&self, id: i64, allow: Check<T>, change: Change<T>) -> Result<Option<T>> {
         let mut transaction = self.0.begin_with(E::BEGIN).await?;
-        let found =
-            rows(&mut *transaction, &select_to_change::<T>(id)).await?.pop().map(|model| changed(model, change));
-
-        if let Some(model) = &found {
-            let (sql, values) = update(id, model).build_sqlx(E::Builder::default());
-            query_with(AssertSqlSafe(sql), values).execute(&mut *transaction).await?;
-        }
-
+        let Some(mut model) = row_to_change(&mut *transaction, id, allow).await? else { return Ok(None) };
+        change(&mut model);
+        write(&mut *transaction, &update(id, &model)).await?;
         let stored = rows(&mut *transaction, &select_one::<T>(id)).await?.pop();
         transaction.commit().await?;
 
         Ok(stored)
     }
 
-    async fn remove<T: Model>(&self, id: i64) -> Result<bool> {
-        let (sql, values) = delete::<T>(id).build_sqlx(E::Builder::default());
-        let mut connection = self.0.acquire().await?;
-        let deleted = query_with(AssertSqlSafe(sql), values).execute(&mut *connection).await?;
+    async fn remove<T: Row<E>>(&self, id: i64, allow: Check<T>) -> Result<bool> {
+        let mut transaction = self.0.begin_with(E::BEGIN).await?;
 
-        Ok(E::changed(&deleted) > 0)
+        if row_to_change(&mut *transaction, id, allow).await?.is_none() {
+            return Ok(false);
+        }
+
+        write(&mut *transaction, &delete::<T>(id)).await?;
+        transaction.commit().await?;
+
+        Ok(true)
     }
 }
 
-fn changed<T>(mut model: T, change: Change<T>) -> T {
-    change(&mut model);
+/// The model of the id, that no other transaction changes before the end of this one, unless `allow` refuses it.
+async fn row_to_change<'connection, E: Engine, T: Row<E>>(
+    connection: impl Executor<'connection, Database = E>,
+    id: i64,
+    allow: Check<T>,
+) -> Result<Option<T>>
+where
+    SqlxValues: IntoArguments<E>,
+{
+    let found = rows(connection, &select_to_change::<T>(id)).await?.pop();
+    found.as_ref().map_or(Ok(()), allow).map_err(StorageError::Refused)?;
 
-    model
+    Ok(found)
+}
+
+/// Runs a statement that changes rows.
+async fn write<'connection, E: Engine>(
+    connection: impl Executor<'connection, Database = E>,
+    statement: &(impl SqlxBinder + Sync),
+) -> sqlx::Result<()>
+where
+    SqlxValues: IntoArguments<E>,
+{
+    let (sql, values) = statement.build_sqlx(E::Builder::default());
+
+    query_with(AssertSqlSafe(sql), values).execute(connection).await.map(drop)
 }
 
 /// A model that a row of this database holds.
@@ -120,11 +141,11 @@ where
         self.insert(model).boxed()
     }
 
-    fn update(&self, id: i64, change: Change<T>) -> Answer<'_, Option<T>> {
-        self.change(id, change).boxed()
+    fn update(&self, id: i64, allow: Check<T>, change: Change<T>) -> Answer<'_, Option<T>> {
+        self.change(id, allow, change).boxed()
     }
 
-    fn delete(&self, id: i64) -> Answer<'_, bool> {
-        self.remove::<T>(id).boxed()
+    fn delete(&self, id: i64, allow: Check<T>) -> Answer<'_, bool> {
+        self.remove(id, allow).boxed()
     }
 }

@@ -6,6 +6,21 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `Table::update_if` and `Table::delete_if` change a model unless a check refuses the one that is stored, in one step on
+  JSON files and on each database. With `Precondition::check`, two clients that send the same `If-Match` can no longer undo
+  each other: the second one gets the `412`.
+
+### Changed
+
+- **Breaking:** an `Option<T>` of an input is a field that the client may leave out: `null` answers `422`, where it was
+  ignored, and the OpenAPI document no longer shows it. A field that takes `null` is a `Patch<T>`.
+
+### Fixed
+
+- `Throttle` counts the call of a tool of `POST /mcp` once, where it counted the message then its request.
+
 ## [0.1.0-alpha.1] - 2026-12-22
 
 ### Added

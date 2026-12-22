@@ -3,7 +3,10 @@ use std::borrow::Cow;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer};
 
-/// A field of a partial update that the client may leave, clear or change.
+use super::optional::NULLABLE;
+
+/// A field that the client may leave, clear with `null` or change. An `Option<T>` is a field that it may only leave or
+/// change: a `null` answers `422`.
 ///
 /// With `#[serde(default)]`, a field that is not sent is [`Keep`](Self::Keep). Without it, the client must send the
 /// field, with a value or `null`.
@@ -58,7 +61,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
     }
 }
 
-/// The schema of `T`, or `null`.
+/// The schema of `T`, or `null`, with the mark that keeps it.
 impl<T: JsonSchema> JsonSchema for Patch<T> {
     fn inline_schema() -> bool {
         true
@@ -69,6 +72,8 @@ impl<T: JsonSchema> JsonSchema for Patch<T> {
     }
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        Option::<T>::json_schema(generator)
+        let mut schema = Option::<T>::json_schema(generator);
+        schema.insert(NULLABLE.into(), true.into());
+        schema
     }
 }

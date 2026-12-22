@@ -52,8 +52,8 @@ api.run().await?;
 ```
 
 `POST /v1/users` answers `201` with `{"data": {...}}` and a `Location` header, an invalid body answers `422` with every
-wrong field, and an unknown path `404`, all as RFC 9457 problem details. A `GET` answers an `ETag`: a handler that takes
-a `Precondition` answers `412` when the client changes a version that it has not seen.
+wrong field, and an unknown path `404`, all as RFC 9457 problem details. A `GET` answers an `ETag`: a handler that gives
+its `Precondition` to `Table::update_if` answers `412` when the client changes a version that it has not seen.
 
 ## What It Does
 

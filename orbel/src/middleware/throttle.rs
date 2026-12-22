@@ -33,7 +33,7 @@ const NETWORK_BITS: u32 = 64;
 /// let throttle = orbel::Throttle::new(60, Duration::from_mins(1));
 /// ```
 ///
-/// Its clones share the same count.
+/// Its clones share the same count, which a request adds to once, however many of them it goes through.
 #[derive(Debug, Clone)]
 pub struct Throttle {
     requests: u32,
@@ -49,7 +49,11 @@ impl Throttle {
         Self { requests, seconds: window.as_secs().max(1), counter: Arc::default() }
     }
 
-    async fn count(self, ClientIp(client): ClientIp, request: Request, next: Next) -> Result<Response> {
+    async fn count(self, ClientIp(client): ClientIp, mut request: Request, next: Next) -> Result<Response> {
+        if !request.extensions_mut().get_or_insert_default::<Counted>().add(&self.counter) {
+            return Ok(next.run(request).await);
+        }
+
         let usage = self.hit(client, unix_time());
 
         if usage.count > usage.limit {
@@ -69,6 +73,23 @@ impl Throttle {
         drop(counter);
 
         Usage { limit: self.requests, count, reset: self.seconds - now % self.seconds }
+    }
+}
+
+/// The limits that counted a request. The request of a tool carries those of its message, which counts for both.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Counted(Vec<Arc<Mutex<Counter>>>);
+
+impl Counted {
+    /// Tells whether the counter has not counted the request yet, and remembers it.
+    fn add(&mut self, counter: &Arc<Mutex<Counter>>) -> bool {
+        let first = !self.0.iter().any(|known| Arc::ptr_eq(known, counter));
+
+        if first {
+            self.0.push(Arc::clone(counter));
+        }
+
+        first
     }
 }
 

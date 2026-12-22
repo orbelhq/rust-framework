@@ -86,6 +86,45 @@ async fn changes_a_model_but_its_id() -> Test {
     Ok(())
 }
 
+/// Refuses a book that is not lent.
+fn only_lent(book: &Book) -> orbel::Result<()> {
+    if book.lent { Ok(()) } else { Err(Problem::new(StatusCode::CONFLICT, "The book is here.")) }
+}
+
+#[tokio::test]
+async fn changes_a_model_only_when_its_check_lets_it() -> Test {
+    let (_folder, books) = library().await?;
+    let refused = books.update_if(1, only_lent, |book| book.title.clear()).await.err().ok_or("no error")?;
+
+    assert_eq!(refused.to_string(), "409 Conflict: The book is here.");
+    assert_eq!(Problem::from(refused).status(), StatusCode::CONFLICT);
+    assert_eq!(books.find(1).await?, Some(Book { id: 1, ..book("Emma", Some(400)) }));
+    assert!(books.update_if(2, only_lent, |book| book.lent = false).await?.is_some_and(|book| !book.lent));
+    Ok(())
+}
+
+#[tokio::test]
+async fn deletes_a_model_only_when_its_check_lets_it() -> Test {
+    let (_folder, books) = library().await?;
+
+    assert!(matches!(books.delete_if(1, only_lent).await, Err(StorageError::Refused(_))));
+    assert!(books.find(1).await?.is_some());
+    assert_eq!((books.delete_if(2, only_lent).await?, books.delete_if(2, only_lent).await?), (true, false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn writes_nothing_without_a_change() -> Test {
+    let (folder, books) = library().await?;
+    let file = folder.path().join("tables/books.json");
+    let written = fs::metadata(&file)?.modified()?;
+
+    assert!(books.delete_if(1, only_lent).await.is_err());
+    assert_eq!((books.delete(7).await?, books.update(7, |book| book.lent = true).await?), (false, None));
+    assert_eq!(fs::metadata(&file)?.modified()?, written);
+    Ok(())
+}
+
 /// The ids of the books in this order.
 async fn sorted(books: &Table<Book>, column: Option<&'static str>) -> Result<Value, Box<dyn Error>> {
     let page = books.select().sort_by(column).paginate(Paging::default()).await?;

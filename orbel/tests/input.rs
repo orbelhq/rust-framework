@@ -196,6 +196,23 @@ async fn reports_every_wrong_type_at_once() -> Test {
 }
 
 #[tokio::test]
+async fn refuses_null_for_a_field_that_the_client_may_leave_out() -> Test {
+    let body = json!({ "email": null, "age": null, "sort": null, "type": null, "address": null, "tags": [null] });
+    let expected = json!({
+        "address": ["The address field must be an object."],
+        "age": ["The age field must be an integer."],
+        "email": ["The email field must be a string."],
+        "sort": ["The sort field must be a string.", "The sort field must be one of: -id, name."],
+        "tags[0]": ["The tags[0] field must be a string."],
+        "type": ["The type field must be one of: seated, standing."]
+    });
+
+    assert_eq!(refused(body).await?, expected);
+    assert_eq!(sent(&client()?.post("/", &json!({ "email": "a@b.dev", "extra": null })).await?)?.get("extra"), None);
+    Ok(())
+}
+
+#[tokio::test]
 async fn reports_every_rule_that_is_broken() -> Test {
     let body = json!({
         "email": "ada.lovelace.example.com", "site": "javascript:alert(1)", "age": 12, "offset": -6, "rating": 5.5,

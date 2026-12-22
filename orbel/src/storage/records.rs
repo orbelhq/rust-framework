@@ -9,9 +9,12 @@ use super::sql::SqlTable;
 use super::{Model, Storage, StorageError};
 use crate::database::Database;
 use crate::page::{Page, Paging};
+use crate::reply;
 
 pub(super) type Result<T> = result::Result<T, StorageError>;
 pub(super) type Answer<'table, T> = BoxFuture<'table, Result<T>>;
+/// Refuses the change of a stored model, or lets it go on.
+pub(super) type Check<T> = Box<dyn FnOnce(&T) -> reply::Result<()> + Send>;
 pub(super) type Change<T> = Box<dyn FnOnce(&mut T) + Send>;
 
 /// What a kind of storage does for the models of one table.
@@ -19,8 +22,8 @@ pub(super) trait Records<T>: Send + Sync {
     fn page(&self, query: Query, paging: Paging) -> Answer<'_, Page<T>>;
     fn first(&self, query: Query) -> Answer<'_, Option<T>>;
     fn create(&self, model: T) -> Answer<'_, T>;
-    fn update(&self, id: i64, change: Change<T>) -> Answer<'_, Option<T>>;
-    fn delete(&self, id: i64) -> Answer<'_, bool>;
+    fn update(&self, id: i64, allow: Check<T>, change: Change<T>) -> Answer<'_, Option<T>>;
+    fn delete(&self, id: i64, allow: Check<T>) -> Answer<'_, bool>;
 }
 
 /// The models to read: those whose columns equal every filter, in the order of a column.

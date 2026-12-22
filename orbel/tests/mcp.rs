@@ -1,6 +1,7 @@
 //! The routes as tools of an AI agent.
 
 use std::error::Error;
+use std::time::Duration;
 
 use http::Request;
 use orbel::axum::extract::Request as Incoming;
@@ -9,7 +10,7 @@ use orbel::axum::response::Response;
 use orbel::testing::{Answer, Client};
 use orbel::{
     App, Config, Created, Json, NoContent, Page, Paging, Path, Problem, Query, Resource, Result, Router, StatusCode,
-    Target,
+    Target, Throttle,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -167,7 +168,7 @@ async fn describes_the_arguments_of_a_body_and_a_query_string() -> Test {
     let list: Value = listed.at("/result/tools/0/inputSchema")?;
 
     assert_eq!(listed.at("/result/tools/1/inputSchema/required")?, json!(["text"]));
-    assert_eq!(list.pointer("/properties/tag/type"), Some(&json!(["array", "null"])));
+    assert_eq!(list.pointer("/properties/tag/type"), Some(&json!("array")));
     assert_eq!(list.pointer("/properties/per_page/maximum"), Some(&json!(100)));
     assert_eq!(list.get("required"), Some(&json!([])));
     Ok(())
@@ -238,5 +239,31 @@ async fn refuses_what_it_does_not_know() -> Test {
     assert_eq!(refusal(&send("resources/list", json!({})).await?)?, (404, json!(-32601)));
     assert_eq!(refusal(&post(&[], &json!({ "jsonrpc": "1.0", "method": "ping" })).await?)?, (400, json!(-32600)));
     assert_eq!(refusal(&post(&[], &json!({ "jsonrpc": "2.0", "id": 1 })).await?)?, (400, json!(-32600)));
+    Ok(())
+}
+
+/// The limits of the API and of its tool, each beyond the number of calls that the test makes when it counts one twice.
+fn limited(whole: u32, tool: u32) -> std::result::Result<Client, orbel::RouteError> {
+    let hours = Duration::from_hours(1_000_000);
+    let latest = Router::new().get("/latest", latest).mcp().layer(Throttle::new(tool, hours));
+
+    App::new(Config::default()).layer(Throttle::new(whole, hours)).routes(latest).build().map(Client::new)
+}
+
+/// Calls the only tool, and gives what is left to the client, then whether the tool failed.
+async fn call_latest(client: &Client) -> Outcome<(Option<String>, Value)> {
+    let message = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "get_latest" } });
+    let answer = client.post("/mcp", &message).await?;
+
+    Ok((answer.header("ratelimit-remaining").map(str::to_owned), answer.at("/result/isError")?))
+}
+
+#[tokio::test]
+async fn counts_a_call_once_in_each_limit() -> Test {
+    let client = limited(5, 2)?;
+
+    assert_eq!(call_latest(&client).await?, (Some("4".into()), json!(false)));
+    assert_eq!(call_latest(&client).await?, (Some("3".into()), json!(false)));
+    assert_eq!(call_latest(&client).await?, (Some("2".into()), json!(true)));
     Ok(())
 }

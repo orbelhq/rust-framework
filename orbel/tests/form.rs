@@ -79,13 +79,17 @@ fn profile() -> MultipartForm {
 async fn reads_the_texts_with_their_types() -> Test {
     let texts = [("age", "36"), ("shape", "round"), ("frame", "square"), ("extra", "x"), ("tags", "a"), ("tags", "b")];
     let form = texts.into_iter().fold(profile(), |form, (name, text)| form.text(name, text));
-    let nothing = profile().text("age", "null").text("shape", "");
+    let nothing = profile().text("age", "").text("shape", "");
 
     assert_eq!(
         answer("/profiles", form).await?.at("/data/texts")?,
         json!(["Ada", 36, "round", "square", "x", ["a", "b"]])
     );
     assert_eq!(answer("/profiles", nothing).await?.at("/data/texts")?, json!(["Ada", null, null, null, null, []]));
+    assert_eq!(
+        answer("/profiles", profile().text("age", "null")).await?.at("/errors")?,
+        json!({ "age": ["The age field must be an integer."] })
+    );
     Ok(())
 }
 
