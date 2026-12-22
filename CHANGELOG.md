@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.0-alpha.2] - 2026-12-22
+
 ### Added
 
 - `APP_HOSTS` (`Config::hosts`), such as `api.example.com,10.0.0.2`: a request to another host answers `421`, except

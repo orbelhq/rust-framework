@@ -5,7 +5,7 @@ same HTTP contract and keeps the idioms of its language. In Rust, it stands on [
 and [tower](https://github.com/tower-rs/tower): a handler is one of Axum, a middleware is a layer of tower.
 
 Version 0.x is under development: the API may change. The crate is on crates.io as a pre-release, that Cargo picks only when
-asked for: `cargo add orbel@0.1.0-alpha.1`. Start a project from the skeleton,
+asked for: `cargo add orbel@0.1.0-alpha.2`. Start a project from the skeleton,
 [orbelhq/rust](https://github.com/orbelhq/rust).
 
 ## A Quick Example
