@@ -20,7 +20,7 @@ fn config(variables: &[(&str, &str)]) -> Result<Config, ConfigError> {
 fn has_safe_defaults() -> Test {
     let defaults = config(&[("HOST", ""), ("OTHER", "1")])?;
 
-    assert_eq!(defaults, Config::default());
+    assert_eq!(format!("{defaults:?}"), format!("{:?}", Config::default()));
     assert_eq!(defaults.address.to_string(), "127.0.0.1:8000");
     assert!(!defaults.debug);
     Ok(())

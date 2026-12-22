@@ -82,4 +82,5 @@ pub use reply::{Created, NoContent, Resource, Result};
 pub use router::{RouteError, Router};
 pub use session::{Session, Sessions};
 pub use storage::{Model, Selection, Storage, StorageError, Table, Values};
+pub use tower_sessions_core::SessionStore;
 pub use upload::{Image, Upload, Uploads};

@@ -6,9 +6,11 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ipnet::IpNet;
+use tower_sessions_core::SessionStore;
 use tracing::Level;
 
 /// The settings of the API, read once at start.
@@ -28,7 +30,7 @@ use tracing::Level;
 /// | `SESSION_COOKIE` | `false` | Reads the session of a browser from its cookie too |
 /// | `DATABASE_URL` | none | The database: `sqlite:storage/api.sqlite`, `postgres://...` or `mysql://...` |
 /// | `TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` names the client: `10.0.0.0/8,192.168.1.10` |
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Config {
     /// The name of the API, in its `OpenAPI` document and for the AI agents.
     pub name: String,
@@ -53,6 +55,9 @@ pub struct Config {
     pub session_lifetime: Duration,
     /// Reads the session of a browser from its cookie too, with a CSRF token on a request that changes something.
     pub session_cookie: bool,
+    /// Where the sessions are kept: `None` keeps them in the cache, for one server. No variable sets it, see
+    /// [`Sessions`](crate::Sessions).
+    pub session_store: Option<Arc<dyn SessionStore>>,
     /// The address of the database, with its password.
     pub database_url: Option<Secret>,
     /// The proxies in front of the API.
@@ -144,6 +149,7 @@ impl Default for Config {
             upload_path: PathBuf::from("storage/uploads"),
             session_lifetime: Duration::from_hours(2),
             session_cookie: false,
+            session_store: None,
             database_url: None,
             trusted_proxies: Vec::new(),
         }
@@ -173,14 +179,12 @@ impl Config {
     pub fn from_variables(variables: &HashMap<String, String>) -> Result<Self, ConfigError> {
         let defaults = Self::default();
         let local = variables.get("APP_ENV").is_some_and(|environment| environment != "production");
-        let host: IpAddr = read(variables, "HOST")?.unwrap_or_else(|| defaults.address.ip());
-        let port = read(variables, "PORT")?.unwrap_or_else(|| defaults.address.port());
 
         Ok(Self {
             name: read(variables, "APP_NAME")?.unwrap_or(defaults.name),
             version: read(variables, "APP_VERSION")?.unwrap_or(defaults.version),
             debug: read(variables, "APP_DEBUG")?.unwrap_or(false) && local,
-            address: SocketAddr::from((host, port)),
+            address: address(variables, defaults.address)?,
             log_level: read(variables, "LOG_LEVEL")?.unwrap_or(defaults.log_level),
             storage_path: read(variables, "STORAGE_PATH")?.unwrap_or(defaults.storage_path),
             storage_driver: read(variables, "STORAGE_DRIVER")?.unwrap_or_default(),
@@ -190,6 +194,7 @@ impl Config {
             session_cookie: read(variables, "SESSION_COOKIE")?.unwrap_or(false),
             database_url: read(variables, "DATABASE_URL")?,
             trusted_proxies: read(variables, "TRUSTED_PROXIES")?.map_or_else(Vec::new, |Proxies(proxies)| proxies),
+            ..defaults
         })
     }
 }
@@ -203,6 +208,14 @@ fn file_variables(file: &Path) -> Result<HashMap<String, String>, ConfigError> {
     let variables = dotenvy::from_path_iter(file).and_then(Iterator::collect);
 
     variables.map_err(|error| ConfigError::File(error.into()))
+}
+
+/// Where the API listens, by `HOST` and `PORT`.
+fn address(variables: &HashMap<String, String>, default: SocketAddr) -> Result<SocketAddr, ConfigError> {
+    let host: IpAddr = read(variables, "HOST")?.unwrap_or_else(|| default.ip());
+    let port = read(variables, "PORT")?.unwrap_or_else(|| default.port());
+
+    Ok(SocketAddr::from((host, port)))
 }
 
 /// The value of a variable, `None` when it is missing or empty.

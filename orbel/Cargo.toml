@@ -12,6 +12,7 @@ readme.workspace = true
 authors.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 axum.workspace = true
 axum-server.workspace = true
 base64.workspace = true
@@ -41,6 +42,7 @@ time.workspace = true
 tokio.workspace = true
 tower.workspace = true
 tower-http.workspace = true
+tower-sessions-core.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
@@ -50,6 +52,7 @@ flate2.workspace = true
 sqlx = { workspace = true, features = ["derive"] }
 tower-http.workspace = true
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
+tower-sessions-sqlx-store = { version = "0.16.0", features = ["sqlite"] }
 tracing-subscriber.workspace = true
 
 [lints]

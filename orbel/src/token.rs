@@ -16,6 +16,14 @@ pub(crate) fn random() -> io::Result<String> {
     Ok(hexadecimal(&bytes))
 }
 
+/// The first 128 bits of the SHA-256 of a token, enough that no other token gives them: an id that tells nothing of it.
+pub(crate) fn id(token: &str) -> i128 {
+    let mut id = [0; 16];
+    id.iter_mut().zip(Sha256::digest(token)).for_each(|(place, byte)| *place = byte);
+
+    i128::from_be_bytes(id)
+}
+
 /// The SHA-256 of a text, in 64 hexadecimal digits. A fast hash fits a random token, never a password.
 pub(crate) fn sha256(text: &str) -> String {
     hexadecimal(&Sha256::digest(text))
