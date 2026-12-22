@@ -127,12 +127,13 @@ says where each one keeps each concept.
 | `database.rs` | `Database`: the pool of sqlx that `DATABASE_URL` names, its migrations, and the answer to its errors |
 | `testing.rs` | `Client`: requests without a server |
 
-`orbel-console` is the `orbel` command of a project: `command.rs` declares the lines that clap reads, `console.rs` runs
-them, and `output.rs` prints each result as a text or as JSON. `resource.rs` fills `templates/` to write a domain, whose
-names come from `names.rs` and `field.rs`, and `edit.rs` declares it in the project; `version.rs` starts and ends the versions. `api.rs`
-reads the domains of an OpenAPI document: `document.rs` finds them, `schema.rs` gives the code of a field, `samples.rs`
-its examples. `mcp.rs` serves the commands that describe the API to an agent, with the official SDK `rmcp`; `ai.rs`
-installs the skills of the project. It uses only what `orbel` makes
+`orbel-console` is the `orbel` command of a project: `command.rs` declares the lines that clap reads, `console.rs`
+runs them, and `output.rs` prints each result as a text or as JSON. `resource.rs` fills `templates/` to write a
+domain, whose names come from `names.rs` and `field.rs`, and `edit.rs` declares it in the project; `version.rs` starts
+and ends the versions. `api.rs` reads the domains of an OpenAPI document: `document.rs` finds them, `schema.rs` gives
+the code of a field, `samples.rs` its examples, `literal.rs` writes a value of the document as Rust code, and
+`operations.rs` compares its operations with those of the domains. `mcp.rs` serves the commands that describe the API
+to an agent, with the official SDK `rmcp`; `ai.rs` installs the skills of the project. It uses only what `orbel` makes
 public. A template follows the skeleton: its code must pass `cargo xtask check` there.
 
 A request goes through: request id and log span, `GET /health` and `GET /ready`, the client address, the version, the layers of the app,

@@ -1,5 +1,6 @@
 use serde_json::{Map, Value, json};
 
+use crate::literal::literal;
 use crate::schema::kind;
 
 /// A text worth a try for each format.
@@ -20,24 +21,71 @@ const TEXTS: [&str; 14] = [
     "127.0.0.2",
 ];
 
-/// A longer example would fill the test.
-const LONGEST: u64 = 1000;
+/// A longer example would fill the memory.
+const LONGEST: u64 = 100_000;
+
+/// A wider code would push the lines of the test past the limit of the project.
+const WIDEST: usize = 50;
 
 /// The code of two values that the schema accepts, the same one twice when no other is found.
 pub(crate) fn samples(schema: &Value) -> Result<[String; 2], String> {
     let [first, second] = accepted(schema)?;
 
-    Ok([code(&first), code(&second)])
+    Ok([first, second].map(|value| code(&value)))
 }
 
 fn accepted(schema: &Value) -> Result<[Value; 2], String> {
     let options = jsonschema::options().should_validate_formats(true);
     let validator = options.build(schema).map_err(|error| error.to_string())?;
-    let mut valid = candidates(schema)?.into_iter().filter(|value| !value.is_null() && validator.is_valid(value));
-    let first = valid.next().ok_or("no example fits its rules")?;
+    let mut valid = given(schema)
+        .cloned()
+        .chain(candidates(schema)?)
+        .filter(|value| !value.is_null() && validator.is_valid(value))
+        .filter_map(|value| read(schema, value))
+        .filter(fits);
+    let first = valid.next();
+    let first = first
+        .ok_or("no value tried fits both its rules and a line of the test, 50 characters: give it such an `example`")?;
     let second = valid.find(|value| *value != first);
 
     Ok([first.clone(), second.unwrap_or(first)])
+}
+
+/// The value as the type of the field gives it back: `2.0` for the `2` of a number, none for the `2.0` of an integer.
+fn read(schema: &Value, value: Value) -> Option<Value> {
+    let (kind, _) = kind(schema).ok()?;
+
+    if kind == "array" { elements(schema.get("items")?, value) } else { alone(kind, value) }
+}
+
+fn alone(kind: &str, value: Value) -> Option<Value> {
+    match kind {
+        "integer" => value.as_i64().map(Value::from),
+        "number" => value.as_f64().map(Value::from),
+        _ => Some(value),
+    }
+}
+
+fn elements(schema: &Value, list: Value) -> Option<Value> {
+    let elements: Vec<Value> = serde_json::from_value(list).ok()?;
+
+    elements.into_iter().map(|value| element(schema, value)).collect()
+}
+
+fn element(schema: &Value, value: Value) -> Option<Value> {
+    if value.is_null() { Some(value) } else { read(schema, value) }
+}
+
+fn fits(value: &Value) -> bool {
+    code(value).len() <= WIDEST
+}
+
+/// The values that the document itself gives.
+fn given(schema: &Value) -> impl Iterator<Item = &Value> {
+    let alone = ["example", "default", "const"].into_iter().filter_map(|name| schema.get(name));
+    let lists = ["examples", "enum"].into_iter().filter_map(|name| schema.get(name)?.as_array());
+
+    alone.chain(lists.flatten())
 }
 
 fn candidates(schema: &Value) -> Result<Vec<Value>, String> {
@@ -54,13 +102,10 @@ fn plain(schema: &Value) -> Vec<Value> {
     let length = usize::try_from(length.min(LONGEST)).unwrap_or_default();
     let texts = TEXTS.iter().map(|text| json!(text)).chain(["a", "b"].map(|letter| json!(letter.repeat(length))));
 
-    let choices = schema.get("enum").and_then(Value::as_array).into_iter().flatten().cloned();
-
     [json!(1), json!(2), json!(1.5), json!(2.5), json!(true), json!(false)]
         .into_iter()
         .chain(texts)
         .chain(near(schema))
-        .chain(choices)
         .collect()
 }
 
@@ -73,7 +118,14 @@ fn near(schema: &Value) -> impl Iterator<Item = Value> {
         let whole = bound.as_i64().unwrap_or_default();
         let real = bound.as_f64().unwrap_or_default();
 
-        [bound, json!(whole + 1), json!(whole - 1), json!(real + 0.5), json!(real - 0.5), json!(real * 2.0)]
+        [
+            bound,
+            json!(whole.checked_add(1)),
+            json!(whole.checked_sub(1)),
+            json!(real + 0.5),
+            json!(real - 0.5),
+            json!(real * 2.0),
+        ]
     })
 }
 
@@ -103,7 +155,7 @@ fn objects(schema: &Value) -> Result<Vec<Value>, String> {
 fn code(value: &Value) -> String {
     let long = value.as_str().filter(|text| text.len() > 40);
 
-    long.and_then(repeated).unwrap_or_else(|| value.to_string())
+    long.and_then(repeated).unwrap_or_else(|| literal(value))
 }
 
 /// `"a".repeat(80)` for a text of one letter.

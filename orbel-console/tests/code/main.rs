@@ -6,38 +6,57 @@ mod project;
 mod resource;
 mod version;
 
-use crate::project::{Test, cargo_test, orbel, project};
+use std::error::Error;
+use std::process::ExitCode;
 
-const LINES: [&[&str]; 4] = [
-    &[
-        "make",
-        "resource",
-        "ProductLine",
-        "name:string",
-        "price:float",
-        "stock:int",
-        "on:bool",
-        "tags:array",
-        "type:string",
-    ],
+use tempfile::TempDir;
+
+use crate::project::{Test, cargo, git, orbel, project};
+
+/// The longest name that a model can have.
+const LONGEST: &str = "InternationalShippingContainer";
+
+const LINES: [&[&str]; 5] = [
+    &["make", "resource", "Shelf", "width:float"],
+    &["make", "resource", "ProductLine", "name:string", "price:float", "on:bool", "tags:array", "type:string"],
     &["make", "api", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/code/openapi.json")],
     &["version", "new"],
     &["version", "deprecate", "1", "--sunset", "9999-01-01"],
 ];
 
-#[tokio::test]
-async fn writes_code_that_compiles_and_passes_its_tests() -> Test {
-    let project = project()?;
+/// As many fields as a model can have, with the longest names.
+fn fields() -> Vec<String> {
+    let types = ["string", "int", "float", "bool", "array"].into_iter().cycle();
 
-    for line in LINES {
+    ('a'..='p').zip(types).map(|(letter, kind)| format!("{kind}_known_before_sales_{letter}:{kind}")).collect()
+}
+
+/// A project in git with domains of every kind, one of them as large as it can be.
+async fn filled() -> Result<TempDir, Box<dyn Error>> {
+    let project = project()?;
+    let fields = fields();
+    let largest = [vec!["make", "resource", LONGEST], fields.iter().map(String::as_str).collect()].concat();
+
+    for line in LINES.iter().chain([&largest.as_slice()]) {
         let made = orbel(&project, line).await?;
 
         assert_eq!((made.code, made.errors.as_str()), (0, ""));
     }
 
-    let tested = cargo_test(&project)?;
+    git(&project, &["init", "--quiet"])?;
+    Ok(project)
+}
 
-    // Three tests for each domain.
-    assert_eq!(tested.matches("3 passed").count(), 2, "{tested}");
+#[tokio::test]
+async fn writes_code_that_passes_the_checks_of_the_project() -> Test {
+    let project = filled().await?;
+    let (passed, tested) = cargo(&project, &["test", "--offline"])?;
+    let (clean, linted) = cargo(&project, &["clippy", "--offline", "--all-targets", "--", "-D", "warnings"])?;
+
+    assert!(passed, "{tested}");
+    // Five tests for each domain.
+    assert_eq!(tested.matches("5 passed").count(), 5, "{tested}");
+    assert!(clean, "{linted}");
+    assert_eq!(orbel_check::run(project.path(), Some("strict")), ExitCode::SUCCESS);
     Ok(())
 }

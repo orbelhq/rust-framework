@@ -7,10 +7,15 @@ use serde::Serialize;
 use syn::Ident;
 
 /// The names that the code of a domain already holds.
-const TAKEN: [&str; 23] = [
+const TAKEN: [&str; 31] = [
     "Created",
+    "Deserialize",
+    "FnOnce",
+    "From",
     "Input",
     "Json",
+    "JsonSchema",
+    "Migration",
     "Model",
     "NoContent",
     "Option",
@@ -22,6 +27,9 @@ const TAKEN: [&str; 23] = [
     "Resource",
     "Result",
     "Router",
+    "Self",
+    "Send",
+    "Serialize",
     "State",
     "StatusCode",
     "Storage",
@@ -43,9 +51,7 @@ pub(crate) struct Names {
     model: String,
     /// The type of its use cases: `ProductLines`.
     models: String,
-    /// The variable that holds one: `product_line`.
-    variable: String,
-    /// Its module, its table, and the variable that holds its use cases: `product_lines`.
+    /// Its module and its table: `product_lines`.
     pub(crate) module: String,
     /// Its path in a URL: `product-lines`.
     pub(crate) path: String,
@@ -69,7 +75,6 @@ impl FromStr for Names {
         Ok(Self {
             model: model.to_owned(),
             models: module.to_upper_camel_case(),
-            variable: identifier(&name)?,
             path: module.to_kebab_case(),
             one: format!("{} {singular}", article(&singular)),
             many: module.replace('_', " "),
@@ -81,7 +86,9 @@ impl FromStr for Names {
 
 fn check(model: &str) -> Result<(), String> {
     if !is_written(model) {
-        return Err(format!("write it as Product or ProductLine, in {LONGEST} letters at most"));
+        return Err(format!(
+            "write it as Product or ProductLine, in {LONGEST} letters at most, counting one more between two words"
+        ));
     }
 
     if is_refused(model) {
@@ -92,11 +99,11 @@ fn check(model: &str) -> Result<(), String> {
 }
 
 fn is_refused(model: &str) -> bool {
-    TAKEN.contains(&model) || vague_word(model).is_some()
+    TAKEN.contains(&model) || vague_word(model).is_some() || vague_word(&pluralize(model, 2, false)).is_some()
 }
 
 fn is_written(model: &str) -> bool {
-    model.is_ascii() && model.len() <= LONGEST && model.to_upper_camel_case() == model
+    model.is_ascii() && model.to_snake_case().len() <= LONGEST && model.to_upper_camel_case() == model
 }
 
 /// The model of a path: `ProductLine` for `product-lines`.

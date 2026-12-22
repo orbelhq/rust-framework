@@ -7,10 +7,10 @@ use serde_json::json;
 use toml::Table;
 
 use crate::command::Resource;
-use crate::edit::{declared, imported, merged};
+use crate::edit::{declared, served};
 use crate::output::{Failure, Output};
 use crate::project::{Source, format, read, write};
-use crate::version::path;
+use crate::version::{last, path};
 
 /// The files of a domain, `*` being its module, and their templates: its façade, its four layers, its test.
 const TEMPLATES: [(&str, &str); 6] = [
@@ -22,12 +22,14 @@ const TEMPLATES: [(&str, &str); 6] = [
     ("tests/*.rs", include_str!("../templates/test.rs.jinja")),
 ];
 
-/// The function of the routes of a domain, in the file of its version.
-const ROUTES: &str = include_str!("../templates/routes.rs.jinja");
+/// The functions of a domain have a line for each field: a longer one would be over the limit of the project.
+const MOST_FIELDS: usize = 16;
 
-/// Writes the domain that a line asks for.
+/// Writes the domain that a line asks for, in the last version.
 pub(crate) fn make(asked: &Resource) -> Result<Output, Failure> {
+    let asked = &Resource { version: last(&asked.folder)?, ..asked.clone() };
     let created = create(asked)?;
+    format(&asked.folder)?;
 
     Ok(report(asked, &created))
 }
@@ -35,13 +37,12 @@ pub(crate) fn make(asked: &Resource) -> Result<Output, Failure> {
 /// Writes a domain and its test, and adds its routes to its version; the files that it creates.
 ///
 /// Nothing is written when a file of the domain exists,
-/// or when the project is not laid out as the skeleton is.
+/// or when the project is not laid out as the skeleton is. The code is to format.
 pub(crate) fn create(asked: &Resource) -> Result<Vec<Source>, Failure> {
     check(asked)?;
     let created = domain(asked)?;
     let changed = registered(asked)?;
     created.iter().chain(&changed).try_for_each(|file| write(&asked.folder, file))?;
-    format(&asked.folder)?;
 
     Ok(created)
 }
@@ -52,6 +53,10 @@ fn check(asked: &Resource) -> Result<(), Failure> {
 
     if names.len() < asked.fields.len() {
         return Err(Failure::new("Two fields have the same name."));
+    }
+
+    if names.len() > MOST_FIELDS {
+        return Err(Failure::new(format!("{MOST_FIELDS} fields at most: put the others in a domain of their own.")));
     }
 
     let existing = paths.iter().find(|path| asked.folder.join(path).exists());
@@ -95,8 +100,7 @@ fn registered(asked: &Resource) -> Result<[Source; 2], Failure> {
     let module = &asked.names.module;
     let library = declared(&read(&asked.folder, "src/lib.rs")?, module)?;
     let file = path(asked.version);
-    let version = merged(&read(&asked.folder, &file)?, &format!("{module}(storage)"))?;
-    let version = imported(&version, module)? + &filled(ROUTES, &words(asked)?)?;
+    let version = served(&read(&asked.folder, &file)?, module)?;
 
     Ok([(String::from("src/lib.rs"), library), (file, version)])
 }

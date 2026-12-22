@@ -1,3 +1,4 @@
+{%- set is_copied = not fields | rejectattr("copy") | list -%}
 {%- macro typed(field) %}{{ "Option<" ~ field.rust ~ ">" if field.optional else field.rust }}{% endmacro -%}
 use orbel::{Page, Paging, {% if fields | selectattr("optional") | list %}Patch, {% endif %}StorageError, Table};
 use schemars::JsonSchema;
@@ -48,40 +49,47 @@ impl {{ names.models }} {
     }
 
     pub(crate) async fn create(&self, input: Create{{ names.model }}) -> Result<{{ names.model }}, StorageError> {
-        // The table gives the id.
-        let {{ names.variable }} = {{ names.model }} {
+        self.0.create(input.into()).await
+    }
+
+    /// Changes the fields sent, unless `allow` refuses the stored version: nothing comes between the two.
+    pub(crate) async fn update(
+        &self,
+        id: i64,
+        input: Update{{ names.model }},
+        allow: impl FnOnce(&{{ names.model }}) -> orbel::Result<()> + Send + 'static,
+    ) -> Result<Option<{{ names.model }}>, StorageError> {
+        self.0.update_if(id, allow, |stored| *stored = input.applied_to({{ "stored" if is_copied else "stored.clone()" }})).await
+    }
+
+    /// Tells whether the {{ names.singular }} existed. It stays when `allow` refuses it.
+    pub(crate) async fn delete(
+        &self,
+        id: i64,
+        allow: impl FnOnce(&{{ names.model }}) -> orbel::Result<()> + Send + 'static,
+    ) -> Result<bool, StorageError> {
+        self.0.delete_if(id, allow).await
+    }
+}
+
+impl From<Create{{ names.model }}> for {{ names.model }} {
+    fn from(input: Create{{ names.model }}) -> Self {
+        Self {
+            // The table gives the id.
             id: 0,
 {%- for field in fields %}
             {{ field.ident }}: input.{{ field.ident }},
 {%- endfor %}
-        };
-
-        self.0.create({{ names.variable }}).await
-    }
-
-    /// Changes the fields sent: two changes at once cannot undo each other.
-    pub(crate) async fn update(&self, id: i64, input: Update{{ names.model }}) -> Result<Option<{{ names.model }}>, StorageError> {
-        self.0.update(id, |stored| *stored = input.applied_to(stored)).await
-    }
-
-    /// Tells whether the {{ names.singular }} existed.
-    pub(crate) async fn delete(&self, id: i64) -> Result<bool, StorageError> {
-        self.0.delete(id).await
+        }
     }
 }
 
 impl Update{{ names.model }} {
-    fn applied_to(self, stored: &{{ names.model }}) -> {{ names.model }} {
+    fn applied_to(self, stored: {{ "&" if is_copied }}{{ names.model }}) -> {{ names.model }} {
         {{ names.model }} {
             id: stored.id,
 {%- for field in fields %}
-{%- if field.optional %}
-            {{ field.ident }}: self.{{ field.ident }}.or(stored.{{ field.ident }}{{ ".clone()" if not field.copy }}),
-{%- elif field.copy %}
-            {{ field.ident }}: self.{{ field.ident }}.unwrap_or(stored.{{ field.ident }}),
-{%- else %}
-            {{ field.ident }}: self.{{ field.ident }}.unwrap_or_else(|| stored.{{ field.ident }}.clone()),
-{%- endif %}
+            {{ field.ident }}: self.{{ field.ident }}.{{ "or" if field.optional else "unwrap_or" }}(stored.{{ field.ident }}),
 {%- endfor %}
         }
     }

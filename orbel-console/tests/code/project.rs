@@ -1,13 +1,26 @@
 use std::error::Error;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 
 use orbel::{Api, App, Config};
 use orbel_console::{Console, Outcome};
 use tempfile::TempDir;
 
 pub(crate) type Test = Result<(), Box<dyn Error>>;
+
+/// The lints of every project, which `orbel-check` pins with the first files.
+const LINTS: &str = include_str!("../../../orbel-check/config/lints.toml");
+
+const FILES: [(&str, &str); 7] = [
+    ("clippy.toml", include_str!("../../../orbel-check/config/clippy.toml")),
+    ("rustfmt.toml", include_str!("../../../orbel-check/config/rustfmt.toml")),
+    ("rust-toolchain.toml", include_str!("../../../orbel-check/config/rust-toolchain.toml")),
+    (".cargo/config.toml", include_str!("../../../orbel-check/config/cargo-config.toml")),
+    ("src/lib.rs", LIBRARY),
+    ("src/routes.rs", API),
+    ("src/routes/v1.rs", VERSION),
+];
 
 const LIBRARY: &str = "//! An API.\n\nmod routes;\n\npub use routes::api;\n";
 
@@ -29,8 +42,10 @@ pub async fn api(config: Config) -> Result<Api, Box<dyn std::error::Error>> {
 
 const VERSION: &str = "use orbel::{Router, Storage};
 
+const DOMAINS: &[fn(&Storage) -> Router] = &[];
+
 pub(super) fn routes(storage: &Storage) -> Router {
-    Router::new()
+    DOMAINS.iter().fold(Router::new(), |router, routes| router.merge(routes(storage)))
 }
 ";
 
@@ -43,10 +58,8 @@ pub(crate) fn project() -> Result<TempDir, Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../orbel");
     let manifest = include_str!("Cargo.toml.txt").replace("CORE", &core.display().to_string());
-    write(&folder, "Cargo.toml", &manifest)?;
-    [("src/lib.rs", LIBRARY), ("src/routes.rs", API), ("src/routes/v1.rs", VERSION)]
-        .into_iter()
-        .try_for_each(|(path, code)| write(&folder, path, code))?;
+    write(&folder, "Cargo.toml", &(manifest + &LINTS.replace("\n[", "\n[workspace.lints.")))?;
+    FILES.into_iter().try_for_each(|(path, code)| write(&folder, path, code))?;
 
     Ok(folder)
 }
@@ -70,15 +83,19 @@ pub(crate) async fn orbel(project: &TempDir, line: &[&str]) -> Result<Outcome, B
     Ok(Console::new(api).call(Config::default(), &line).await)
 }
 
-/// Runs the tests of the project with the crates that this repository has already fetched.
-pub(crate) fn cargo_test(project: &TempDir) -> Result<String, Box<dyn Error>> {
+/// Whether cargo succeeds in the project, and what it says, with the crates that this repository has already fetched.
+pub(crate) fn cargo(project: &TempDir, line: &[&str]) -> Result<(bool, String), Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     fs::copy(root.join("Cargo.lock"), project.path().join("Cargo.lock"))?;
     let mut cargo = Command::new("cargo");
-    cargo.args(["test", "--offline"]).current_dir(project.path()).env("CARGO_TARGET_DIR", root.join("target/made"));
+    cargo.args(line).current_dir(project.path()).env("CARGO_TARGET_DIR", root.join("target/made"));
     // The coverage of this repository does not measure the project.
-    cargo.env_remove("RUSTFLAGS").env_remove("CARGO_ENCODED_RUSTFLAGS").env_remove("LLVM_PROFILE_FILE");
+    cargo.env_remove("RUSTFLAGS").env_remove("CARGO_ENCODED_RUSTFLAGS").env_remove("RUSTC_WRAPPER");
     let done = cargo.output()?;
 
-    Ok(String::from_utf8(done.stdout)? + &String::from_utf8(done.stderr)?)
+    Ok((done.status.success(), String::from_utf8(done.stdout)? + &String::from_utf8(done.stderr)?))
+}
+
+pub(crate) fn git(project: &TempDir, line: &[&str]) -> std::io::Result<ExitStatus> {
+    Command::new("git").args(line).current_dir(project.path()).env_remove("GIT_DIR").status()
 }

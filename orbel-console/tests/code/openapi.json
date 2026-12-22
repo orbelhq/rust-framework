@@ -2,6 +2,9 @@
   "openapi": "3.1.0",
   "paths": {
     "/v1/people": { "post": { "requestBody": { "$ref": "#/components/requestBodies/Person" } }, "get": {} },
+    "/v1/gauges": {
+      "post": { "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Gauge" } } } } }
+    },
     "/v1/people/{id}": { "patch": {} },
     "/v1/uploads": { "post": { "requestBody": { "content": { "image/png": {} } } } },
     "/v1/product": { "post": {} },
@@ -14,6 +17,19 @@
       "Tree": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Tree" } } } }
     },
     "schemas": {
+      "Gauge": {
+        "type": "object",
+        "properties": {
+          "ratios": { "type": "array", "items": { "type": "number" }, "example": [1, 2] },
+          "floor": { "type": "integer", "example": 2.0 },
+          "phone": { "type": "integer", "maximum": 34000000000, "example": 33612345678 },
+          "stage": {
+            "type": "string",
+            "enum": ["draft", "sent to the customer", "accepted by the customer", "refused by the customer", "archived", "ส่งถึงลูกค้าแล้ว ส่งถึงลูกค้าแล้ว ส่งถึงลูกค้าแล้ว ส่งถึงลูกค้าแล้ว ส่งถึงลูกค้าแล้ว "]
+          },
+          "note": { "type": "string", "example": "a page\f of a text" }
+        }
+      },
       "Tree": { "type": "object", "properties": { "parent": { "$ref": "#/components/schemas/Tree" } } },
       "Person": {
         "type": "object",

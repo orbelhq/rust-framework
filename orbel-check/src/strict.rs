@@ -40,9 +40,9 @@ fn violations(root: &Path) -> io::Result<Vec<Violation>> {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
-    use std::process::Command;
 
     use super::passes;
+    use crate::command::command;
     use crate::scratch;
 
     #[test]
@@ -53,7 +53,7 @@ mod tests {
     #[test]
     fn prints_each_violation_of_a_repository() -> Result<(), Box<dyn Error>> {
         let folder = scratch::folder("strict-repository")?;
-        let initialised = Command::new("git").args(["init", "--quiet"]).current_dir(&folder).status()?;
+        let initialised = command("git", &folder).args(["init", "--quiet"]).status()?;
 
         assert!(initialised.success());
         assert!(!passes(&folder));

@@ -2,8 +2,9 @@
 
 use std::error::Error;
 
+use orbel::header::IF_MATCH;
 use orbel::testing::Client;
-use orbel::{Config, StatusCode};
+use orbel::{Config, HeaderValue, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -17,7 +18,7 @@ fn first() -> Value {
     })
 }
 
-/// A client of an API where {{ names.one }} was created, in JSON files that last as long as their folder.
+/// A client of an API with {{ names.one }}, in JSON files that last as long as their folder.
 async fn with_one() -> Result<(TempDir, Client), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let config = Config { storage_path: folder.path().into(), ..Config::default() };
@@ -57,5 +58,28 @@ async fn forgets_a_deleted_{{ names.singular | replace(" ", "_") }}() -> Test {
     assert_eq!(client.delete("/v{{ version }}/{{ names.path }}/1").await?.status(), StatusCode::NO_CONTENT);
     assert_eq!(client.get("/v{{ version }}/{{ names.path }}/1").await?.at("/detail")?, "{{ names.singular | capitalize }} 1 does not exist.");
     assert_eq!(client.patch("/v{{ version }}/{{ names.path }}/1", &first()).await?.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn changes_the_version_that_was_read() -> Test {
+    let (_folder, client) = with_one().await?;
+    let shown = client.get("/v{{ version }}/{{ names.path }}/1").await?;
+    let version = HeaderValue::from_str(shown.header("etag").unwrap_or_default())?;
+    let client = client.with_header(IF_MATCH, version);
+
+    assert_eq!(client.patch("/v{{ version }}/{{ names.path }}/1", &json!({})).await?.status(), StatusCode::OK);
+    assert_eq!(client.delete("/v{{ version }}/{{ names.path }}/1").await?.status(), StatusCode::NO_CONTENT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_change_of_another_version() -> Test {
+    let (_folder, client) = with_one().await?;
+    let client = client.with_header(IF_MATCH, HeaderValue::from_static("\"another\""));
+
+    assert_eq!(client.patch("/v{{ version }}/{{ names.path }}/1", &json!({})).await?.status(), StatusCode::PRECONDITION_FAILED);
+    assert_eq!(client.delete("/v{{ version }}/{{ names.path }}/1").await?.status(), StatusCode::PRECONDITION_FAILED);
+    assert_eq!(client.get("/v{{ version }}/{{ names.path }}/1").await?.status(), StatusCode::OK);
     Ok(())
 }

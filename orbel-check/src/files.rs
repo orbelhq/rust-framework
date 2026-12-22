@@ -1,6 +1,7 @@
 use std::io;
 use std::path::Path;
-use std::process::Command;
+
+use crate::command::command;
 
 /// The Rust files of the repository at `root`: the tracked ones and the new ones that `.gitignore` keeps, in the
 /// order of git.
@@ -20,7 +21,7 @@ pub(crate) fn repository_root(folder: &Path) -> io::Result<String> {
 
 /// The standard output of `git` run in `folder`, or its standard error as the error.
 fn git(folder: &Path, arguments: &[&str]) -> io::Result<String> {
-    let output = Command::new("git").args(arguments).current_dir(folder).output()?;
+    let output = command("git", folder).args(arguments).output()?;
 
     if !output.status.success() {
         return Err(io::Error::other(String::from_utf8_lossy(&output.stderr).trim_end().to_owned()));

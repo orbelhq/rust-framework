@@ -5,6 +5,7 @@
 //! statements, lines and nesting of a function, parameters of a constructor, vague names, attributes that quiet a
 //! lint or skip a test, public modules below a crate root, the layers of a domain, and the pinned configuration.
 
+mod command;
 mod files;
 mod layer;
 mod meter;
