@@ -114,7 +114,7 @@ says where each one keeps each concept.
 | --- | --- |
 | `app.rs`, `api.rs` | `App`, which declares the versions and the middlewares; `Api`, the whole as one service of tower |
 | `server.rs` | `Api::run` and `Api::serve`: `axum-server` with the timeouts that `axum::serve` cannot set, and a graceful stop |
-| `router.rs`, `router/paths.rs`, `version.rs` | `Router<S>`: the routes of Axum with what describes them, the check of their paths, `Accept-Version` |
+| `router.rs`, `router/route.rs`, `router/paths.rs`, `version.rs` | `Router<S>`: the routes of Axum with what describes them, the check of their paths, `Accept-Version` |
 | `handler.rs`, `extract.rs` | What describes a handler of Axum of up to four extractors; `Path`, `Query`, `Json`, `Form`, `Paging`, `Target`, whose rejections are a `Problem` |
 | `input.rs` | The contract of an input: its JSON Schema, compiled at start, the text of a query string as JSON, the messages of the `422`; the form that serde reads with its files; `Patch<T>` |
 | `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |

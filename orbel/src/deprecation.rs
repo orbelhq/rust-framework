@@ -22,8 +22,8 @@ pub(crate) struct Deprecation {
 impl Deprecation {
     /// Adds the headers of the deprecation to the answers of the version.
     pub(crate) fn announce(&self, router: Router) -> Result<Router, RouteError> {
-        let prefix = format!("/v{}/", self.version);
-        let declared = router.routes().iter().any(|route| route.path().starts_with(&prefix));
+        let prefix = format!("/v{}", self.version);
+        let declared = router.routes().iter().any(|route| route.is_under(&prefix));
 
         if !declared || self.sunset.is_some_and(|sunset| sunset < self.since) {
             return Err(RouteError::Deprecation(self.version));

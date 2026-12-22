@@ -33,6 +33,9 @@ All notable changes to this project are documented in this file. The format foll
   value, or a foreign key refuses the change, such as the deletion of a category that a product names. Both are a `409`.
 - **Breaking:** with JSON files, the API refuses to start when it cannot create a file in `STORAGE_PATH`, and
   `GET /ready` answers `503` while it cannot.
+- **Breaking:** `require_session`, `layer`, `summary` and `mcp` of a `Router` before any route make the API refuse to
+  start, with the new `RouteError::Misplaced`: they changed nothing, and the routes that followed `require_session` or
+  the `layer` of a guard were open to all.
 - **Breaking:** `StorageError::Full` holds the error, as the full disk of a database has no name of a table.
 
 ### Fixed
@@ -40,6 +43,10 @@ All notable changes to this project are documented in this file. The format foll
 - A response that has an `ETag`, such as that of a file, keeps it, and answers `304` to a client that has it. A `HEAD`
   whose body is empty no longer gets the tag of an empty body.
 - A full disk, that of the API or of the database, answers `507`, as a full table does, where it answered `500`.
+- The route `/` of a deprecated version, `/v1`, announces its end as the others do.
+- `Api::run` and `Api::serve`, when their future is dropped before its end, end the tasks that wait for the stop and
+  that remove the expired files. A connection already accepted still finishes.
+- A text of a form that is not UTF-8 answers `400`: its bytes were replaced without a word.
 
 ## [0.1.0-alpha.2] - 2026-12-22
 
