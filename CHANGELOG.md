@@ -12,6 +12,18 @@ All notable changes to this project are documented in this file. The format foll
   Redis, so that a limit holds for all of them. A counter that fails answers `500`. Without `shared`,
   each process still counts in its memory.
 
+### Changed
+
+- **Breaking:** `StorageError::Duplicate` and `StorageError::Reference` take the place of `Conflict`: another row has the
+  value, or a foreign key refuses the change, such as the deletion of a category that a product names. Both are a `409`.
+- With JSON files, the API refuses to start when it cannot create a file in `STORAGE_PATH`, and `GET /ready` answers `503`
+  while it cannot.
+- **Breaking:** `StorageError::Full` holds the error, as the full disk of a database has no name of a table.
+
+### Fixed
+
+- A full disk, that of the API or of the database, answers `507`, as a full table does, where it answered `500`.
+
 ## [0.1.0-alpha.2] - 2026-12-22
 
 ### Added

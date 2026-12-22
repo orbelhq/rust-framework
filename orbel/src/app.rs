@@ -72,11 +72,12 @@ impl App {
     }
 
     /// Answers `GET /ready` too, before the middlewares: `200` when the storage answers, `503` when its database is
-    /// down.
+    /// down, or when the folder of its JSON files takes no file.
     ///
     /// A load balancer sends requests to the instance only while it is ready. `GET /health` never looks at the
     /// database: an orchestrator that restarts the API on a failure would restart it in vain. Each call takes a
-    /// connection, and no `Throttle` counts it: let the proxy keep the path for the probes.
+    /// connection, or creates a file and deletes it, and no `Throttle` counts it: let the proxy keep the path for the
+    /// probes.
     #[must_use]
     pub fn ready(mut self, storage: &Storage) -> Self {
         self.storage = Some(storage.clone());
@@ -192,7 +193,7 @@ async fn health() -> impl IntoResponse {
 }
 
 async fn ready(State(storage): State<Storage>) -> Result<impl IntoResponse, Problem> {
-    let down = |error| Problem::new(StatusCode::SERVICE_UNAVAILABLE, "The database does not answer.").with_cause(error);
+    let down = |error| Problem::new(StatusCode::SERVICE_UNAVAILABLE, "The storage does not answer.").with_cause(error);
     storage.ping().await.map_err(down)?;
 
     Ok(health().await)

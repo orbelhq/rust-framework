@@ -12,6 +12,7 @@ mod sql;
 mod statements;
 mod table;
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,9 +23,11 @@ use sqlx::FromRow;
 use sqlx::mysql::MySqlRow;
 use sqlx::postgres::PgRow;
 use sqlx::sqlite::SqliteRow;
+use tokio::task::spawn_blocking;
 
 use crate::config::{Config, StorageDriver};
 use crate::database::{Database, unknown_address};
+use crate::file::try_write;
 
 pub use error::StorageError;
 pub use selection::Selection;
@@ -102,10 +105,15 @@ impl Storage {
     ///
     /// # Errors
     ///
-    /// When `DATABASE_URL` names no known database, or this one does not answer.
+    /// When no file can be created in `STORAGE_PATH`, `DATABASE_URL` names no known database, or this one does not
+    /// answer.
     pub async fn open(config: &Config) -> Result<Self, StorageError> {
         match config.storage_driver {
-            StorageDriver::Json => Ok(Self::json(&config.storage_path)),
+            StorageDriver::Json => {
+                try_folder(config.storage_path.as_path().into()).await?;
+
+                Ok(Self::json(&config.storage_path))
+            }
             StorageDriver::Database => {
                 let address = config.database_url.as_ref().ok_or_else(unknown_address)?;
 
@@ -114,21 +122,27 @@ impl Storage {
         }
     }
 
-    /// The tables of this folder, which is created at the first change.
+    /// The tables of this folder, which is created when it is missing.
     #[must_use]
     pub fn json(folder: impl Into<PathBuf>) -> Self {
         Self::Json(folder.into().into())
     }
 
-    /// Tells whether the tables can answer now: always in JSON files, when it answers in a database.
+    /// Tells whether the tables can answer now: when a file can be created in the folder of the JSON files, which it
+    /// makes when it is missing, or when the database answers.
     ///
     /// # Errors
     ///
-    /// When the database does not answer.
+    /// When no file can be created in the folder, or the database does not answer. A disk without room is not seen: a
+    /// change then answers `507`.
     pub async fn ping(&self) -> Result<(), StorageError> {
         match self {
-            Self::Json(_) => Ok(()),
+            Self::Json(folder) => try_folder(Arc::clone(folder)).await,
             Self::Database(database) => database.ping().await,
         }
     }
+}
+
+async fn try_folder(folder: Arc<Path>) -> Result<(), StorageError> {
+    Ok(spawn_blocking(move || try_write(&folder)).await.map_err(io::Error::from)??)
 }

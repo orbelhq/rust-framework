@@ -1,6 +1,7 @@
 use std::error::Error;
+use std::io::{self, ErrorKind};
 use std::sync::Arc;
-use std::{fmt, io, iter};
+use std::{fmt, iter};
 
 use axum::body::Body;
 use axum::response::{IntoResponse, Response};
@@ -52,6 +53,11 @@ impl Problem {
     #[must_use]
     pub fn internal(cause: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
         Self::from_status(StatusCode::INTERNAL_SERVER_ERROR).with_cause(cause)
+    }
+
+    /// The `507` of a storage without room for the change.
+    pub(crate) fn full(cause: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+        Self::new(StatusCode::INSUFFICIENT_STORAGE, "The storage is full.").with_cause(cause)
     }
 
     fn from_status(status: StatusCode) -> Self {
@@ -173,9 +179,12 @@ fn title(status: StatusCode) -> &'static str {
     renamed.or_else(|| status.canonical_reason()).unwrap_or("Error")
 }
 
-/// An unexpected error of the system, such as a file that cannot be read: a `500`.
+/// An unexpected error of the system: a `507` when the disk is full, a `500` otherwise, such as for a file that cannot
+/// be read.
 impl From<io::Error> for Problem {
     fn from(error: io::Error) -> Self {
-        Self::internal(error)
+        let is_full = matches!(error.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded);
+
+        if is_full { Self::full(error) } else { Self::internal(error) }
     }
 }

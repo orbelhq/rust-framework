@@ -17,18 +17,31 @@ const BUSY: [&str; 6] = ["5", "261", "517", "40001", "40P01", "55P03"];
 const MYSQL_BUSY: [u16; 2] = [1040, 1205];
 /// The codes of a server that ends the connection, `PostgreSQL` then `MySQL`.
 const ENDING: [&str; 2] = ["57P01", "08S01"];
+/// The code of a row that `ON DELETE RESTRICT` keeps, in `PostgreSQL` since its version 18.
+const RESTRICTED: [&str; 1] = ["23001"];
+/// The code and the message of `SQLite` for the same: the code alone is that of any trigger.
+const SQLITE_RESTRICTED: (&str, &str) = ("1811", "FOREIGN KEY constraint failed");
+/// The codes of a disk without room, `SQLite` then `PostgreSQL`.
+const FULL: [&str; 2] = ["13", "53100"];
+/// The refusals of `MySQL` for the same, which only their number tells: the disk or the table is full.
+const MYSQL_FULL: [u16; 2] = [1021, 1114];
 
 /// Why a table cannot answer: a missing model is no error, but `None`.
 ///
-/// Its [`Problem`] is a `409` for a conflict, that of the check that refused a change, a `503` when the database
-/// is down or too busy, with `Retry-After` when nothing changed, a `507` when a JSON table is
-/// full, and a `500` otherwise.
+/// Its [`Problem`] is a `409` for a duplicate or a broken reference, that of the check that refused a change, a `503`
+/// when the database is down or too busy, with `Retry-After` when nothing changed, a `507` when a JSON table or the
+/// disk is full, and a `500` otherwise.
 #[derive(Debug, ThisError)]
 #[non_exhaustive]
 pub enum StorageError {
-    /// The change conflicts with other rows, such as an email that another request has just taken.
+    /// Another row has a value that no two share, such as an email that another request has just taken: a `UNIQUE` or
+    /// an `EXCLUDE` constraint of the database, or [`Model::UNIQUE`](super::Model::UNIQUE) in a JSON file.
     #[error(transparent)]
-    Conflict(Box<dyn Error + Send + Sync>),
+    Duplicate(Box<dyn Error + Send + Sync>),
+    /// The change breaks a `FOREIGN KEY`: it deletes a row that another one names, or names a row that does not exist.
+    /// A JSON file has no such constraint.
+    #[error(transparent)]
+    Reference(Box<dyn Error + Send + Sync>),
     /// The check of [`Table::update_if`](super::Table::update_if) or [`Table::delete_if`](super::Table::delete_if)
     /// refused the stored model, for this reason: nothing changed.
     #[error(transparent)]
@@ -41,12 +54,10 @@ pub enum StorageError {
         /// The name of the column.
         column: &'static str,
     },
-    /// The change would make the JSON file of the table larger than 8 MiB.
-    #[error("the JSON file of `{table}` is full: move the tables to a database with STORAGE_DRIVER=database")]
-    Full {
-        /// The name of the table.
-        table: &'static str,
-    },
+    /// There is no room for the change: the JSON file of the table would be larger than 8 MiB, or the disk of the
+    /// database is full.
+    #[error(transparent)]
+    Full(Box<dyn Error + Send + Sync>),
     /// The file of the table cannot be read or written, or holds something else than its models.
     #[error(transparent)]
     File(#[from] io::Error),
@@ -62,9 +73,16 @@ pub enum StorageError {
 }
 
 impl StorageError {
+    /// The JSON file of the table has no room for the change.
+    pub(super) fn full(table: &str) -> Self {
+        let reason = "is full: move the tables to a database with STORAGE_DRIVER=database";
+
+        Self::Full(format!("the JSON file of `{table}` {reason}").into())
+    }
+
     /// Another model has the value of this column, which is one of [`Model::UNIQUE`](super::Model::UNIQUE).
     pub(super) fn taken(table: &str, column: &str) -> Self {
-        Self::Conflict(format!("another model of `{table}` has this `{column}`").into())
+        Self::Duplicate(format!("another model of `{table}` has this `{column}`").into())
     }
 }
 
@@ -83,8 +101,10 @@ type Applies = fn(&dyn DatabaseError) -> bool;
 type Kind = fn(sqlx::Error) -> StorageError;
 
 /// What a refusal of the database is, the first that applies: a mistake of the API when none does.
-const REFUSALS: [(Applies, Kind); 3] = [
-    (is_conflict, |error| StorageError::Conflict(error.into())),
+const REFUSALS: [(Applies, Kind); 5] = [
+    (is_duplicate, |error| StorageError::Duplicate(error.into())),
+    (is_reference, |error| StorageError::Reference(error.into())),
+    (is_full, |error| StorageError::Full(error.into())),
     (is_busy, StorageError::Unavailable),
     (is_ending, StorageError::Interrupted),
 ];
@@ -93,17 +113,26 @@ fn refusal_kind(refusal: &dyn DatabaseError) -> Kind {
     REFUSALS.iter().find(|(applies, _)| applies(refusal)).map_or(StorageError::Database, |(_, kind)| *kind)
 }
 
-fn is_conflict(refusal: &dyn DatabaseError) -> bool {
-    matches!(
-        refusal.kind(),
-        ErrorKind::UniqueViolation | ErrorKind::ForeignKeyViolation | ErrorKind::ExclusionViolation
-    )
+fn is_duplicate(refusal: &dyn DatabaseError) -> bool {
+    matches!(refusal.kind(), ErrorKind::UniqueViolation | ErrorKind::ExclusionViolation)
+}
+
+fn is_reference(refusal: &dyn DatabaseError) -> bool {
+    has_code(refusal, &RESTRICTED) || is_restricted(refusal) || refusal.kind() == ErrorKind::ForeignKeyViolation
+}
+
+fn is_restricted(refusal: &dyn DatabaseError) -> bool {
+    let (code, message) = SQLITE_RESTRICTED;
+
+    has_code(refusal, &[code]) && refusal.message() == message
+}
+
+fn is_full(refusal: &dyn DatabaseError) -> bool {
+    has_code(refusal, &FULL) || has_number(refusal, &MYSQL_FULL)
 }
 
 fn is_busy(refusal: &dyn DatabaseError) -> bool {
-    let mysql = refusal.try_downcast_ref::<MySqlDatabaseError>();
-
-    has_code(refusal, &BUSY) || mysql.is_some_and(|refusal| MYSQL_BUSY.contains(&refusal.number()))
+    has_code(refusal, &BUSY) || has_number(refusal, &MYSQL_BUSY)
 }
 
 fn is_ending(refusal: &dyn DatabaseError) -> bool {
@@ -112,6 +141,10 @@ fn is_ending(refusal: &dyn DatabaseError) -> bool {
 
 fn has_code(refusal: &dyn DatabaseError, codes: &[&str]) -> bool {
     refusal.code().is_some_and(|code| codes.contains(&&*code))
+}
+
+fn has_number(refusal: &dyn DatabaseError, numbers: &[u16]) -> bool {
+    refusal.try_downcast_ref::<MySqlDatabaseError>().is_some_and(|refusal| numbers.contains(&refusal.number()))
 }
 
 /// The error of a query without an answer: no connection was free, the connection broke, or the code is wrong.
@@ -145,19 +178,26 @@ fn failed(error: StorageError) -> Problem {
     let broken = "The API lost its connection to the data. Read what is stored before you send a change again.";
 
     match error {
-        StorageError::Conflict(_) => {
-            Problem::new(StatusCode::CONFLICT, "The data conflicts with what is stored.").with_cause(error)
-        }
         StorageError::Interrupted(_) => Problem::new(StatusCode::SERVICE_UNAVAILABLE, broken).with_cause(error),
+        StorageError::Duplicate(_) | StorageError::Reference(_) => conflicting(error),
         _ => stuck(error),
     }
 }
 
+fn conflicting(error: StorageError) -> Problem {
+    let detail = match error {
+        StorageError::Reference(_) => "The resource is used by another one, or names one that does not exist.",
+        _ => "The data conflicts with what is stored.",
+    };
+
+    Problem::new(StatusCode::CONFLICT, detail).with_cause(error)
+}
+
 /// The answer to an error that lasts until someone repairs it.
 fn stuck(error: StorageError) -> Problem {
-    if matches!(error, StorageError::Full { .. }) {
-        return Problem::new(StatusCode::INSUFFICIENT_STORAGE, "The storage is full.").with_cause(error);
+    match error {
+        StorageError::Full(_) => Problem::full(error),
+        StorageError::File(error) => error.into(),
+        _ => Problem::internal(error),
     }
-
-    Problem::internal(error)
 }

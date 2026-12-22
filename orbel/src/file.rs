@@ -45,6 +45,14 @@ fn written(folder: &Path, content: impl FnOnce(&mut File) -> io::Result<()>) -> 
     Ok(file)
 }
 
+/// Creates an empty file in the folder, then deletes it: fails when the folder is missing and cannot be made, or takes
+/// no file. It does not see a full disk.
+pub(crate) fn try_write(folder: &Path) -> io::Result<()> {
+    create(folder)?;
+
+    NamedTempFile::new_in(folder)?.close()
+}
+
 /// Waits until no other holder has the lock of this name, in this process or another, and holds it until the file is
 /// dropped.
 pub(crate) fn lock(folder: &Path, name: &str) -> io::Result<File> {
