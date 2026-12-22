@@ -4,46 +4,14 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use futures_util::future::join_all;
 use orbel::testing::Client;
-use orbel::{App, Config, Database, Resource, Router, Secret, Session, Sessions, StatusCode};
+use orbel::{App, Config, Resource, Router, Secret, Session, Sessions, StatusCode};
 use tempfile::TempDir;
-use tokio::task::yield_now;
-use tower_sessions_core::SessionStore;
-use tower_sessions_core::session::{Id, Record};
-use tower_sessions_core::session_store::Result as Stored;
-use tower_sessions_sqlx_store::SqliteStore;
+
+use crate::table;
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
-
-/// A store that looks for an id before it writes it, as those of `PostgreSQL` and `MySQL`.
-#[derive(Debug)]
-struct TwoSteps(Arc<dyn SessionStore>);
-
-#[async_trait]
-impl SessionStore for TwoSteps {
-    async fn create(&self, record: &mut Record) -> Stored<()> {
-        if self.load(&record.id).await?.is_some() {
-            record.id = Id::default();
-        }
-
-        yield_now().await;
-        self.save(record).await
-    }
-
-    async fn save(&self, record: &Record) -> Stored<()> {
-        self.0.save(record).await
-    }
-
-    async fn load(&self, id: &Id) -> Stored<Option<Record>> {
-        self.0.load(id).await
-    }
-
-    async fn delete(&self, id: &Id) -> Stored<()> {
-        self.0.delete(id).await
-    }
-}
 
 async fn me(session: Session<String>) -> Resource<String> {
     Resource(session.values)
@@ -51,12 +19,14 @@ async fn me(session: Session<String>) -> Resource<String> {
 
 /// The settings of a server with a connection of its own to the database of the folder.
 async fn server(folder: &TempDir) -> Outcome<Config> {
-    let url = Secret::new(format!("sqlite:{}", folder.path().join("api.sqlite").display()));
-    let Database::Sqlite(pool) = Database::connect(&url).await? else { return Err("not SQLite".into()) };
-    let store = SqliteStore::new(pool);
-    store.migrate().await?;
+    sharing(&Secret::new(format!("sqlite:{}", folder.path().join("api.sqlite").display()))).await
+}
 
-    Ok(Config { session_path: "missing".into(), session_store: Some(Arc::new(store)), ..Config::default() })
+/// The settings of a server that keeps its sessions in this database.
+async fn sharing(url: &Secret) -> Outcome<Config> {
+    let store = Arc::new(table::open(url).await?);
+
+    Ok(Config { session_path: "missing".into(), session_store: Some(store), ..Config::default() })
 }
 
 /// The status of `GET /me` on the server, for the client of this token.
@@ -139,15 +109,16 @@ async fn rotates_a_token_once_on_every_server() -> Outcome<()> {
     rotate_once(&server(&folder).await?, &server(&folder).await?).await
 }
 
-#[tokio::test]
-async fn rotates_a_token_once_on_a_server_whose_store_takes_two_steps() -> Outcome<()> {
-    let folder = tempfile::tempdir()?;
-    let config = server(&folder).await?;
-    let store = config.session_store.clone().ok_or("no store")?;
-    let sessions = Sessions::new(&Config { session_store: Some(Arc::new(TwoSteps(store))), ..config });
-    let session = sessions.start("1", 7).await?;
+/// `TEST_DATABASES` names each server of a database, as in `databases.rs`. Without it, this test checks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn rotates_a_token_once_on_every_server_of_a_database() -> Outcome<()> {
+    for database in std::env::var("TEST_DATABASES").unwrap_or_default().split_whitespace() {
+        let (_name, url) = database.split_once('=').ok_or("no address")?;
+        let url = Secret::new(url);
 
-    assert_eq!(refusals([&sessions, &sessions.clone()], &session).await, [StatusCode::UNAUTHORIZED; 11]);
+        rotate_once(&sharing(&url).await?, &sharing(&url).await?).await?;
+    }
+
     Ok(())
 }
 

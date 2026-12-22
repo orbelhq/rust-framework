@@ -7,7 +7,6 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use time::OffsetDateTime;
-use tokio::sync::Mutex;
 use tower_sessions_core::SessionStore;
 use tower_sessions_core::session::{Id, Record};
 
@@ -40,9 +39,9 @@ const MARK_LIFETIME: Duration = Duration::from_hours(401 * 24);
 /// Each request with a session reads the store twice: for the session, and for the end of those of its account.
 ///
 /// The sessions are in the files of `SESSION_PATH`, for one server. For several servers, set
-/// [`Config::session_store`] to a store that they share, any [`SessionStore`] of
-/// [tower-sessions](https://docs.rs/tower-sessions): `tower-sessions-redis-store` for Redis, or
-/// `tower-sessions-sqlx-store` for the database of the API.
+/// [`Config::session_store`] to a store that they share: [`DatabaseSessions`](crate::DatabaseSessions) for the database
+/// of the API, or any [`SessionStore`] of [tower-sessions](https://docs.rs/tower-sessions), such as
+/// `tower-sessions-redis-store` for Redis.
 ///
 /// ```
 /// use orbel::{Config, Sessions};
@@ -64,42 +63,13 @@ const MARK_LIFETIME: Duration = Duration::from_hours(401 * 24);
 /// its memory is full, may also forget that [`end_all`](Self::end_all) ended a session. The expired ones are its own to
 /// remove.
 ///
-/// Its `create` must give another id to a record whose id is taken, in one step: this is how one request at most
-/// [rotates](Self::rotate) a token on all the servers. The stores of `tower-sessions-sqlx-store` for `PostgreSQL` and
-/// `MySQL` look for the id first: one request at most rotates a token among the clones of a `Sessions`, but two servers
-/// that do it at the same instant may each give a session.
-///
-/// In the database of the tables:
-///
-/// ```
-/// use std::sync::Arc;
-/// use std::time::Duration;
-///
-/// use orbel::{Config, Database, Secret};
-/// use tower_sessions_core::ExpiredDeletion;
-/// use tower_sessions_sqlx_store::SqliteStore;
-///
-/// # #[tokio::main(flavor = "current_thread")]
-/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// # let folder = tempfile::tempdir()?;
-/// # let url = Secret::new(format!("sqlite:{}/api.sqlite", folder.path().display()));
-/// # let mut config = Config::default();
-/// if let Database::Sqlite(pool) = Database::connect(&url).await? {
-///     let store = SqliteStore::new(pool);
-///     store.migrate().await?;
-///     tokio::spawn(store.clone().continuously_delete_expired(Duration::from_mins(15)));
-///     config.session_store = Some(Arc::new(store));
-/// }
-/// # assert!(config.session_store.is_some());
-/// # Ok(())
-/// # }
-/// ```
+/// Its `create` must give another id to a record whose id is taken, in one step: this is how one request
+/// [rotates](Self::rotate) a token, among all the servers. The stores of `tower-sessions-sqlx-store` 0.16 for
+/// `PostgreSQL` and `MySQL` take two steps: use [`DatabaseSessions`](crate::DatabaseSessions).
 #[derive(Debug, Clone)]
 pub struct Sessions {
     store: Arc<dyn SessionStore>,
     lifetime: Duration,
-    /// Lets one rotation at a time create its mark, for the stores that look for an id before they write it.
-    marking: Arc<Mutex<()>>,
 }
 
 impl Sessions {
@@ -109,7 +79,7 @@ impl Sessions {
         let shared = config.session_store.clone();
         let store = shared.unwrap_or_else(|| Arc::new(CachedSessions(Cache::new(&config.session_path))));
 
-        Self { store, lifetime: config.session_lifetime.min(LONGEST), marking: Arc::default() }
+        Self { store, lifetime: config.session_lifetime.min(LONGEST) }
     }
 
     /// Starts a session of `account`, for example when a user signs in. Give its token to the client once.
@@ -216,7 +186,6 @@ impl Sessions {
     async fn mark_rotated(&self, token: &str) -> Result<(Id, bool)> {
         let mut mark = record(&format!("rotated:{token}"), ROTATED, Value::Null, self.lifetime);
         let asked = mark.id;
-        let _alone = self.marking.lock().await;
         self.store.create(&mut mark).await.map_err(Problem::internal)?;
 
         Ok((mark.id, mark.id == asked))
