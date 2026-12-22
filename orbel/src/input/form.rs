@@ -1,9 +1,5 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
-
-use serde::de::value::MapDeserializer;
-use serde::de::{Deserializer, IntoDeserializer, Visitor};
-use serde::forward_to_deserialize_any;
-use serde_json::{Error, Value};
 
 use crate::upload::Upload;
 
@@ -15,77 +11,33 @@ pub(crate) struct Sent {
     pub(crate) files: HashMap<String, Upload>,
 }
 
-/// A form that serde reads: JSON cannot hold the bytes of its files.
-#[derive(Debug)]
-pub(super) enum Node {
-    Json(Value),
-    Bytes(Vec<u8>),
-    Members(HashMap<String, Self>),
+thread_local! {
+    /// The files of the form that serde reads right now on this thread, empty the rest of the time.
+    ///
+    /// Serde carries texts and numbers, never an open file: the type of an input gets the name of the field, and
+    /// [`take_file`] its file. A JSON body that gives such a name finds none, so that no client can name a file of the
+    /// server.
+    static FILES: RefCell<HashMap<String, Upload>> = RefCell::default();
 }
 
-impl Node {
-    /// The form of these texts, already typed, and of its files.
-    pub(super) fn of(texts: &Value, files: HashMap<String, Upload>) -> Self {
-        let texts =
-            texts.as_object().cloned().unwrap_or_default().into_iter().map(|(name, text)| (name, Self::Json(text)));
-        let files = files.into_iter().map(|(name, file)| (name, Self::from(file)));
+/// Deletes the files that the type of the input did not take, even after a panic.
+struct Forgotten;
 
-        Self::Members(texts.chain(files).collect())
-    }
-
-    /// The JSON of the node, `null` for a file.
-    fn into_json(self) -> Value {
-        if let Self::Json(value) = self { value } else { Value::Null }
+impl Drop for Forgotten {
+    fn drop(&mut self) {
+        FILES.take();
     }
 }
 
-/// A file as the members that [`Upload`] reads.
-impl From<Upload> for Node {
-    fn from(file: Upload) -> Self {
-        let name = (String::from("name"), Self::Json(file.name.into()));
+/// Runs `read`, which finds these files with [`take_file`], and gives its result with the fields of those that it left.
+pub(super) fn with_files<T>(files: HashMap<String, Upload>, read: impl FnOnce() -> T) -> (T, Vec<String>) {
+    FILES.set(files);
+    let _forgotten = Forgotten;
 
-        Self::Members(HashMap::from([name, (String::from("content"), Self::Bytes(file.content))]))
-    }
+    (read(), FILES.with_borrow(|files| files.keys().cloned().collect()))
 }
 
-impl IntoDeserializer<'_, Error> for Node {
-    type Deserializer = Self;
-
-    fn into_deserializer(self) -> Self {
-        self
-    }
-}
-
-impl<'de> Deserializer<'de> for Node {
-    type Error = Error;
-
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        match self {
-            Self::Json(value) => value.deserialize_any(visitor),
-            Self::Bytes(content) => visitor.visit_byte_buf(content),
-            Self::Members(members) => visitor.visit_map(MapDeserializer::new(members.into_iter())),
-        }
-    }
-
-    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        if matches!(self, Self::Json(Value::Null)) { visitor.visit_none() } else { visitor.visit_some(self) }
-    }
-
-    fn deserialize_newtype_struct<V: Visitor<'de>>(self, _: &'static str, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_newtype_struct(self)
-    }
-
-    fn deserialize_enum<V: Visitor<'de>>(
-        self,
-        name: &'static str,
-        variants: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
-        self.into_json().deserialize_enum(name, variants, visitor)
-    }
-
-    forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit unit_struct seq tuple
-        tuple_struct map struct identifier ignored_any
-    }
+/// The file of a field, once.
+pub(crate) fn take_file(field: &str) -> Option<Upload> {
+    FILES.with_borrow_mut(|files| files.remove(field))
 }
