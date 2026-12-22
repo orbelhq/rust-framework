@@ -1,6 +1,6 @@
 use axum::Extension;
 use axum::extract::{Request, State};
-use axum::response::Response;
+use axum::response::{AppendHeaders, Response};
 use http::{HeaderMap, StatusCode};
 
 use super::Operation;
@@ -61,9 +61,16 @@ impl<T: Describe, E> Describe for Result<T, E> {
     }
 }
 
-/// An answer with more headers.
-impl<H, T: Describe> Describe for (H, T) {
+/// Two extractors as one argument, `(Path(id), precondition): (Path<i64>, Precondition)`, for a handler that needs more
+/// than four; or an answer with more headers.
+impl<A: Describe, B: Describe> Describe for (A, B) {
     fn describe(operation: &mut Operation<'_>) {
-        T::describe(operation);
+        A::describe(operation);
+        B::describe(operation);
     }
 }
+
+/// The headers of an answer.
+impl<K, V, const N: usize> Describe for [(K, V); N] {}
+
+impl<I> Describe for AppendHeaders<I> {}

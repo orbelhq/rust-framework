@@ -25,7 +25,8 @@ pub struct CreateUser {
 ```
 
 A handler is one of Axum: an async function of up to four extractors. `State` gives it the state of its router, and what
-reads the body comes last:
+reads the body comes last. Two extractors can share an argument, when four are not enough:
+`(Path(id), precondition): (Path<i64>, Precondition)`.
 
 ```rust
 async fn create(
