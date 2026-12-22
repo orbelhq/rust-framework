@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.0-alpha.5] - 2026-12-22
+
 ### Changed
 
 - **Breaking:** `Table::try_update` and `Table::try_delete` take the place of `update_if` and `delete_if`. Their closure
