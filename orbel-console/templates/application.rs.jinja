@@ -69,22 +69,28 @@ impl {{ names.models }} {
     }
 
     /// Changes the fields sent, unless `allow` refuses the stored version: nothing comes between the two.
-    pub(crate) async fn update(
+    pub(crate) async fn update<E: From<StorageError> + Send + 'static>(
         &self,
         id: i64,
         input: Update{{ names.model }},
-        allow: impl FnOnce(&{{ names.model }}) -> orbel::Result<()> + Send + 'static,
-    ) -> Result<Option<{{ names.model }}>, StorageError> {
-        self.0.update_if(id, allow, |stored| *stored = input.applied_to({{ "stored" if is_copied else "stored.clone()" }})).await
+        allow: impl FnOnce(&{{ names.model }}) -> Result<(), E> + Send + 'static,
+    ) -> Result<Option<{{ names.model }}>, E> {
+        let change = |stored: &mut {{ names.model }}| {
+            allow(stored)?;
+            *stored = input.applied_to({{ "stored" if is_copied else "stored.clone()" }});
+            Ok(())
+        };
+
+        self.0.try_update(id, change).await?
     }
 
     /// Tells whether the {{ names.singular }} existed. It stays when `allow` refuses it.
-    pub(crate) async fn delete(
+    pub(crate) async fn delete<E: From<StorageError> + Send + 'static>(
         &self,
         id: i64,
-        allow: impl FnOnce(&{{ names.model }}) -> orbel::Result<()> + Send + 'static,
-    ) -> Result<bool, StorageError> {
-        self.0.delete_if(id, allow).await
+        allow: impl FnOnce(&{{ names.model }}) -> Result<(), E> + Send + 'static,
+    ) -> Result<bool, E> {
+        self.0.try_delete(id, allow).await?
     }
 }
 

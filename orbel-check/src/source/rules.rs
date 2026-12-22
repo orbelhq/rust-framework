@@ -112,6 +112,16 @@ impl Checker<'_> {
         }
     }
 
+    /// A name of HTTP that a layer takes from `orbel`, such as `orbel::Problem`.
+    pub(super) fn core_name(&mut self, path: &[String], line: usize) {
+        let layer = self.kind.place.as_ref().map(|place| place.layer);
+        let refused = layer.and_then(|layer| Some((layer.name, layer.refused_from_core(path)?)));
+
+        if let Some((layer, name)) = refused {
+            self.flag(line, format!("the {layer} layer uses `orbel::{name}`, which is of HTTP"));
+        }
+    }
+
     /// A layer imports nothing from the façade of its domain, which has the names of every layer, nor the façade.
     pub(super) fn facade_import(&mut self, path: &[String], line: usize) {
         let taken = self.taken_from_facade(path).map(|taken| taken.into_iter().next());

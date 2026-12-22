@@ -97,6 +97,22 @@ fn keeps_sql_in_the_infrastructure_layer() {
 }
 
 #[test]
+fn keeps_what_is_of_http_in_the_core_in_the_interface_layer() {
+    let text =
+        "use orbel::{Page, Problem};\nuse crate::reports::Problem as Report;\n\nfn check() -> orbel::Result<()> {}\n";
+
+    for layer in ["application", "domain", "infrastructure"] {
+        let expected = format!(
+            "1: the {layer} layer uses `orbel::Problem`, which is of HTTP\n\
+             4: the {layer} layer uses `orbel::Result`, which is of HTTP\n"
+        );
+        assert_eq!(report(&format!("src/users/{layer}.rs"), text), expected);
+    }
+
+    assert_eq!(report("src/users/interface.rs", text), "");
+}
+
+#[test]
 fn lets_the_interface_layer_use_http() {
     assert_eq!(report("src/users/interface.rs", include_str!("../../fixtures/application.rs.txt")), "");
 }

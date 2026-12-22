@@ -8,12 +8,12 @@ use sqlx::{
     query_with,
 };
 
+use super::Model;
 use super::columns::columns;
 use super::connection::Source;
 use super::engine::Engine;
-use super::records::{Answer, Change, Check, Query, Records, Result};
+use super::records::{Answer, Change, Query, Records, Result};
 use super::statements::{count, delete, insert, select, select_one, select_to_change, update};
-use super::{Model, StorageError};
 use crate::page::{Page, Paging};
 
 /// The table of a model in a database.
@@ -62,21 +62,20 @@ where
         connected.finish().await.map(|()| created)
     }
 
-    async fn change<T: Row<E>>(&self, id: i64, allow: Check<T>, change: Change<T>) -> Result<Option<T>> {
+    async fn change<T: Row<E>>(&self, id: i64, change: Change<T>) -> Result<Option<T>> {
         let mut connected = self.0.to_write().await?;
-        let Some(mut model) = row_to_change(connected.connection(), id, allow).await? else {
+        let Some(model) = row_to_change(connected.connection(), id, change).await? else {
             connected.finish().await?;
 
             return Ok(None);
         };
-        change(&mut model);
         write(connected.connection(), &update::<T>(id, columns(&model)?)).await?;
         let stored = rows(connected.connection(), &select_one::<T>(id)).await?.pop();
 
         connected.finish().await.map(|()| stored)
     }
 
-    async fn remove<T: Row<E>>(&self, id: i64, allow: Check<T>) -> Result<bool> {
+    async fn remove<T: Row<E>>(&self, id: i64, allow: Change<T>) -> Result<bool> {
         let mut connected = self.0.to_write().await?;
 
         if row_to_change(connected.connection(), id, allow).await?.is_none() {
@@ -105,19 +104,19 @@ where
     query_scalar_with(AssertSqlSafe(sql), values).fetch_one(connection).await
 }
 
-/// The model of the id, that no other transaction changes before the end of this one, unless `allow` refuses it.
+/// The model of the id, changed, that no other transaction changes before the end of this one, unless `change` refuses
+/// it.
 async fn row_to_change<'connection, E: Engine, T: Row<E>>(
     connection: impl Executor<'connection, Database = E>,
     id: i64,
-    allow: Check<T>,
+    change: Change<T>,
 ) -> Result<Option<T>>
 where
     SqlxValues: IntoArguments<E>,
 {
     let found = rows(connection, &select_to_change::<T>(id)).await?.pop();
-    found.as_ref().map_or(Ok(()), allow).map_err(StorageError::Refused)?;
 
-    Ok(found)
+    Ok(found.and_then(|mut model| change(&mut model).then_some(model)))
 }
 
 /// The statement in the SQL of the database, and its values.
@@ -181,11 +180,11 @@ where
         self.insert(model).boxed()
     }
 
-    fn update(&self, id: i64, allow: Check<T>, change: Change<T>) -> Answer<'_, Option<T>> {
-        self.change(id, allow, change).boxed()
+    fn update(&self, id: i64, change: Change<T>) -> Answer<'_, Option<T>> {
+        self.change(id, change).boxed()
     }
 
-    fn delete(&self, id: i64, allow: Check<T>) -> Answer<'_, bool> {
+    fn delete(&self, id: i64, allow: Change<T>) -> Answer<'_, bool> {
         self.remove(id, allow).boxed()
     }
 }

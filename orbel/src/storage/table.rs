@@ -1,10 +1,11 @@
-use std::fmt;
 use std::sync::Arc;
+use std::{fmt, result};
 
-use super::records::{Records, Result, records};
+use tokio::sync::oneshot::{Receiver, Sender, channel};
+
+use super::records::{Change, Records, Result, records};
 use super::selection::Selection;
 use super::{Model, Storage};
-use crate::reply;
 
 /// The models of a type, in the table that [`Model::TABLE`] names. Its clones share the same table.
 ///
@@ -83,37 +84,86 @@ impl<T: Model> Table<T> {
     }
 
     /// Changes the model of the id, and gives it back; `None` when it does not exist. No other change of the table
-    /// comes between the model that `update` receives and the one that it leaves. The id stays the same.
+    /// comes between the model that `change` receives and the one that it leaves. The id stays the same.
     ///
     /// # Errors
     ///
     /// When the table cannot be read or written.
-    pub async fn update(&self, id: i64, update: impl FnOnce(&mut T) + Send + 'static) -> Result<Option<T>> {
-        self.update_if(id, |_| Ok(()), update).await
+    pub async fn update(&self, id: i64, change: impl FnOnce(&mut T) + Send + 'static) -> Result<Option<T>> {
+        let change = |stored: &mut T| {
+            change(stored);
+            true
+        };
+
+        self.records.update(id, Box::new(change)).await
     }
 
-    /// Changes the model of the id as [`update`](Self::update) does, unless `allow` refuses the one that is stored. No
-    /// other change comes between the two, so that a client never undoes a change that it has not seen:
+    /// Changes the model of the id as [`update`](Self::update) does, unless `change` refuses: its error is the inner
+    /// one, and nothing is stored. A rule of the model keeps its own error, which knows nothing of the storage:
     ///
     /// ```
-    /// use orbel::{Model, Precondition, StorageError, Table};
-    ///
-    /// # async fn change<T: Model>(table: &Table<T>, precondition: Precondition) -> Result<Option<T>, StorageError> {
-    /// table.update_if(7, move |stored| precondition.check(stored), |stored| { /* ... */ }).await
+    /// use orbel::{Model, StorageError, Table};
+    /// # use orbel::Values;
+    /// # use serde::{Deserialize, Serialize};
+    /// #
+    /// # #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+    /// # struct Product {
+    /// #     id: i64,
+    /// #     stock: i64,
     /// # }
+    /// #
+    /// # impl Model for Product {
+    /// #     const TABLE: &'static str = "products";
+    /// #
+    /// #     fn id_mut(&mut self) -> &mut i64 {
+    /// #         &mut self.id
+    /// #     }
+    /// #
+    /// #     fn values(&self) -> Values {
+    /// #         vec![("stock", self.stock.into())]
+    /// #     }
+    /// # }
+    ///
+    /// #[derive(Debug, thiserror::Error)]
+    /// #[error("the product is out of stock")]
+    /// struct OutOfStock;
+    ///
+    /// impl Product {
+    ///     fn take_one(&mut self) -> Result<(), OutOfStock> {
+    ///         if self.stock == 0 {
+    ///             return Err(OutOfStock);
+    ///         }
+    ///
+    ///         self.stock -= 1;
+    ///         Ok(())
+    ///     }
+    /// }
+    ///
+    /// #[derive(Debug, thiserror::Error)]
+    /// enum SaleError {
+    ///     #[error(transparent)]
+    ///     OutOfStock(#[from] OutOfStock),
+    ///     #[error(transparent)]
+    ///     Storage(#[from] StorageError),
+    /// }
+    ///
+    /// async fn sell(products: &Table<Product>, id: i64) -> Result<Option<Product>, SaleError> {
+    ///     Ok(products.try_update(id, Product::take_one).await??)
+    /// }
     /// ```
     ///
     /// # Errors
     ///
-    /// [`Refused`](super::StorageError::Refused) with the problem of `allow`, or when the table cannot be read or
-    /// written.
-    pub async fn update_if(
+    /// When the table cannot be read or written; the inner one is that of `change`.
+    pub async fn try_update<E: Send + 'static>(
         &self,
         id: i64,
-        allow: impl FnOnce(&T) -> reply::Result<()> + Send + 'static,
-        update: impl FnOnce(&mut T) + Send + 'static,
-    ) -> Result<Option<T>> {
-        self.records.update(id, Box::new(allow), Box::new(update)).await
+        change: impl FnOnce(&mut T) -> result::Result<(), E> + Send + 'static,
+    ) -> Result<result::Result<Option<T>, E>> {
+        let (change, refused) = refusable(change);
+        let updated = self.records.update(id, change).await?;
+
+        Ok(unless_refused(refused, updated))
     }
 
     /// Deletes the model of the id, and tells whether it existed. Its id is never given to another one.
@@ -122,22 +172,49 @@ impl<T: Model> Table<T> {
     ///
     /// When the table cannot be read or written.
     pub async fn delete(&self, id: i64) -> Result<bool> {
-        self.delete_if(id, |_| Ok(())).await
+        self.records.delete(id, Box::new(|_| true)).await
     }
 
-    /// Deletes the model of the id as [`delete`](Self::delete) does, unless `allow` refuses the one that is stored.
+    /// Deletes the model of the id as [`delete`](Self::delete) does, unless `allow` refuses the one that is stored: its
+    /// error is the inner one, and nothing is deleted.
     ///
     /// # Errors
     ///
-    /// [`Refused`](super::StorageError::Refused) with the problem of `allow`, or when the table cannot be read or
-    /// written.
-    pub async fn delete_if(
+    /// When the table cannot be read or written; the inner one is that of `allow`.
+    pub async fn try_delete<E: Send + 'static>(
         &self,
         id: i64,
-        allow: impl FnOnce(&T) -> reply::Result<()> + Send + 'static,
-    ) -> Result<bool> {
-        self.records.delete(id, Box::new(allow)).await
+        allow: impl FnOnce(&T) -> result::Result<(), E> + Send + 'static,
+    ) -> Result<result::Result<bool, E>> {
+        let (change, refused) = refusable(|stored: &mut T| allow(stored));
+        let deleted = self.records.delete(id, change).await?;
+
+        Ok(unless_refused(refused, deleted))
     }
+}
+
+/// The change for the storage, which knows no error but its own, and where the one of `change` arrives.
+fn refusable<T, E: Send + 'static>(
+    change: impl FnOnce(&mut T) -> result::Result<(), E> + Send + 'static,
+) -> (Change<T>, Receiver<E>) {
+    let (refusal, refused) = channel();
+
+    (Box::new(move |stored| accepted(change(stored), refusal)), refused)
+}
+
+/// Tells whether the change went well, and sends the error otherwise, unless the caller has left.
+fn accepted<E>(changed: result::Result<(), E>, refusal: Sender<E>) -> bool {
+    match changed {
+        Ok(()) => true,
+        Err(error) => {
+            drop(refusal.send(error));
+            false
+        }
+    }
+}
+
+fn unless_refused<A, E>(mut refused: Receiver<E>, answer: A) -> result::Result<A, E> {
+    refused.try_recv().map_or(Ok(answer), Err)
 }
 
 impl<T> Clone for Table<T> {

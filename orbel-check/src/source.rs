@@ -147,6 +147,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
         for path in use_paths(&node.tree) {
             self.facade_import(&path, node.use_token.span.start().line);
+            self.core_name(&path, node.use_token.span.start().line);
         }
 
         visit::visit_item_use(self, node);
@@ -183,6 +184,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         }
 
         self.facade_path(&names(node), node.span().start().line);
+        self.core_name(&names(node), node.span().start().line);
         visit::visit_path(self, node);
     }
 

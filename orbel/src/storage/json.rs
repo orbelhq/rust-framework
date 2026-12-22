@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 use super::dates::sortable;
 use super::filter::Filter;
 use super::folder::{Files, JsonFolder, Staged, blocking};
-use super::records::{Answer, Change, Check, Query, Records, Result, Sort};
+use super::records::{Answer, Change, Query, Records, Result, Sort};
 use super::rows;
 use super::transaction::{Held, Slot};
 use super::{Model, StorageError};
@@ -121,11 +121,11 @@ impl<T: Model> Records<T> for JsonTable {
         self.change(T::TABLE, |files| rows::insert(files, model)).boxed()
     }
 
-    fn update(&self, id: i64, allow: Check<T>, update: Change<T>) -> Answer<'_, Option<T>> {
-        self.change(T::TABLE, move |files| rows::change(files, id, allow, update)).boxed()
+    fn update(&self, id: i64, change: Change<T>) -> Answer<'_, Option<T>> {
+        self.change(T::TABLE, move |files| rows::change(files, id, change)).boxed()
     }
 
-    fn delete(&self, id: i64, allow: Check<T>) -> Answer<'_, bool> {
+    fn delete(&self, id: i64, allow: Change<T>) -> Answer<'_, bool> {
         self.change(T::TABLE, move |files| rows::remove(files, id, allow)).boxed()
     }
 }

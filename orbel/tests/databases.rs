@@ -148,19 +148,30 @@ async fn refuse_twice(books: &Table<Book>) -> Test {
     Ok(())
 }
 
-/// Refuses a book that is not in the version that a client saw.
-fn seen(book: &Book) -> orbel::Result<()> {
-    if book.pages == Some(612) { Ok(()) } else { Err(Problem::new(StatusCode::PRECONDITION_FAILED, "It changed.")) }
+/// The book is no longer in the version that a client saw.
+#[derive(Debug, PartialEq, Eq)]
+struct Changed;
+
+fn seen(book: &Book) -> Result<(), Changed> {
+    if book.pages == Some(612) { Ok(()) } else { Err(Changed) }
+}
+
+fn add_page_if_seen(book: &mut Book) -> Result<(), Changed> {
+    seen(book)?;
+    add_page(book);
+
+    Ok(())
 }
 
 /// Of ten clients that saw the same version of a book, one changes it.
 async fn change_if_seen(books: &Table<Book>) -> Test {
-    let changes = join_all((0..10).map(|_| books.update_if(2, seen, add_page))).await;
-    let refused = changes.iter().filter(|change| matches!(change, Err(StorageError::Refused(_)))).count();
+    let changes = join_all((0..10).map(|_| books.try_update(2, add_page_if_seen))).await;
+    let refused = changes.iter().filter(|change| matches!(change, Ok(Err(Changed)))).count();
 
     assert_eq!((refused, books.find(2).await?.and_then(|book| book.pages)), (9, Some(613)));
-    assert_eq!(books.delete_if(2, seen).await.err().map(status), Some(412));
-    assert_eq!((books.update_if(7, seen, add_page).await?, books.delete_if(7, seen).await?), (None, false));
+    assert_eq!(books.try_delete(2, seen).await?, Err(Changed));
+    assert_eq!(books.try_update(7, add_page_if_seen).await?, Ok(None));
+    assert_eq!(books.try_delete(7, seen).await?, Ok(false));
     Ok(())
 }
 

@@ -28,9 +28,8 @@ const MYSQL_FULL: [u16; 2] = [1021, 1114];
 
 /// Why a table cannot answer: a missing model is no error, but `None`.
 ///
-/// Its [`Problem`] is a `409` for a duplicate or a broken reference, that of the check that refused a change, a `503`
-/// when the database is down or too busy, with `Retry-After` when nothing changed, a `507` when a JSON table or the
-/// disk is full, and a `500` otherwise.
+/// Its [`Problem`] is a `409` for a duplicate or a broken reference, a `503` when the database is down or too busy,
+/// with `Retry-After` when nothing changed, a `507` when a JSON table or the disk is full, and a `500` otherwise.
 #[derive(Debug, ThisError)]
 #[non_exhaustive]
 pub enum StorageError {
@@ -42,10 +41,6 @@ pub enum StorageError {
     /// A JSON file has no such constraint.
     #[error(transparent)]
     Reference(Box<dyn Error + Send + Sync>),
-    /// The check of [`Table::update_if`](super::Table::update_if) or [`Table::delete_if`](super::Table::delete_if)
-    /// refused the stored model, for this reason: nothing changed.
-    #[error(transparent)]
-    Refused(Problem),
     /// The model has no such column to filter or to sort by. A JSON table without a model cannot tell it.
     #[error("the table `{table}` has no column `{column}`")]
     UnknownColumn {
@@ -171,7 +166,6 @@ fn unanswered(error: sqlx::Error) -> StorageError {
 impl From<StorageError> for Problem {
     fn from(error: StorageError) -> Self {
         match error {
-            StorageError::Refused(problem) => problem,
             StorageError::Unavailable(error) => unavailable(error),
             other => failed(other),
         }

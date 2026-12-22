@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `Table::try_update` and `Table::try_delete` take the place of `update_if` and `delete_if`. Their closure
+  refuses with an error of your own, such as that of a rule of the model, which knows nothing of HTTP:
+  `products.try_update(id, Product::take_one).await??`. The check and the change of `update_if` are now one closure.
+  `StorageError::Refused` is gone, and a refusal no longer ends a transaction.
+- **Breaking:** the use cases that `orbel make` writes name no type of HTTP: the check that `If-Match` gives them has any error
+  that a `StorageError` becomes, such as `Problem`.
+- **Breaking:** the check refuses what is of HTTP in `orbel` (`Problem`, `Result`, `StatusCode`, `Json`...) in the
+  `application`, `domain` and `infrastructure` layers of a domain: a use case has an error of its own, which the
+  `interface` layer turns into a `Problem`.
+
 ## [0.1.0-alpha.4] - 2026-12-22
 
 ### Added

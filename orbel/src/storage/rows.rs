@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use super::columns::columns;
 use super::folder::Files;
 use super::json::json;
-use super::records::{Change, Check, Result};
+use super::records::{Change, Result};
 use super::{Model, StorageError, Values};
 
 /// The models by id. A deleted one stays as `null`, so that no new one takes its id, as with a key of SQL.
@@ -23,17 +23,11 @@ pub(super) fn insert<T: Model>(files: &mut dyn Files, mut model: T) -> Result<T>
     keep(files, rows, id, model)
 }
 
-/// Changes the model of the id, which it keeps. The file stays as it is without such a model, or when `allow` refuses
+/// Changes the model of the id, which it keeps. The file stays as it is without such a model, or when `change` refuses
 /// it.
-pub(super) fn change<T: Model>(
-    files: &mut dyn Files,
-    id: i64,
-    allow: Check<T>,
-    change: Change<T>,
-) -> Result<Option<T>> {
+pub(super) fn change<T: Model>(files: &mut dyn Files, id: i64, change: Change<T>) -> Result<Option<T>> {
     let mut rows = read(files)?;
-    let Some(mut model) = take(&mut rows, id, allow)? else { return Ok(None) };
-    change(&mut model);
+    let Some(mut model) = take(&mut rows, id, change) else { return Ok(None) };
     *model.id_mut() = id;
 
     keep(files, rows, id, model).map(Some)
@@ -72,10 +66,10 @@ fn value_of<T: Model>(values: &Values, column: &'static str) -> Result<Json> {
     found.map(|(_, value)| json(value.clone())).ok_or(StorageError::UnknownColumn { table: T::TABLE, column })
 }
 
-/// Leaves `null` in the place of the model, and tells whether there was one.
-pub(super) fn remove<T: Model>(files: &mut dyn Files, id: i64, allow: Check<T>) -> Result<bool> {
+/// Leaves `null` in the place of the model, and tells whether there was one, that `allow` did not refuse.
+pub(super) fn remove<T: Model>(files: &mut dyn Files, id: i64, allow: Change<T>) -> Result<bool> {
     let mut rows = read(files)?;
-    let found = take(&mut rows, id, allow)?.is_some();
+    let found = take(&mut rows, id, allow).is_some();
 
     if found {
         // It has no limit of size, so that a table that is full can always lose a model.
@@ -86,12 +80,11 @@ pub(super) fn remove<T: Model>(files: &mut dyn Files, id: i64, allow: Check<T>) 
     Ok(found)
 }
 
-/// Takes the model of the id out of its place, where `null` stays, unless `allow` refuses it.
-fn take<T>(rows: &mut Rows<T>, id: i64, allow: Check<T>) -> Result<Option<T>> {
-    let found = rows.get_mut(&id).and_then(Option::take);
-    found.as_ref().map_or(Ok(()), allow).map_err(StorageError::Refused)?;
+/// Takes the model of the id, changed, out of its place, where `null` stays, unless `change` refuses it.
+fn take<T>(rows: &mut Rows<T>, id: i64, change: Change<T>) -> Option<T> {
+    let mut model = rows.get_mut(&id)?.take()?;
 
-    Ok(found)
+    change(&mut model).then_some(model)
 }
 
 /// The models of the file, none when it does not exist yet.

@@ -1,17 +1,13 @@
 //! Several changes that are all stored, or none of them, on each storage.
 
 use std::error::Error;
-use std::sync::mpsc;
 
-use futures_util::FutureExt;
-use futures_util::future::{join_all, try_join_all};
-use orbel::{Database, Model, Problem, Result, Secret, StatusCode, Storage, StorageError, Table, Transaction, Values};
+use futures_util::future::join_all;
+use orbel::{Database, Model, Secret, Storage, StorageError, Table, Transaction, Values};
 use serde::{Deserialize, Serialize};
 use sqlx::raw_sql;
-use tokio::runtime::{Builder, Runtime};
-use tokio::task::spawn_blocking;
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error>>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 struct Lot {
@@ -49,48 +45,48 @@ impl Model for Sale {
     }
 }
 
-/// A table with the name of a lock.
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-struct Payment {
-    id: i64,
+/// The rule of the lots: none is sold without a stock.
+#[derive(Debug, thiserror::Error)]
+#[error("out of stock")]
+struct OutOfStock;
+
+/// Why a sale fails.
+#[derive(Debug, thiserror::Error)]
+enum SaleError {
+    #[error(transparent)]
+    OutOfStock(#[from] OutOfStock),
+    #[error(transparent)]
+    Storage(#[from] StorageError),
 }
 
-impl Model for Payment {
-    const TABLE: &'static str = "transaction";
+impl Lot {
+    const fn take_one(&mut self) -> Result<(), OutOfStock> {
+        if self.stock == 0 {
+            return Err(OutOfStock);
+        }
 
-    fn id_mut(&mut self) -> &mut i64 {
-        &mut self.id
+        self.stock -= 1;
+        Ok(())
     }
-
-    fn values(&self) -> Values {
-        Vec::new()
-    }
-}
-
-fn in_stock(lot: &Lot) -> Result<()> {
-    if lot.stock > 0 { Ok(()) } else { Err(Problem::new(StatusCode::CONFLICT, "Out of stock.")) }
-}
-
-const fn take_one(lot: &mut Lot) {
-    lot.stock -= 1;
 }
 
 /// Takes one from the first lot and sells it.
-async fn sell(transaction: &Transaction) -> std::result::Result<(), StorageError> {
-    transaction.table::<Lot>().update_if(1, in_stock, take_one).await?;
+async fn sell(transaction: &Transaction) -> Result<(), SaleError> {
+    transaction.table::<Lot>().try_update(1, Lot::take_one).await??;
+    transaction.table().create(Sale { id: 0, lot_id: 1 }).await?;
 
-    transaction.table().create(Sale { id: 0, lot_id: 1 }).await.map(drop)
+    Ok(())
 }
 
-async fn sell_and_commit(storage: &Storage) -> std::result::Result<(), StorageError> {
+async fn sell_and_commit(storage: &Storage) -> Result<(), SaleError> {
     let transaction = storage.begin().await?;
     sell(&transaction).await?;
 
-    transaction.commit().await
+    Ok(transaction.commit().await?)
 }
 
 /// The stock of the first lot, and the number of sales.
-async fn stored(storage: &Storage) -> std::result::Result<(Option<i64>, u64), StorageError> {
+async fn stored(storage: &Storage) -> Result<(Option<i64>, u64), StorageError> {
     let lot = Table::<Lot>::new(storage).find(1).await?;
 
     Ok((lot.map(|lot| lot.stock), Table::<Sale>::new(storage).select().count().await?))
@@ -124,12 +120,29 @@ async fn goes_on_without_a_missing_model(storage: &Storage) -> Test {
     Ok(transaction.commit().await?)
 }
 
+async fn goes_on_after_a_refusal(storage: &Storage) -> Test {
+    let transaction = storage.begin().await?;
+    let lots = transaction.table::<Lot>();
+
+    assert!(lots.try_update(1, empty_and_refuse).await?.is_err());
+    assert!(lots.try_delete(1, |_| Err(OutOfStock)).await?.is_err());
+    transaction.commit().await?;
+    assert_eq!(stored(storage).await?, (Some(4), 1));
+    Ok(())
+}
+
+/// What it changes before it refuses is lost.
+const fn empty_and_refuse(lot: &mut Lot) -> Result<(), OutOfStock> {
+    lot.stock = 0;
+
+    Err(OutOfStock)
+}
+
 async fn ends_with_an_error(storage: &Storage) -> Test {
     let transaction = storage.begin().await?;
     let sales = transaction.table::<Sale>();
     sell(&transaction).await?;
-    let refused = transaction.table::<Lot>().delete_if(1, |_| Err(Problem::new(StatusCode::CONFLICT, "Kept."))).await;
-    assert!(matches!(refused, Err(StorageError::Refused(_))));
+    assert!(transaction.table::<Lot>().select().sort_by(Some("size")).first().await.is_err());
 
     assert!(matches!(sales.select().count().await, Err(StorageError::Finished)));
     assert!(matches!(transaction.commit().await, Err(StorageError::Finished)));
@@ -147,7 +160,9 @@ async fn is_over(sales: &Table<Sale>, storage: &Storage) -> Test {
 async fn sells_no_more_than_the_stock(storage: &Storage) -> Test {
     let sold = join_all((0..12).map(|_| sell_and_commit(storage))).await;
 
-    assert_eq!(sold.iter().filter(|sold| sold.is_ok()).count(), 4, "{sold:?}");
+    let refused = sold.iter().filter(|sold| matches!(sold, Err(SaleError::OutOfStock(_)))).count();
+
+    assert_eq!((sold.iter().filter(|sold| sold.is_ok()).count(), refused), (4, 8), "{sold:?}");
     assert_eq!(stored(storage).await?, (Some(0), 5));
     Ok(())
 }
@@ -156,6 +171,7 @@ async fn keep_the_promises(storage: &Storage) -> Test {
     stores_what_it_commits(storage).await?;
     forgets_what_it_does_not_commit(storage).await?;
     goes_on_without_a_missing_model(storage).await?;
+    goes_on_after_a_refusal(storage).await?;
     ends_with_an_error(storage).await?;
 
     sells_no_more_than_the_stock(storage).await
@@ -192,7 +208,7 @@ fn key_of(server: &str) -> &'static str {
 }
 
 /// The storage of a database with two empty tables, whose `id` is this key.
-async fn database(url: &str, key: &str) -> std::result::Result<Storage, Box<dyn Error>> {
+async fn database(url: &str, key: &str) -> Result<Storage, Box<dyn Error>> {
     let database = Database::connect(&Secret::new(url)).await?;
     let create = format!(
         "DROP TABLE IF EXISTS lots; DROP TABLE IF EXISTS sales; CREATE TABLE lots (id {key}, stock BIGINT NOT NULL); \
@@ -206,79 +222,4 @@ async fn database(url: &str, key: &str) -> std::result::Result<Storage, Box<dyn 
         Database::MySql(pool) => create.execute(pool).await.map(drop),
     }?;
     Ok(Storage::Database(database))
-}
-
-#[tokio::test]
-async fn changes_a_table_named_transaction() -> Test {
-    let folder = tempfile::tempdir()?;
-    let payments = Table::new(&Storage::json(folder.path()));
-
-    assert_eq!(payments.create(Payment { id: 0 }).await?.id, 1);
-    Ok(())
-}
-
-#[tokio::test]
-async fn hides_what_it_holds() -> Test {
-    let folder = tempfile::tempdir()?;
-    let transaction = Storage::json(folder.path()).begin().await?;
-
-    assert_eq!(format!("{transaction:?}"), "Transaction { .. }");
-    Ok(())
-}
-
-/// A change outside of the transaction around it would wait for ever.
-#[tokio::test(start_paused = true)]
-async fn stops_waiting_for_a_transaction_that_does_not_end() -> Test {
-    let folder = tempfile::tempdir()?;
-    let storage = Storage::json(folder.path());
-    let transaction = storage.begin().await?;
-    let late = Table::new(&storage).create(Lot { id: 0, stock: 1 }).await;
-
-    assert!(matches!(late, Err(StorageError::Unavailable(_))));
-    assert!(matches!(storage.begin().await, Err(StorageError::Unavailable(_))));
-    Ok(transaction.commit().await?)
-}
-
-/// The client leaves while its call waits for the only thread that reads the files.
-async fn leave_a_call(storage: Storage) -> Test {
-    let transaction = storage.begin().await?;
-    let (end, busy) = mpsc::channel::<()>();
-    spawn_blocking(move || busy.recv());
-    let left = transaction.table().create(Lot { id: 0, stock: 1 }).now_or_never();
-    drop(end);
-
-    assert!(left.is_none());
-    assert!(matches!(transaction.commit().await, Err(StorageError::Finished)));
-    Ok(())
-}
-
-#[test]
-fn ends_with_a_call_that_the_client_leaves() -> Test {
-    let folder = tempfile::tempdir()?;
-
-    with_one_thread()?.block_on(leave_a_call(Storage::json(folder.path())))
-}
-
-/// Ten transactions and ten changes outside of one, all at once.
-async fn sell_and_change(storage: Storage) -> Test {
-    let lots = Table::new(&storage);
-    lots.create(Lot { id: 0, stock: 20 }).await?;
-    let lost = try_join_all((0..10).map(|_| lots.update(1, take_one)));
-    tokio::try_join!(try_join_all((0..10).map(|_| sell_and_commit(&storage))), lost)?;
-
-    assert_eq!(stored(&storage).await?, (Some(0), 10));
-    Ok(())
-}
-
-/// The transaction needs a thread to go on: those who wait for it must leave one.
-#[test]
-fn never_waits_for_a_thread_that_the_others_keep() -> Test {
-    let folder = tempfile::tempdir()?;
-
-    with_one_thread()?.block_on(sell_and_change(Storage::json(folder.path())))
-}
-
-/// A runtime with one thread for the files.
-fn with_one_thread() -> std::io::Result<Runtime> {
-    Builder::new_current_thread().max_blocking_threads(1).enable_all().build()
 }

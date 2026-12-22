@@ -111,8 +111,9 @@ says where each one keeps each concept.
 - A domain of an application has a façade and four layers: `interface` (HTTP: handlers, responses) calls `application`
   (use cases, inputs), which calls `infrastructure` (the access to its table); each may use `domain` (the model), which
   uses none and holds what several share. A layer cannot name one that it does not call, nor the façade; only
-  `interface` names `http`, `hyper`, `axum` or `tower`; only `infrastructure` names `sqlx`, except inside an attribute
-  such as `#[derive(sqlx::FromRow)]`. `orbel-check` refuses the rest. The façade joins them.
+  `interface` names `http`, `hyper`, `axum`, `tower` or what is of HTTP in `orbel`, such as `Problem`; only
+  `infrastructure` names `sqlx`, except inside an attribute such as `#[derive(sqlx::FromRow)]`. `orbel-check` refuses
+  the rest. The façade joins them.
 - Files use `name.rs` next to `name/`, never `mod.rs` (clippy `mod_module_files`).
 - Dependencies are explicit: a function receives what it uses. No global mutable state.
 
