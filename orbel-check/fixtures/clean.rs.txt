@@ -68,7 +68,8 @@ impl Countdown {
 }
 
 #[derive(Debug)]
-#[cfg_attr(test, derive(Clone))]
+#[cfg_attr(all(test, not(windows)), derive(Clone))]
+#[cfg(any(feature = "json", target_os = "linux"))]
 struct Record {
     #[doc = "allow is only a word here"]
     title: String,

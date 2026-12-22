@@ -17,6 +17,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- **Breaking:** the strict rules refuse `#[rustfmt::skip]`, `#[coverage]` and a `cfg` on anything but a test, a
+  feature or a platform, such as `cfg(coverage)` or `cfg(any())`. `xtask/src/main.rs` is a pinned file, the
+  `orbel` crates need an exact version, without a `[patch]` of them nor a `[replace]`, and no `.clippy.toml`,
+  `.rustfmt.toml`, `rust-toolchain` or `.cargo/config` takes the place of a pinned file.
 - **Breaking:** the headers that a handler answers in a tuple implement `Describe`: an array of headers, `HeaderMap` and
   `AppendHeaders` do. A `StatusCode` does not, as the document would still say `200`: an answer of your own describes it.
 - **Breaking:** `StorageError::Duplicate` and `StorageError::Reference` take the place of `Conflict`: another row has the

@@ -40,7 +40,8 @@ passed.
 | Parameters of any function, `self` included | 4 | clippy `too_many_arguments` |
 | Vague names (`data`, `item(s)`, `temp`, `tmp`, `helper(s)`, `manager(s)`, `util(s)`, `foo`, `bar`, `baz`), as a whole name or a word of one | 0 | strict rules, clippy `disallowed_names` |
 | Lines of a file / characters of a line | 300 / 120 | strict rules, rustfmt |
-| `#[allow]`, `#[expect]`, `#[warn]`, `#[ignore]`, `#[path]`, also inside `cfg_attr` | 0 | strict rules |
+| `#[allow]`, `#[expect]`, `#[warn]`, `#[ignore]`, `#[path]`, `#[rustfmt::skip]`, `#[coverage]`, also inside `cfg_attr` | 0 | strict rules |
+| A `cfg` on anything but `test`, `feature`, `unix`, `windows` and `target_os`, or an empty `any()`, `all()` | 0 | strict rules |
 | `macro_rules!`, `include!` (the rules cannot read inside them) | 0 | strict rules |
 | `unsafe` | 0 | rustc `unsafe_code = "forbid"` |
 | `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, `unreachable!`, `dbg!`, `print!`, indexing that can panic | 0 | clippy |
@@ -53,8 +54,12 @@ passed.
   not checked.
 - The limits hold for tests too. Tests return `Result` and use `?`; they never `unwrap`.
 - The pinned files are part of the rules: `clippy.toml`, `rustfmt.toml`, `rust-toolchain.toml`,
-  `.cargo/config.toml` and the `[workspace.lints]` table must equal their copy in `orbel-check/config/`, and every
-  package sets `[lints] workspace = true` and nothing else.
+  `.cargo/config.toml`, `xtask/src/main.rs` and the `[workspace.lints]` table must equal their copy in
+  `orbel-check/config/`, and every package sets `[lints] workspace = true` and nothing else. The `orbel` crates have an
+  exact version, and no `[patch]` or `[replace]` takes their place. No `.clippy.toml`, `.rustfmt.toml`, `rust-toolchain`
+  or `.cargo/config` stands beside them, since a tool would read it first.
+- Who can change `Cargo.toml`, the xtask or a workflow can turn the check off: `CODEOWNERS` and the protection of the
+  branch keep these changes for the owner. The check runs on one platform, which the code of another one does not reach.
 
 ## Never (blocking: `cargo xtask check`)
 

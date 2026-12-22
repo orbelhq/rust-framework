@@ -10,12 +10,13 @@ use syn::{
     UseGlob, UseName, UsePath, UseRename, Variant, Visibility,
 };
 
+use crate::condition;
 use crate::layer::Layer;
 use crate::syntax::{attribute_words, is_crate_root, last_name};
 use crate::violation::Violation;
 
-/// Attributes that quiet a lint, skip a test or move a module out of sight.
-const SUPPRESSIONS: [&str; 5] = ["allow", "expect", "warn", "ignore", "path"];
+/// Attributes that quiet a lint, skip a test, the format or the coverage, or move a module out of sight.
+const SUPPRESSIONS: [&str; 7] = ["allow", "expect", "warn", "ignore", "path", "skip", "coverage"];
 /// Macros whose content the strict rules cannot read.
 const OPAQUE_MACROS: [&str; 2] = ["macro_rules", "include"];
 
@@ -157,6 +158,11 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     fn visit_attribute(&mut self, node: &'ast Attribute) {
         if let Some(word) = attribute_words(&node.meta).into_iter().find(|word| SUPPRESSIONS.contains(&word.as_str())) {
             let message = format!("the attribute `{word}` is refused: fix the cause instead");
+            self.flag(node.pound_token.span.start().line, message);
+        }
+
+        if condition::hides(node) {
+            let message = String::from("a condition that can hide code from the check is refused");
             self.flag(node.pound_token.span.start().line, message);
         }
     }
