@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+mod variables;
+
 use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
@@ -14,6 +15,8 @@ use tower_sessions_core::SessionStore;
 use tracing::Level;
 
 use crate::middleware::Host;
+
+pub use variables::Variables;
 
 /// The environments where `APP_DEBUG` counts.
 const DEBUG_ENVIRONMENTS: [&str; 3] = ["local", "development", "testing"];
@@ -74,6 +77,8 @@ pub struct Config {
     pub database_url: Option<Secret>,
     /// The proxies in front of the API.
     pub trusted_proxies: Vec<IpNet>,
+    /// The variables themselves, where the project reads its own settings.
+    pub variables: Variables,
 }
 
 /// Where the tables of the API are.
@@ -166,6 +171,7 @@ impl Default for Config {
             session_store: None,
             database_url: None,
             trusted_proxies: Vec::new(),
+            variables: Variables::default(),
         }
     }
 }
@@ -177,12 +183,7 @@ impl Config {
     ///
     /// When the file cannot be read, or a variable has a value that it cannot take.
     pub fn load(file: &Path) -> Result<Self, ConfigError> {
-        let mut variables = file_variables(file)?;
-        variables.extend(
-            std::env::vars_os().filter_map(|(name, value)| name.into_string().ok().zip(value.into_string().ok())),
-        );
-
-        Self::from_variables(&variables)
+        Self::from_variables(&Variables::load(file)?)
     }
 
     /// Reads the settings from variables by name.
@@ -190,81 +191,49 @@ impl Config {
     /// # Errors
     ///
     /// When a variable has a value that it cannot take.
-    pub fn from_variables(variables: &HashMap<String, String>) -> Result<Self, ConfigError> {
-        let defaults = Self::default();
+    pub fn from_variables(variables: &Variables) -> Result<Self, ConfigError> {
+        let defaults = Self { variables: variables.clone(), ..Self::default() };
 
         Ok(Self {
-            name: read(variables, "APP_NAME")?.unwrap_or(defaults.name),
-            version: read(variables, "APP_VERSION")?.unwrap_or(defaults.version),
+            name: variables.get("APP_NAME")?.unwrap_or(defaults.name),
+            version: variables.get("APP_VERSION")?.unwrap_or(defaults.version),
             debug: debug(variables)?,
-            hosts: list(variables, "APP_HOSTS", str::parse)?,
+            hosts: variables.list("APP_HOSTS", str::parse)?,
             address: address(variables, defaults.address)?,
-            log_level: read(variables, "LOG_LEVEL")?.unwrap_or(defaults.log_level),
-            storage_path: read(variables, "STORAGE_PATH")?.unwrap_or(defaults.storage_path),
-            storage_driver: read(variables, "STORAGE_DRIVER")?.unwrap_or_default(),
-            cache_path: read(variables, "CACHE_PATH")?.unwrap_or(defaults.cache_path),
-            session_path: read(variables, "SESSION_PATH")?.unwrap_or(defaults.session_path),
-            upload_path: read(variables, "UPLOAD_PATH")?.unwrap_or(defaults.upload_path),
-            session_lifetime: read(variables, "SESSION_LIFETIME")?.map_or(defaults.session_lifetime, seconds),
-            session_cookie: read(variables, "SESSION_COOKIE")?.unwrap_or(false),
-            database_url: read(variables, "DATABASE_URL")?,
-            trusted_proxies: list(variables, "TRUSTED_PROXIES", range)?,
+            log_level: variables.get("LOG_LEVEL")?.unwrap_or(defaults.log_level),
+            storage_path: variables.get("STORAGE_PATH")?.unwrap_or(defaults.storage_path),
+            storage_driver: variables.get("STORAGE_DRIVER")?.unwrap_or_default(),
+            cache_path: variables.get("CACHE_PATH")?.unwrap_or(defaults.cache_path),
+            session_path: variables.get("SESSION_PATH")?.unwrap_or(defaults.session_path),
+            upload_path: variables.get("UPLOAD_PATH")?.unwrap_or(defaults.upload_path),
+            session_lifetime: variables.get("SESSION_LIFETIME")?.map_or(defaults.session_lifetime, seconds),
+            session_cookie: variables.get("SESSION_COOKIE")?.unwrap_or(false),
+            database_url: variables.get("DATABASE_URL")?,
+            trusted_proxies: variables.list("TRUSTED_PROXIES", range)?,
             ..defaults
         })
     }
 }
 
-/// The variables of a file, none when it does not exist.
-fn file_variables(file: &Path) -> Result<HashMap<String, String>, ConfigError> {
-    if !file.exists() {
-        return Ok(HashMap::new());
-    }
-
-    let variables = dotenvy::from_path_iter(file).and_then(Iterator::collect);
-
-    variables.map_err(|error| ConfigError::File(error.into()))
-}
-
 /// Tells whether `APP_DEBUG` asks for debug, in an environment where it counts.
-fn debug(variables: &HashMap<String, String>) -> Result<bool, ConfigError> {
-    let environment = read::<String>(variables, "APP_ENV")?.unwrap_or_default();
-    let is_asked = read(variables, "APP_DEBUG")?.unwrap_or(false);
+fn debug(variables: &Variables) -> Result<bool, ConfigError> {
+    let environment = variables.get::<String>("APP_ENV")?.unwrap_or_default();
+    let is_asked = variables.get("APP_DEBUG")?.unwrap_or(false);
 
     Ok(is_asked && DEBUG_ENVIRONMENTS.contains(&environment.as_str()))
 }
 
 /// Where the API listens, by `HOST` and `PORT`.
-fn address(variables: &HashMap<String, String>, default: SocketAddr) -> Result<SocketAddr, ConfigError> {
-    let host: IpAddr = read(variables, "HOST")?.unwrap_or_else(|| default.ip());
-    let port = read(variables, "PORT")?.unwrap_or_else(|| default.port());
+fn address(variables: &Variables, default: SocketAddr) -> Result<SocketAddr, ConfigError> {
+    let host: IpAddr = variables.get("HOST")?.unwrap_or_else(|| default.ip());
+    let port = variables.get("PORT")?.unwrap_or_else(|| default.port());
 
     Ok(SocketAddr::from((host, port)))
-}
-
-/// The value of a variable, `None` when it is missing or empty.
-fn read<T: FromStr>(variables: &HashMap<String, String>, name: &'static str) -> Result<Option<T>, ConfigError> {
-    let text = variables.get(name).map(|text| text.trim()).filter(|text| !text.is_empty());
-    let value = text.map(str::parse).transpose();
-
-    value.map_err(|_| ConfigError::Variable(name))
 }
 
 /// A lifetime of 0 would open no session.
 fn seconds(count: NonZeroU32) -> Duration {
     Duration::from_secs(count.get().into())
-}
-
-/// The entries of a variable, separated by commas; none when it is missing or empty.
-fn list<T, E>(
-    variables: &HashMap<String, String>,
-    name: &'static str,
-    entry: fn(&str) -> Result<T, E>,
-) -> Result<Vec<T>, ConfigError> {
-    let text = read::<String>(variables, name)?;
-    let entries: Result<Vec<T>, E> =
-        text.iter().flat_map(|text| text.split(',')).map(|text| entry(text.trim())).collect();
-
-    entries.map_err(|_| ConfigError::Variable(name))
 }
 
 /// `10.0.0.0/8`, or an address as the range of itself alone.

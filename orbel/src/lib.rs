@@ -69,7 +69,7 @@ pub use axum::extract::State;
 pub use cache::Cache;
 pub use client::ClientIp;
 pub use conditional::Precondition;
-pub use config::{Config, ConfigError, Secret, StorageDriver};
+pub use config::{Config, ConfigError, Secret, StorageDriver, Variables};
 pub use database::Database;
 pub use extract::{Form, Json, Path, Query, Target};
 pub use handler::DescribeHandler;
