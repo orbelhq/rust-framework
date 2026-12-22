@@ -16,6 +16,9 @@ pub enum RouteError {
     Duplicate(String),
     /// The handler does not take each parameter of the path in its [`Path`](crate::Path).
     Parameters(String),
+    /// The JSON Schema of an input is not valid, for example because of the pattern of a field: the route, then the
+    /// reason.
+    Input(String, String),
 }
 
 /// The paths of the routes, matched as Axum does: by the same crate.
@@ -81,10 +84,21 @@ impl fmt::Display for RouteError {
                 formatter,
                 "the route `{route}` answers the same paths, or has the same tool name, as another one"
             ),
-            Self::Parameters(route) => {
-                write!(formatter, "the handler of `{route}` does not take each parameter of the path in its `Path`")
+            Self::Parameters(route) | Self::Input(route, _) => {
+                write!(formatter, "the handler of `{route}` {}", self.fault())
             }
         }
+    }
+}
+
+impl RouteError {
+    /// What is wrong with the handler of the route.
+    fn fault(&self) -> String {
+        if let Self::Input(_, reason) = self {
+            return format!("reads an input whose JSON Schema is not valid: {reason}");
+        }
+
+        String::from("does not take each parameter of the path in its `Path`")
     }
 }
 

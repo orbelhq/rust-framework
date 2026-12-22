@@ -2,49 +2,90 @@
 
 use std::error::Error;
 
-use orbel::input::Field;
+use http::header::CONTENT_TYPE;
 use orbel::testing::{Answer, Client};
-use orbel::{App, Choice, Config, Input, Json, Page, Paging, Patch, Query, Resource, Result, Router, StatusCode};
+use orbel::{App, Config, Json, Patch, Query, Resource, Result, Router, StatusCode};
 use schemars::JsonSchema;
-use serde::Serialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 
 type Test = std::result::Result<(), Box<dyn Error>>;
 
-#[derive(Debug, Choice, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 enum Sort {
-    #[choice("-id")]
+    #[serde(rename = "-id")]
     NewestFirst,
     Name,
 }
 
-#[derive(Debug, Input, Serialize, JsonSchema)]
-struct Everything {
-    #[input(email, max = 20)]
-    email: String,
-    #[input(url)]
-    site: Option<String>,
-    #[input(min = 13, max = 130)]
-    age: Option<u32>,
-    #[input(min = -5)]
-    offset: Option<i32>,
-    #[input(max = 10)]
-    delta: Option<i64>,
-    #[input(min = 1)]
-    size: Option<u64>,
-    #[input(min = 0, max = 5)]
-    rating: Option<f64>,
-    active: Option<bool>,
-    #[input(min = 1, max = 2)]
-    tags: Option<Vec<String>>,
-    sort: Option<Sort>,
-    #[input(name = "type")]
-    kind: Option<Value>,
+/// Choices with a word on each, which their schema keeps.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    /// With a number.
+    Seated,
+    /// Without one.
+    Standing,
 }
 
-#[derive(Debug, Input)]
+/// A code that checks itself.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "String")]
+struct Currency(String);
+
+impl TryFrom<String> for Currency {
+    type Error = &'static str;
+
+    fn try_from(code: String) -> std::result::Result<Self, Self::Error> {
+        if code.len() == 3 { Ok(Self(code)) } else { Err("a currency is a code such as EUR") }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+struct Address {
+    #[schemars(length(min = 2))]
+    city: String,
+    zip: u32,
+}
+
+/// A price, or a word in its place.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+enum Price {
+    Amount(u32),
+    Named(Address),
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+struct Everything {
+    #[schemars(email, length(max = 20))]
+    email: String,
+    #[schemars(url)]
+    site: Option<String>,
+    #[schemars(range(min = 13, max = 130))]
+    age: Option<u32>,
+    #[schemars(range(min = -5))]
+    offset: Option<i32>,
+    #[schemars(range(min = 0, max = 5))]
+    rating: Option<f64>,
+    active: Option<bool>,
+    #[schemars(length(min = 1, max = 2), inner(length(max = 3)))]
+    tags: Option<Vec<String>>,
+    seats: Option<Vec<u32>>,
+    sort: Option<Sort>,
+    #[serde(rename = "type")]
+    kind: Option<Kind>,
+    address: Option<Address>,
+    currency: Option<Currency>,
+    price: Option<Price>,
+    extra: Option<Value>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct UpdateTicket {
-    #[input(max = 3)]
+    #[serde(default)]
+    #[schemars(length(max = 3))]
     seat: Patch<String>,
 }
 
@@ -64,12 +105,8 @@ async fn update(Json(input): Json<UpdateTicket>) -> Result<Resource<Option<Strin
     Ok(Resource(seat))
 }
 
-async fn paged(paging: Paging) -> Result<Page<i64>> {
-    Ok(Page::new(vec![paging.offset(), paging.limit()], paging.meta(41)))
-}
-
 fn client() -> std::result::Result<Client, orbel::RouteError> {
-    let router = Router::new().post("/", from_body).get("/", from_query).get("/pages", paged).patch("/ticket", update);
+    let router = Router::new().post("/", from_body).get("/", from_query).patch("/ticket", update);
 
     App::new(Config::default()).routes(router).build().map(Client::new)
 }
@@ -86,36 +123,43 @@ fn errors(answer: &Answer) -> serde_json::Result<Value> {
 async fn send(media: Option<&str>, body: &'static [u8]) -> std::result::Result<StatusCode, Box<dyn Error>> {
     let mut request = http::Request::post("/").body(bytes::Bytes::from_static(body))?;
     let media = media.map(str::parse).transpose()?;
-    request.headers_mut().extend(media.map(|media| (http::header::CONTENT_TYPE, media)));
+    request.headers_mut().extend(media.map(|media| (CONTENT_TYPE, media)));
 
     Ok(client()?.send(request).await?.status())
+}
+
+/// The fields that were sent, among those that the handler received.
+fn sent(answer: &Answer) -> std::result::Result<Value, Box<dyn Error>> {
+    let mut members: Map<String, Value> = serde_json::from_value(received(answer)?)?;
+    members.retain(|_, value| !value.is_null());
+
+    Ok(members.into())
 }
 
 #[tokio::test]
 async fn reads_each_type_from_a_body() -> Test {
     let body = json!({
-        "email": "ada@example.com", "site": "https://a.dev", "age": 36, "offset": -5, "delta": -9, "size": 1,
-        "rating": 4.5, "active": true, "tags": ["a", "b"], "sort": "-id", "type": {"id": 1}, "extra": 1
+        "email": "ada@example.com", "site": "https://a.dev", "age": 36, "offset": -5, "rating": 4.5, "active": true,
+        "tags": ["a", "b"], "seats": [1], "sort": "-id", "type": "seated", "address": { "city": "Nice", "zip": 6000 },
+        "currency": "EUR", "price": { "city": "Nice", "zip": 6000 }, "extra": { "id": 1 }
     });
-    let expected = json!({
-        "email": "ada@example.com", "site": "https://a.dev", "age": 36, "offset": -5, "delta": -9, "size": 1,
-        "rating": 4.5, "active": true, "tags": ["a", "b"], "sort": "NewestFirst", "kind": {"id": 1}
-    });
+    let mut more = body.clone();
+    more.as_object_mut().into_iter().for_each(|members| members.extend([(String::from("unknown"), json!(1))]));
 
-    assert_eq!(received(&client()?.post("/", &body).await?)?, expected);
+    assert_eq!(sent(&client()?.post("/", &more).await?)?, body);
     Ok(())
 }
 
 #[tokio::test]
 async fn reads_each_type_from_a_query_string() -> Test {
-    let query = "email=ada%40example.com&site=&age=36&offset=-5&delta=-9&size=1&rating=4.5&active=true\
-        &tags=a&tags=b&sort=id&sort=name&type=x";
+    let query = "email=ada%40example.com&site=&age=36&offset=-5&rating=4.5&active=true&tags=a&tags=2&seats=1&seats=2\
+        &sort=-id&sort=name&type=standing&currency=EUR&price=3&extra=x";
     let expected = json!({
-        "email": "ada@example.com", "site": null, "age": 36, "offset": -5, "delta": -9, "size": 1, "rating": 4.5,
-        "active": true, "tags": ["a", "b"], "sort": "Name", "kind": "x"
+        "email": "ada@example.com", "age": 36, "offset": -5, "rating": 4.5, "active": true, "tags": ["a", "2"],
+        "seats": [1, 2], "sort": "name", "type": "standing", "currency": "EUR", "price": 3, "extra": "x"
     });
 
-    assert_eq!(received(&client()?.get(&format!("/?{query}")).await?)?, expected);
+    assert_eq!(sent(&client()?.get(&format!("/?{query}")).await?)?, expected);
     Ok(())
 }
 
@@ -129,39 +173,22 @@ async fn refused(body: Value) -> std::result::Result<Value, Box<dyn Error>> {
 
 #[tokio::test]
 async fn reports_every_wrong_type_at_once() -> Test {
-    let texts = json!({ "email": " ", "active": 1, "tags": ["a", 2], "sort": "id" });
-    let numbers =
-        json!({ "email": "a@b.dev", "age": -1, "offset": 1_u64 << 40, "delta": 1.5, "size": "1", "rating": "x" });
-    let wrong_texts = json!({
-        "active": ["The active field must be a boolean."],
-        "email": ["The email field must be a non-empty string."],
-        "sort": ["The sort field must be one of: -id, name."],
-        "tags": ["The tags field must be a list of valid values."]
+    let body = json!({
+        "active": 1, "tags": ["a", 2], "sort": "id", "type": "x", "age": "1", "offset": 1.5, "rating": "x",
+        "address": { "zip": "a" }, "price": "free"
     });
-    let wrong_numbers = json!({
-        "age": ["The age field must be a positive integer or zero."],
-        "delta": ["The delta field must be an integer."],
-        "offset": ["The offset field must be an integer."],
-        "rating": ["The rating field must be a number."],
-        "size": ["The size field must be a positive integer or zero."]
-    });
-
-    assert_eq!(refused(texts).await?, wrong_texts);
-    assert_eq!(refused(numbers).await?, wrong_numbers);
-    Ok(())
-}
-
-#[tokio::test]
-async fn reports_every_number_out_of_bounds() -> Test {
-    let body =
-        json!({ "email": "a@b.dev", "age": 12, "offset": -6, "delta": 11, "size": 0, "rating": 5.5, "tags": [] });
     let expected = json!({
-        "age": ["The age field must be at least 13."],
-        "delta": ["The delta field must be at most 10."],
-        "offset": ["The offset field must be at least -5."],
-        "rating": ["The rating field must be at most 5."],
-        "size": ["The size field must be at least 1."],
-        "tags": ["The tags field must be at least 1 entries."]
+        "active": ["The active field must be a boolean."],
+        "address.city": ["The address.city field is required."],
+        "address.zip": ["The address.zip field must be an integer."],
+        "age": ["The age field must be an integer."],
+        "email": ["The email field is required."],
+        "offset": ["The offset field must be an integer."],
+        "price": ["The price field is invalid."],
+        "rating": ["The rating field must be a number."],
+        "sort": ["The sort field must be one of: -id, name."],
+        "tags[1]": ["The tags[1] field must be a string."],
+        "type": ["The type field must be one of: seated, standing."]
     });
 
     assert_eq!(refused(body).await?, expected);
@@ -169,25 +196,34 @@ async fn reports_every_number_out_of_bounds() -> Test {
 }
 
 #[tokio::test]
-async fn reports_every_broken_rule_of_a_field() -> Test {
+async fn reports_every_rule_that_is_broken() -> Test {
+    let body = json!({
+        "email": "ada.lovelace.example.com", "site": "javascript:alert(1)", "age": 12, "offset": -6, "rating": 5.5,
+        "tags": [], "address": { "city": "N", "zip": -1 }
+    });
     let expected = json!({
-        "email": ["The email field must be a valid email address.", "The email field must be at most 20 characters."],
-        "site": ["The site field must be a valid http or https URL."]
+        "address.city": ["The address.city field must be at least 2 characters."],
+        "address.zip": ["The address.zip field must be at least 0."],
+        "age": ["The age field must be at least 13."],
+        "email": ["The email field must be at most 20 characters.", "The email field must be a valid email address."],
+        "offset": ["The offset field must be at least -5."],
+        "rating": ["The rating field must be at most 5."],
+        "site": ["The site field must be a valid http or https URL."],
+        "tags": ["The tags field must be at least 1 items."]
     });
 
-    assert_eq!(refused(json!({ "email": "ada.lovelace.example.com", "site": "javascript:alert(1)" })).await?, expected);
+    assert_eq!(refused(body).await?, expected);
     Ok(())
 }
 
 #[tokio::test]
-async fn refuses_null_unless_the_field_can_be_cleared() -> Test {
-    let expected = json!({
-        "age": ["The age field must be a positive integer or zero."],
-        "email": ["The email field must be a non-empty string."],
-        "tags": ["The tags field must be a list of valid values."]
-    });
+async fn reports_what_a_type_refuses_beyond_its_schema() -> Test {
+    let currency = json!({ "currency": ["The currency field is invalid: a currency is a code such as EUR."] });
+    let range = "The address.zip field is invalid: invalid value: integer `1099511627776`, expected u32.";
+    let far = json!({ "email": "a@b.dev", "address": { "city": "Nice", "zip": 1_u64 << 40 } });
 
-    assert_eq!(refused(json!({ "email": null, "age": null, "tags": null })).await?, expected);
+    assert_eq!(refused(json!({ "email": "a@b.dev", "currency": "euro" })).await?, currency);
+    assert_eq!(refused(far).await?, json!({ "address.zip": [range] }));
     Ok(())
 }
 
@@ -202,21 +238,16 @@ async fn keeps_clears_or_sets_a_field_of_a_patch() -> Test {
     Ok(())
 }
 
-#[test]
-fn reads_one_text_as_a_list() {
-    assert_eq!(Vec::<u32>::from_text("7"), Some(vec![7]));
-    assert_eq!(Vec::<u32>::from_text("x"), None);
-}
-
 #[tokio::test]
 async fn reports_the_wrong_text_of_a_query_string() -> Test {
-    let refused = client()?.get("/?rating=NaN&age=ten&active=yes&tags=+").await?;
+    let refused = client()?.get("/?rating=NaN&age=ten&active=yes&tags=long&seats=x").await?;
     let expected = json!({
         "active": ["The active field must be a boolean."],
-        "age": ["The age field must be a positive integer or zero."],
+        "age": ["The age field must be an integer."],
         "email": ["The email field is required."],
         "rating": ["The rating field must be a number."],
-        "tags": ["The tags field must be a list of valid values."]
+        "seats[0]": ["The seats[0] field must be an integer."],
+        "tags[0]": ["The tags[0] field must be at most 3 characters."]
     });
 
     assert_eq!(errors(&refused)?, expected);
@@ -248,35 +279,5 @@ async fn refuses_a_body_over_a_megabyte() -> Test {
     let body = json!({ "email": "a".repeat(1 << 20) });
 
     assert_eq!(client()?.post("/", &body).await?.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    Ok(())
-}
-
-#[tokio::test]
-async fn reads_the_page_of_a_list() -> Test {
-    let first = json!({ "data": [0, 20], "meta": { "page": 1, "per_page": 20, "total": 41, "last_page": 3 } });
-    let second = json!({ "data": [5, 5], "meta": { "page": 2, "per_page": 5, "total": 41, "last_page": 9 } });
-
-    assert_eq!(client()?.get("/pages").await?.json::<Value>()?, first);
-    assert_eq!(client()?.get("/pages?page=2&per_page=5").await?.json::<Value>()?, second);
-    Ok(())
-}
-
-#[test]
-fn cuts_a_page_out_of_a_list() -> Test {
-    let second = Paging::new(2, 2).ok_or("out of range")?;
-    let page = Page::cut(vec!["a", "b", "c"], second);
-    let expected = json!({ "data": ["c"], "meta": { "page": 2, "per_page": 2, "total": 3, "last_page": 2 } });
-
-    assert_eq!(serde_json::to_value(page)?, expected);
-    Ok(())
-}
-
-#[tokio::test]
-async fn refuses_a_page_out_of_range() -> Test {
-    for query in ["page=0", "page=-1", "page=x", "per_page=0", "per_page=101", "per_page="] {
-        let answer = client()?.get(&format!("/pages?{query}")).await?;
-        assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{query}");
-    }
-
     Ok(())
 }

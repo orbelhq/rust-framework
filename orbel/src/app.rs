@@ -99,12 +99,11 @@ impl App {
     /// The first route that can never answer as it is written.
     pub fn build(self) -> Result<Api, RouteError> {
         Paths::new(self.router.routes())?;
-        let openapi = Arc::new(document(&self.config, self.router.routes())?);
+        let (openapi, inputs) = document(&self.config, self.router.routes())?;
         let shown = self.router.clone().merge(documentation(&self.config, &openapi));
         let toolbox = Toolbox::new(&openapi, shown.routes())?;
-        let tools = toolbox.into_router(self.around(shown.clone().into_axum()?));
-        let routes = self.around(shown.merge(tools).into_axum()?);
-
+        let tools = toolbox.into_router(self.around(shown.clone().into_axum()?).layer(Extension(Arc::clone(&inputs))));
+        let routes = self.around(shown.merge(tools).into_axum()?).layer(Extension(inputs));
         let service = finished(served(routes, &self.config));
 
         Ok(Api { service, config: Arc::new(self.config), openapi })

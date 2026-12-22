@@ -9,14 +9,16 @@ from the skeleton, [orbelhq/rust](https://github.com/orbelhq/rust).
 
 ## A Quick Example
 
-The type of a field says what the client must send, and `#[input(...)]` adds the rules:
+An input derives `Deserialize` of [serde](https://serde.rs) and `JsonSchema` of
+[schemars](https://graham.cool/schemars). The type of a field says what the client must send, and `#[schemars(...)]`
+adds the rules, which the OpenAPI document shows too:
 
 ```rust
-#[derive(Debug, Input)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateUser {
-    #[input(email, max = 254)]
+    #[schemars(email, length(max = 254))]
     pub email: String,
-    #[input(max = 80)]
+    #[schemars(length(min = 1, max = 80))]
     pub name: String,
 }
 ```
@@ -57,7 +59,7 @@ a `Precondition` answers `412` when the client changes a version that it has not
 | Part | What you get |
 | --- | --- |
 | Routing | Versions by path or `Accept-Version`, nested routers, `405` with `Allow`, `HEAD`, `OPTIONS`; a wrong route stops the start |
-| Input | JSON bodies up to 1 MB and query strings, read into your types, `Patch<T>` for a field that can be cleared |
+| Input | JSON bodies up to 1 MB and query strings, read into your types by serde and checked against their JSON Schema, every wrong field at once, `Patch<T>` for a field that can be cleared |
 | Answers | `Resource`, `Created`, `Page`, `NoContent`, `ETag` and `304`, safe headers by default |
 | Middlewares | Any layer of tower, your own with `axum::middleware::from_fn`, `cors`, and `Throttle` with the client behind `TRUSTED_PROXIES` |
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
@@ -76,7 +78,6 @@ CLI.
 | Path | Holds |
 | --- | --- |
 | `orbel/` | The library crate `orbel` |
-| `orbel-macros/` | `#[derive(Input)]` and `#[derive(Choice)]`, re-exported by `orbel` |
 | `orbel-check/` | The strict rules and the tasks of `cargo xtask`, shared with the skeleton `orbelhq/rust` |
 | `xtask/` | `cargo xtask <task>` |
 

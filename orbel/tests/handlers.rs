@@ -7,7 +7,7 @@ use orbel::axum::body::{Body, Bytes, HttpBody};
 use orbel::axum::extract::{DefaultBodyLimit, Request};
 use orbel::axum::response::Response;
 use orbel::testing::Client;
-use orbel::{App, ClientIp, Config, HeaderMap, Input, Json, Path, Resource, RouteError, Router, State, StatusCode};
+use orbel::{App, ClientIp, Config, HeaderMap, Json, Path, Resource, RouteError, Router, State, StatusCode};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use tower::ServiceExt;
 
 type Test = Result<(), Box<dyn Error>>;
 
-#[derive(Debug, Input)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct Search {
     word: String,
 }

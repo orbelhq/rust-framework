@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use http::Method;
 use schemars::SchemaGenerator;
@@ -7,29 +8,33 @@ use serde_json::{Map, Value, json};
 
 use super::operation::Operation;
 use crate::config::Config;
+use crate::input::Contracts;
 use crate::router::{Route, RouteError};
 
-/// The `OpenAPI` document of the routes.
+/// The `OpenAPI` document of the routes, and the contracts of their inputs.
 ///
 /// # Errors
 ///
-/// The first route whose handler does not take the parameters of its path.
-pub(crate) fn document(config: &Config, routes: &[Route]) -> Result<Value, RouteError> {
+/// The first route whose handler does not take the parameters of its path, or whose input has no valid schema.
+pub(crate) fn document(config: &Config, routes: &[Route]) -> Result<(Arc<Value>, Arc<Contracts>), RouteError> {
+    let mut inputs = Contracts::default();
     let settings = SchemaSettings::draft2020_12().for_serialize().with(|settings| {
         settings.definitions_path = "/components/schemas".into();
     });
     let mut schemas = settings.into_generator();
-    let paths = paths(routes, &mut schemas)?;
-
-    Ok(json!({
+    let paths = paths(routes, &mut schemas, &mut inputs)?;
+    let definitions: Map<String, Value> = inputs.definitions().chain(schemas.take_definitions(true)).collect();
+    let document = json!({
         "openapi": "3.1.1",
         "info": { "title": config.name, "version": config.version },
         "paths": paths,
         "components": {
-            "schemas": schemas.take_definitions(true),
+            "schemas": definitions,
             "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer" } }
         }
-    }))
+    });
+
+    Ok((Arc::new(document), Arc::new(inputs)))
 }
 
 /// The operations of a path, by method.
@@ -39,21 +44,31 @@ type Operations = Map<String, Value>;
 fn paths<'route>(
     routes: &'route [Route],
     schemas: &mut SchemaGenerator,
+    inputs: &mut Contracts,
 ) -> Result<BTreeMap<&'route str, Operations>, RouteError> {
     let mut paths: BTreeMap<_, Operations> = BTreeMap::new();
 
     for route in routes {
         let method = route.method().as_str().to_ascii_lowercase();
-        paths.entry(route.path()).or_default().insert(method, operation(route, schemas)?.into());
+        let described = described(route, Operation::new(schemas, inputs))?;
+        paths.entry(route.path()).or_default().insert(method, operation(route, described)?.into());
     }
 
     Ok(paths)
 }
 
-fn operation(route: &Route, schemas: &mut SchemaGenerator) -> Result<Map<String, Value>, RouteError> {
-    let mut operation = Operation::new(schemas);
+/// The operation with what the handler of the route takes and answers.
+fn described<'document>(
+    route: &Route,
+    mut operation: Operation<'document>,
+) -> Result<Operation<'document>, RouteError> {
     route.describe(&mut operation);
+    let refusal = operation.refused().map(|reason| RouteError::Input(format!("{route:?}"), reason.to_owned()));
 
+    refusal.map_or(Ok(operation), Err)
+}
+
+fn operation(route: &Route, operation: Operation<'_>) -> Result<Map<String, Value>, RouteError> {
     let names: Vec<&str> = route.path().split('/').filter_map(parameter_name).collect();
     let mut members = operation.finish(&names).ok_or_else(|| RouteError::Parameters(format!("{route:?}")))?;
     members.insert(String::from("operationId"), id(route.method(), route.path()).into());

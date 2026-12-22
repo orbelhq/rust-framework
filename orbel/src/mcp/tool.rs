@@ -18,6 +18,9 @@ use crate::router::{Route, RouteError};
 const OWN_HEADERS: [http::HeaderName; 6] =
     [ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH, TRANSFER_ENCODING];
 
+/// How a schema refers to one that the document keeps in its components.
+const DEFINITIONS: &str = "\"#/components/schemas/";
+
 /// A route that an agent can call.
 #[derive(Debug)]
 pub(super) struct Tool {
@@ -158,7 +161,17 @@ fn arguments(openapi: &Value, operation: &Value) -> Value {
     let named = sent.iter().filter(|parameter| is_required(parameter)).filter_map(|parameter| parameter.get("name"));
     let required: Vec<&Value> = fields.chain(named).collect();
 
-    json!({ "type": "object", "properties": properties, "required": required })
+    self_contained(openapi, json!({ "type": "object", "properties": properties, "required": required }))
+}
+
+/// The schema, with those of the document when it refers to one of them.
+fn self_contained(openapi: &Value, mut schema: Value) -> Value {
+    let refers = schema.to_string().contains(DEFINITIONS);
+    let definitions = openapi.pointer("/components/schemas").filter(|_| refers);
+    let components = definitions.map(|schemas| (String::from("components"), json!({ "schemas": schemas })));
+
+    schema.as_object_mut().into_iter().for_each(|members| members.extend(components.clone()));
+    schema
 }
 
 /// A parameter as a member of the arguments.

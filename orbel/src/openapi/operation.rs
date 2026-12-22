@@ -4,10 +4,15 @@ use http::StatusCode;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde_json::{Map, Value, json};
 
+use crate::input::Contracts;
+
 /// The description of one route in the `OpenAPI` document, which the extractors and the answer of its handler fill in.
 #[derive(Debug)]
 pub struct Operation<'document> {
     schemas: &'document mut SchemaGenerator,
+    inputs: &'document mut Contracts,
+    /// Why the schema of an input is not valid.
+    refused: Option<String>,
     path: PathParameters,
     parameters: Vec<Value>,
     responses: Map<String, Value>,
@@ -24,9 +29,11 @@ enum PathParameters {
 }
 
 impl<'document> Operation<'document> {
-    pub(super) fn new(schemas: &'document mut SchemaGenerator) -> Self {
+    pub(super) fn new(schemas: &'document mut SchemaGenerator, inputs: &'document mut Contracts) -> Self {
         Self {
             schemas,
+            inputs,
+            refused: None,
             path: PathParameters::Ordered(Vec::new()),
             parameters: Vec::new(),
             responses: Map::new(),
@@ -78,11 +85,34 @@ impl<'document> Operation<'document> {
     }
 
     /// Sets the schema of the JSON body, which may be missing when it has no required field.
-    pub(crate) fn body(&mut self, schema: &Value) {
+    pub(crate) fn body<T: JsonSchema + 'static>(&mut self) {
+        let schema = self.input::<T>();
         let required = schema.pointer("/required/0").is_some();
         let body = json!({ "required": required, "content": { "application/json": { "schema": schema } } });
 
         self.members.insert(String::from("requestBody"), body);
+    }
+
+    /// Adds a parameter of the query string for each field of `T`.
+    pub(crate) fn query<T: JsonSchema + 'static>(&mut self) {
+        let schema = self.input::<T>();
+
+        self.parameters.extend(in_query(&schema));
+    }
+
+    /// The schema of an input, which its contract checks.
+    fn input<T: JsonSchema + 'static>(&mut self) -> Value {
+        let declared = self.inputs.declare::<T>().map(|contract| contract.described());
+
+        declared.unwrap_or_else(|error| {
+            self.refused = Some(error.to_string());
+            Value::Null
+        })
+    }
+
+    /// Why the document cannot describe an input, if it cannot.
+    pub(super) fn refused(&self) -> Option<&str> {
+        self.refused.as_deref()
     }
 
     /// The Operation Object, with the names of the parameters of the path; `None` when the handler does not take them.
@@ -136,6 +166,19 @@ impl PathParameters {
             Self::Named(fields) => fields.get(name),
         }
     }
+}
+
+/// The parameters of a query string of this schema, one for each field.
+fn in_query(schema: &Value) -> Vec<Value> {
+    let required = schema.get("required").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let fields = schema.get("properties").and_then(Value::as_object).into_iter().flatten();
+    let parameter = |(name, field): (&String, &Value)| {
+        let required = required.contains(&Value::from(name.as_str()));
+
+        json!({ "name": name, "in": "query", "required": required, "schema": field })
+    };
+
+    fields.map(parameter).collect()
 }
 
 fn in_path(name: &str, schema: &Value) -> Value {
