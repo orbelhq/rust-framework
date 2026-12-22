@@ -6,11 +6,12 @@ use serde_json::{Value, json};
 
 use crate::command::Resource;
 use crate::document::{Collection, collections, resource};
+use crate::edit;
 use crate::operations::{missing, operations, served};
 use crate::output::{Failure, Output};
 use crate::project::{format, read};
 use crate::resource::create;
-use crate::version::path;
+use crate::version::VERSIONS;
 
 /// What became of the collections of a document, by their path.
 #[derive(Default, Serialize)]
@@ -54,19 +55,28 @@ pub(crate) fn make(document: &Path, folder: &Path) -> Result<Output, Failure> {
 fn domain(document: &Value, of: &Collection<'_>, folder: &Path) -> Result<bool, String> {
     let resource = resource(document, of, folder)?;
 
-    if folder.join(format!("src/{}.rs", resource.names.module)).exists() {
-        return kept(&resource);
+    written(&resource).map_err(|failure| failure.to_string())
+}
+
+fn written(resource: &Resource) -> Result<bool, Failure> {
+    if resource.folder.join(format!("src/{}.rs", resource.names.module)).exists() {
+        return kept(resource);
     }
 
-    create(&resource).map(|_| true).map_err(|failure| failure.to_string())
+    create(resource).map(|_| true)
 }
 
 /// Leaves a domain that exists, and refuses one that the version of the document does not serve.
-fn kept(Resource { names, version, folder, .. }: &Resource) -> Result<bool, String> {
-    let (routes, file) = (format!("crate::{}::routes", names.module), path(*version));
-    let code = read(folder, &file).map_err(|failure| failure.to_string())?;
+fn kept(Resource { names, version, folder, .. }: &Resource) -> Result<bool, Failure> {
+    let routes = format!("crate::{}::routes", names.module);
+    let code = read(folder, VERSIONS)?;
+    let (_, list) = edit::version(&code, *version)?;
 
-    if code.contains(&routes) { Ok(false) } else { Err(format!("the domain exists: add {routes} to {file}")) }
+    if list.contains(&routes) {
+        Ok(false)
+    } else {
+        Err(Failure::new(format!("the domain exists: add {routes} to `V{version}` in {VERSIONS}")))
+    }
 }
 
 impl Made {

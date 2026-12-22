@@ -51,7 +51,7 @@ async fn tells_what_became_of_each_collection() -> Test {
         { "path": "/v1/cow", "reason": "its path is not the plural of a model, such as product-lines" },
         { "path": "/v1/hens", "reason": "its POST has no JSON body" },
         { "path": "/v1/pigs", "reason": "the body of its POST has no field" },
-        { "path": "/v7/cats", "reason": "src/routes/v7.rs: No such file or directory (os error 2)." },
+        { "path": "/v7/cats", "reason": "src/routes/api.rs has no list `V7`: start this version first." },
     ], "missing": ["POST /login", "POST /v1/Cows", "POST /v1/cow", "POST /v1/dogs/{id}", "GET /v1/ducks",
         "POST /v1/hens", "POST /v1/pigs", "POST /v7/cats"],
        "added": ["GET /v1/dogs", "GET /v1/dogs/{id}", "PATCH /v1/dogs/{id}", "DELETE /v1/dogs/{id}"] });
@@ -98,7 +98,7 @@ async fn tries_the_values_that_the_document_gives() -> Test {
 async fn leaves_a_domain_that_exists() -> Test {
     let project = project()?;
     write(&project, "src/people.rs", "")?;
-    write(&project, "src/routes/v1.rs", "const DOMAINS: &[Routes] = &[crate::people::routes];\n")?;
+    write(&project, "src/routes/api.rs", "const V1: &[Routes] = &[crate::people::routes];\n")?;
     let document = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/code/openapi.json");
     let made = orbel(&project, &["make", "api", document]).await?;
 
@@ -114,8 +114,8 @@ async fn refuses_a_domain_that_another_version_serves() -> Test {
     write(&project, "src/dogs.rs", "")?;
     let made = made_in(&project, &paths).await?;
     let expected = json!([
-        { "path": "/v1/dogs", "reason": "the domain exists: add crate::dogs::routes to src/routes/v1.rs" },
-        { "path": "/v7/dogs", "reason": "src/routes/v7.rs: No such file or directory (os error 2)." },
+        { "path": "/v1/dogs", "reason": "the domain exists: add crate::dogs::routes to `V1` in src/routes/api.rs" },
+        { "path": "/v7/dogs", "reason": "src/routes/api.rs has no list `V7`: start this version first." },
     ]);
 
     assert_eq!(made.get("refused"), Some(&expected));

@@ -12,7 +12,7 @@ pub(crate) type Test = Result<(), Box<dyn Error>>;
 /// The lints of every project, which `orbel-check` pins with the first files.
 const LINTS: &str = include_str!("../../../orbel-check/config/lints.toml");
 
-const FILES: [(&str, &str); 9] = [
+const FILES: [(&str, &str); 8] = [
     ("clippy.toml", include_str!("../../../orbel-check/config/clippy.toml")),
     ("rustfmt.toml", include_str!("../../../orbel-check/config/rustfmt.toml")),
     ("rust-toolchain.toml", include_str!("../../../orbel-check/config/rust-toolchain.toml")),
@@ -20,11 +20,11 @@ const FILES: [(&str, &str); 9] = [
     ("xtask/src/main.rs", include_str!("../../../orbel-check/config/xtask.rs")),
     ("src/lib.rs", LIBRARY),
     ("src/context.rs", CONTEXT),
-    ("src/routes.rs", API),
-    ("src/routes/v1.rs", VERSION),
+    ("src/routes/api.rs", API),
 ];
 
-const LIBRARY: &str = "//! An API.\n\nmod context;\nmod routes;\n\npub use routes::api;\n";
+const LIBRARY: &str =
+    "//! An API.\n\nmod context;\n\nmod routes {\n    pub(crate) mod api;\n}\n\npub use routes::api::api;\n";
 
 const CONTEXT: &str = "use orbel::{Config, Storage};
 
@@ -36,11 +36,12 @@ pub(crate) struct Context {
 }
 ";
 
-const API: &str = r"mod v1;
-
-use orbel::{Api, App, Config, Storage};
+const API: &str = r"use orbel::{Api, App, Config, Router, Storage};
 
 use crate::context::Context;
+
+/// Version 1 of the API, under `/v1`: the routes of each domain, one line each.
+const V1: &[fn(&Context) -> Router] = &[];
 
 /// The API.
 ///
@@ -51,18 +52,12 @@ pub async fn api(config: Config) -> Result<Api, Box<dyn std::error::Error>> {
     let storage = Storage::open(&config).await?;
     let context = Context { config, storage };
 
-    Ok(App::new(context.config.clone()).version(1, v1::routes(&context)).build()?)
+    Ok(App::new(context.config.clone()).version(1, served(V1, &context)).build()?)
 }
-";
 
-const VERSION: &str = "use orbel::Router;
-
-use crate::context::Context;
-
-const DOMAINS: &[fn(&Context) -> Router] = &[];
-
-pub(super) fn routes(context: &Context) -> Router {
-    DOMAINS.iter().fold(Router::new(), |router, routes| router.merge(routes(context)))
+/// The routes of the domains of a version.
+fn served(domains: &[fn(&Context) -> Router], context: &Context) -> Router {
+    domains.iter().fold(Router::new(), |router, routes| router.merge(routes(context)))
 }
 ";
 

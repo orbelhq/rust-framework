@@ -19,9 +19,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- **Breaking:** `make resource` and `make api` write façades whose `routes` take the `Context` of the project, from
-  `src/context.rs`, rather than its `Storage`: a domain can then use the sessions, the uploads or a setting. Take this
-  file from the skeleton, with `src/routes.rs` and `src/routes/v1.rs`.
+- **Breaking:** the routes of a project are listed in one file, `src/routes/api.rs`: a constant for each version, such as
+  `const V1: &[fn(&Context) -> Router] = &[crate::users::routes];`, served by `.version(1, served(V1, &context))`.
+  `make resource`, `make api` and `version new` write there. Take the file from the skeleton: it replaces `src/routes.rs`
+  and `src/routes/v1.rs`.
+- **Breaking:** they write the routes of a domain in its interface layer, `src/products/interface/routes.rs`, which its
+  façade gives as `products::routes`. It takes the `Context` of the project, from `src/context.rs`, rather than its
+  `Storage`: a domain can then use the sessions, the uploads or a setting. Take this file from the skeleton too.
+- They write the test of a domain in `tests/feature/products.rs`, which `tests/feature/main.rs` declares: the first
+  domain creates that file.
 - **Breaking:** `Config::from_variables` takes `Variables`, which any pairs of texts collect into.
 - **Breaking:** the strict rules refuse `#[rustfmt::skip]`, `#[coverage]` and a `cfg` on anything but a test, a
   feature or a platform, such as `cfg(coverage)` or `cfg(any())`. `xtask/src/main.rs` is a pinned file, the

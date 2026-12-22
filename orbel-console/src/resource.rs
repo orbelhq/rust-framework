@@ -7,20 +7,25 @@ use serde_json::json;
 use toml::Table;
 
 use crate::command::Resource;
-use crate::edit::{declared, served};
+use crate::edit::{declared, listed};
 use crate::output::{Failure, Output};
 use crate::project::{Source, format, read, write};
-use crate::version::{last, path};
+use crate::version::{VERSIONS, last};
 
-/// The files of a domain, `*` being its module, and their templates: its façade, its four layers, its test.
-const TEMPLATES: [(&str, &str); 6] = [
+/// The files of a domain, `*` being its module, and their templates: its façade, its four layers and its routes, its
+/// test.
+const TEMPLATES: [(&str, &str); 7] = [
     ("src/*.rs", include_str!("../templates/facade.rs.jinja")),
     ("src/*/interface.rs", include_str!("../templates/interface.rs.jinja")),
+    ("src/*/interface/routes.rs", include_str!("../templates/routes.rs.jinja")),
     ("src/*/application.rs", include_str!("../templates/application.rs.jinja")),
     ("src/*/domain.rs", include_str!("../templates/domain.rs.jinja")),
     ("src/*/infrastructure.rs", include_str!("../templates/infrastructure.rs.jinja")),
-    ("tests/*.rs", include_str!("../templates/test.rs.jinja")),
+    ("tests/feature/*.rs", include_str!("../templates/test.rs.jinja")),
 ];
+
+/// The tests that call the API as a client does: one program, with a module for each domain.
+const TESTS: &str = "tests/feature/main.rs";
 
 /// The functions of a domain have a line for each field: a longer one would be over the limit of the project.
 const MOST_FIELDS: usize = 16;
@@ -49,7 +54,7 @@ pub(crate) fn create(asked: &Resource) -> Result<Vec<Source>, Failure> {
 
 fn check(asked: &Resource) -> Result<(), Failure> {
     let names: BTreeSet<&str> = asked.fields.iter().map(|field| field.name.as_str()).collect();
-    let paths = TEMPLATES.map(|(path, _)| path.replace('*', &asked.names.module));
+    let paths = TEMPLATES.map(|(path, _)| placed(path, asked));
 
     if names.len() < asked.fields.len() {
         return Err(Failure::new("Two fields have the same name."));
@@ -64,11 +69,14 @@ fn check(asked: &Resource) -> Result<(), Failure> {
     existing.map_or(Ok(()), |path| Err(Failure::new(format!("{path} already exists."))))
 }
 
+/// The path of a template for this domain.
+fn placed(path: &str, asked: &Resource) -> String {
+    path.replace('*', &asked.names.module)
+}
+
 fn domain(asked: &Resource) -> Result<Vec<Source>, Failure> {
     let words = words(asked)?;
-    let filled = TEMPLATES
-        .iter()
-        .map(|(path, template)| Ok((path.replace('*', &asked.names.module), filled(template, &words)?)));
+    let filled = TEMPLATES.iter().map(|(path, template)| Ok((placed(path, asked), filled(template, &words)?)));
 
     filled.collect()
 }
@@ -95,24 +103,32 @@ fn library(folder: &Path) -> Result<String, Failure> {
     name.map(|name| name.replace('-', "_")).ok_or_else(|| Failure::new("Cargo.toml names no package."))
 }
 
-/// The files of the project that declare the domain and its routes.
-fn registered(asked: &Resource) -> Result<[Source; 2], Failure> {
+/// The files of the project that declare the domain, its routes and its test.
+fn registered(asked: &Resource) -> Result<[Source; 3], Failure> {
     let module = &asked.names.module;
     let library = declared(&read(&asked.folder, "src/lib.rs")?, module)?;
-    let file = path(asked.version);
-    let version = served(&read(&asked.folder, &file)?, module)?;
+    let versions = listed(&read(&asked.folder, VERSIONS)?, asked.version, &format!("crate::{module}::routes"))?;
+    let tests = declared(&tests(&asked.folder)?, module)?;
 
-    Ok([(String::from("src/lib.rs"), library), (file, version)])
+    Ok([(String::from("src/lib.rs"), library), (String::from(VERSIONS), versions), (String::from(TESTS), tests)])
+}
+
+/// The code of the program of the tests, which the first domain starts.
+fn tests(folder: &Path) -> Result<String, Failure> {
+    if folder.join(TESTS).exists() {
+        return read(folder, TESTS);
+    }
+
+    Ok(String::from("//! The API, as a client calls it.\n\n"))
 }
 
 fn report(asked: &Resource, created: &[Source]) -> Output {
     let files: Vec<&str> = created.iter().map(|(path, _)| path.as_str()).collect();
     let route = format!("/v{}/{}", asked.version, asked.names.path);
     let text = format!(
-        "Created: {}\nAdded to {}: the routes are served under {route}.\n\
+        "Created: {}\nAdded to {VERSIONS}: the routes are served under {route}.\n\
          With STORAGE_DRIVER=database, create the table: orbel make migration create_{}.",
         files.join(", "),
-        path(asked.version),
         asked.names.module,
     );
 

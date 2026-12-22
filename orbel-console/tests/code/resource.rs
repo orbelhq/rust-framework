@@ -13,10 +13,11 @@ async fn make(project: &TempDir, arguments: &[&str]) -> Result<Outcome, Box<dyn 
 #[tokio::test]
 async fn lists_the_files_that_it_writes() -> Test {
     let made = make(&project()?, &["Category", "name:string", "--json"]).await?;
-    let layers = ["interface", "application", "domain", "infrastructure"];
+    let layers = ["interface", "interface/routes", "application", "domain", "infrastructure"];
     let layers = layers.map(|layer| format!("src/categories/{layer}.rs"));
     let files =
-        [&[String::from("src/categories.rs")], layers.as_slice(), &[String::from("tests/categories.rs")]].concat();
+        [&[String::from("src/categories.rs")], layers.as_slice(), &[String::from("tests/feature/categories.rs")]]
+            .concat();
     let expected = json!({ "files": files, "routes": "/v1/categories" });
 
     assert_eq!(serde_json::from_str::<Value>(&made.output)?, expected);
@@ -28,10 +29,11 @@ async fn adds_each_domain_to_the_version() -> Test {
     let project = project()?;
     make(&project, &["Category", "name:string"]).await?;
     make(&project, &["Address", "lines:array"]).await?;
-    let version = read(&project, "src/routes/v1.rs")?;
+    let version = read(&project, "src/routes/api.rs")?;
 
-    assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod categories;\nmod context;\nmod routes;\n"));
+    assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod categories;\nmod context;\n\nmod routes {\n"));
     assert!(version.contains("= &[crate::categories::routes, crate::addresses::routes];\n"), "{version}");
+    assert!(read(&project, "tests/feature/main.rs")?.ends_with("\n\nmod addresses;\nmod categories;\n"));
     Ok(())
 }
 
@@ -62,11 +64,11 @@ async fn refuses_a_name_that_the_code_cannot_carry() -> Test {
 #[tokio::test]
 async fn never_writes_over_a_file() -> Test {
     let project = project()?;
-    write(&project, "tests/products.rs", "// Mine.\n")?;
+    write(&project, "tests/feature/products.rs", "// Mine.\n")?;
     let refused = make(&project, &["Product", "name:string"]).await?;
     let twice = make(&project, &["Price", "amount:int", "amount:float"]).await?;
 
-    assert_eq!(refused.errors, "tests/products.rs already exists.\n");
+    assert_eq!(refused.errors, "tests/feature/products.rs already exists.\n");
     assert_eq!(twice.errors, "Two fields have the same name.\n");
     assert!(!project.path().join("src/products.rs").exists());
     Ok(())
@@ -94,13 +96,16 @@ async fn made_with(path: &str, code: &str) -> Result<(String, bool), Box<dyn Err
 #[tokio::test]
 async fn writes_nothing_in_a_project_laid_out_otherwise() -> Test {
     let unnamed = made_with("Cargo.toml", "[package]\n").await?;
-    let empty = made_with("src/routes/v1.rs", "const ROUTES: &[u8] = &[];\n\nfn routes() {}\n").await?;
+    let empty = made_with("src/routes/api.rs", "const V1: &[u8] = LIST;\n\nfn routes() {}\n").await?;
     let folder = tempfile::tempdir()?;
     let nothing = make(&folder, &["Product", "name:string"]).await?;
 
     assert_eq!(unnamed, (String::from("Cargo.toml names no package.\n"), false));
-    assert_eq!(empty, (String::from("No constant `DOMAINS` that lists the routes of the domains.\n"), false));
-    assert_eq!(nothing.errors, "No src/routes/v1.rs: there is no version to start from.\n");
+    assert_eq!(
+        empty,
+        (String::from("src/routes/api.rs: write the list of a version as `&[crate::users::routes]`.\n"), false)
+    );
+    assert!(nothing.errors.starts_with("src/routes/api.rs: No such file"));
     Ok(())
 }
 

@@ -54,8 +54,8 @@ async fn writes_code_that_passes_the_checks_of_the_project() -> Test {
     let (clean, linted) = cargo(&project, &["clippy", "--offline", "--all-targets", "--", "-D", "warnings"])?;
 
     assert!(passed, "{tested}");
-    // Five tests for each domain.
-    assert_eq!(tested.matches("5 passed").count(), 5, "{tested}");
+    // Five tests for each of the five domains.
+    assert!(tested.contains("25 passed"), "{tested}");
     assert!(clean, "{linted}");
     assert_eq!(orbel_check::run(project.path(), Some("strict")), ExitCode::SUCCESS);
     Ok(())

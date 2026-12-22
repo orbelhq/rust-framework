@@ -1,8 +1,11 @@
 {%- macro typed(field) %}{{ "Option<" ~ field.rust ~ ">" if field.optional else field.rust }}{% endmacro -%}
+mod routes;
+
 use orbel::{Created, Json, NoContent, Page, Paging, Path, Precondition, Problem, Resource, Result, State, StatusCode, Target};
 use schemars::JsonSchema;
 use serde::Serialize;
 
+pub(crate) use self::routes::routes;
 use super::application::{Create{{ names.model }}, {{ names.models }}, Update{{ names.model }}};
 use super::domain::{{ names.model }};
 
