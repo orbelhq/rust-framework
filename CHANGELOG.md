@@ -22,6 +22,9 @@ All notable changes to this project are documented in this file. The format foll
   page.
 - `App::ready` answers `GET /ready`: `200` when the storage answers, `503` when its database is down. `Storage::ping` and
   `Database::ping` tell it too.
+- `DatabaseSessions` keeps the sessions in a table of SQLite, PostgreSQL or MySQL, for the servers that share the database:
+  give it to `Config::session_store`. Its documentation has the migration of the table and the task that deletes the
+  expired rows.
 - `Sessions::end_all` ends every session of an account, for example when its password changes, on every server that shares
   them.
 
@@ -83,8 +86,9 @@ All notable changes to this project are documented in this file. The format foll
 - `cargo xtask` ignores the flags of rustc, of rustdoc and of clippy that the shell sets, which could silence a lint: a
   path for the linker belongs in the configuration of cargo. It works in a git worktree.
 - `Sessions::rotate` gives one new session for a token: of the requests that rotate it at once, one gets the session and
-  the others a `401`, where each got a session of its own. With the PostgreSQL and MySQL stores of
-  `tower-sessions-sqlx-store`, this holds among the clones of a `Sessions`: two servers may still each give one.
+  the others a `401`, where each got a session of its own. Several servers that share the sessions give one too, when
+  the `create` of their store takes one step: the stores of `tower-sessions-sqlx-store` 0.16 for PostgreSQL and MySQL do
+  not, use `DatabaseSessions`.
 - A line break in the message of an error, such as a value that a client sent, no longer starts a line of its own in the
   log.
 - `LOG_LEVEL=debug` writes one line for each request, no longer followed by `end of stream`.

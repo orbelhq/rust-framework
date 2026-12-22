@@ -7,18 +7,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use orbel::{Cache, Config, Database, Secret, Session, Sessions};
+use orbel::{Cache, Config, DatabaseSessions, Secret, Session, Sessions};
 use tokio::time::sleep;
 use tower_sessions_core::SessionStore;
 use tower_sessions_core::session::{Id, Record};
 use tower_sessions_core::session_store::Result as Stored;
-use tower_sessions_sqlx_store::SqliteStore;
+
+use crate::table;
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
 /// A store that saves only a record that exists, as that of Redis.
 #[derive(Debug, Clone)]
-struct Strict(SqliteStore);
+struct Strict(DatabaseSessions);
 
 #[async_trait]
 impl SessionStore for Strict {
@@ -46,9 +47,7 @@ fn in_files(folder: &Path) -> Sessions {
 
 async fn in_strict_store(folder: &Path) -> Outcome<Sessions> {
     let url = Secret::new(format!("sqlite:{}", folder.join("api.sqlite").display()));
-    let Database::Sqlite(pool) = Database::connect(&url).await? else { return Err("not SQLite".into()) };
-    let store = SqliteStore::new(pool);
-    store.migrate().await?;
+    let store = table::open(&url).await?;
 
     Ok(Sessions::new(&Config { session_store: Some(Arc::new(Strict(store))), ..Config::default() }))
 }

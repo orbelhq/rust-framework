@@ -2,6 +2,7 @@
 
 mod cached;
 mod claim;
+mod database;
 mod guard;
 mod owner;
 mod store;
@@ -23,6 +24,7 @@ use crate::token::hexadecimal;
 
 use owner::Owner;
 
+pub use database::DatabaseSessions;
 pub(crate) use guard::{SessionGuard, require};
 pub use store::Sessions;
 

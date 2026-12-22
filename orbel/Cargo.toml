@@ -52,7 +52,6 @@ flate2.workspace = true
 sqlx = { workspace = true, features = ["derive"] }
 tower-http.workspace = true
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
-tower-sessions-sqlx-store = { version = "0.16.0", features = ["sqlite"] }
 tracing-subscriber.workspace = true
 
 [lints]
