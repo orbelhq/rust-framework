@@ -20,9 +20,11 @@
 //! }
 //! ```
 
+mod api;
 mod calls;
 mod command;
 mod console;
+mod document;
 mod edit;
 mod field;
 mod inspect;
@@ -31,6 +33,8 @@ mod names;
 mod output;
 mod project;
 mod resource;
+mod samples;
+mod schema;
 mod version;
 
 pub use console::Console;

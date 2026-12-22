@@ -10,9 +10,7 @@ use crate::command::Resource;
 use crate::edit::{declared, merged};
 use crate::output::{Failure, Output};
 use crate::project::{Source, format, read, write};
-
-/// The file of the routes of the version that takes the new ones.
-const VERSION: &str = "src/routes/v1.rs";
+use crate::version::path;
 
 /// The files of a domain, `*` being its module, and their templates.
 const TEMPLATES: [(&str, &str); 5] = [
@@ -23,16 +21,25 @@ const TEMPLATES: [(&str, &str); 5] = [
     ("tests/*.rs", include_str!("../templates/test.rs.jinja")),
 ];
 
-/// Writes a domain and its test, and adds its routes to version 1. Nothing is written when a file of the domain exists,
-/// or when the project is not laid out as the skeleton is.
+/// Writes the domain that a line asks for.
 pub(crate) fn make(asked: &Resource) -> Result<Output, Failure> {
+    let created = create(asked)?;
+
+    Ok(report(asked, &created))
+}
+
+/// Writes a domain and its test, and adds its routes to its version; the files that it creates.
+///
+/// Nothing is written when a file of the domain exists,
+/// or when the project is not laid out as the skeleton is.
+pub(crate) fn create(asked: &Resource) -> Result<Vec<Source>, Failure> {
     check(asked)?;
     let created = domain(asked)?;
     let changed = registered(asked)?;
     created.iter().chain(&changed).try_for_each(|file| write(&asked.folder, file))?;
     format(&asked.folder)?;
 
-    Ok(report(asked, &created))
+    Ok(created)
 }
 
 fn check(asked: &Resource) -> Result<(), Failure> {
@@ -49,8 +56,7 @@ fn check(asked: &Resource) -> Result<(), Failure> {
 }
 
 fn domain(asked: &Resource) -> Result<Vec<Source>, Failure> {
-    let library = library(&asked.folder)?;
-    let words = Value::from(Serde(json!({ "names": asked.names, "fields": asked.fields, "library": library })));
+    let words = words(asked)?;
     let mut environment = Environment::new();
     environment.set_undefined_behavior(UndefinedBehavior::Strict);
     let filled = TEMPLATES.iter().map(|(path, template)| {
@@ -58,6 +64,13 @@ fn domain(asked: &Resource) -> Result<Vec<Source>, Failure> {
     });
 
     filled.collect()
+}
+
+/// What the templates read.
+fn words(Resource { names, fields, version, folder }: &Resource) -> Result<Value, Failure> {
+    let library = library(folder)?;
+
+    Ok(Serde(json!({ "names": names, "fields": fields, "version": version, "library": library })).into())
 }
 
 /// The name of the library of the project, as its tests import it.
@@ -73,19 +86,20 @@ fn registered(asked: &Resource) -> Result<[Source; 3], Failure> {
     let module = &asked.names.module;
     let library = declared(&read(&asked.folder, "src/lib.rs")?, module)?;
     let routes = declared(&read(&asked.folder, "src/routes.rs")?, module)?;
-    let version = merged(&read(&asked.folder, VERSION)?, &format!("super::{module}::routes(storage)"))?;
+    let file = path(asked.version);
+    let version = merged(&read(&asked.folder, &file)?, &format!("super::{module}::routes(storage)"))?;
 
-    Ok([("src/lib.rs", library), ("src/routes.rs", routes), (VERSION, version)]
-        .map(|(path, code)| (path.to_owned(), code)))
+    Ok([(String::from("src/lib.rs"), library), (String::from("src/routes.rs"), routes), (file, version)])
 }
 
 fn report(asked: &Resource, created: &[Source]) -> Output {
     let files: Vec<&str> = created.iter().map(|(path, _)| path.as_str()).collect();
-    let route = format!("/v1/{}", asked.names.path);
+    let route = format!("/v{}/{}", asked.version, asked.names.path);
     let text = format!(
-        "Created: {}\nAdded to {VERSION}: the routes are served under {route}.\n\
+        "Created: {}\nAdded to {}: the routes are served under {route}.\n\
          With STORAGE_DRIVER=database, create the table: orbel make migration create_{}.",
         files.join(", "),
+        path(asked.version),
         asked.names.module,
     );
 

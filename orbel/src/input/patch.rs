@@ -38,10 +38,16 @@ pub enum Patch<T> {
 impl<T> Patch<T> {
     /// Changes `current` as the client asked.
     pub fn apply(self, current: &mut Option<T>) {
+        *current = self.or(current.take());
+    }
+
+    /// The value once changed as the client asked: `current` when the field was not sent.
+    #[must_use]
+    pub fn or(self, current: Option<T>) -> Option<T> {
         match self {
-            Self::Keep => {}
-            Self::Clear => *current = None,
-            Self::Set(value) => *current = Some(value),
+            Self::Keep => current,
+            Self::Clear => None,
+            Self::Set(value) => Some(value),
         }
     }
 }

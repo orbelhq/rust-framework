@@ -1,0 +1,44 @@
+{
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/people": { "post": { "requestBody": { "$ref": "#/components/requestBodies/Person" } }, "get": {} },
+    "/v1/people/{id}": { "patch": {} },
+    "/v1/uploads": { "post": { "requestBody": { "content": { "image/png": {} } } } },
+    "/v1/product": { "post": {} },
+    "/v1/trees": { "post": { "requestBody": { "$ref": "#/components/requestBodies/Tree" } } },
+    "/health": { "get": {} }
+  },
+  "components": {
+    "requestBodies": {
+      "Person": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Person" } } } },
+      "Tree": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Tree" } } } }
+    },
+    "schemas": {
+      "Tree": { "type": "object", "properties": { "parent": { "$ref": "#/components/schemas/Tree" } } },
+      "Person": {
+        "type": "object",
+        "required": ["id", "email", "age", "height", "active", "tags", "address", "code"],
+        "properties": {
+          "id": { "type": "integer" },
+          "email": { "type": "string", "format": "email", "maxLength": 254, "description": "Where to write" },
+          "site": { "type": ["string", "null"], "format": "uri" },
+          "born_on": { "type": "string", "format": "date" },
+          "code": { "type": "string", "minLength": 60, "maxLength": 80 },
+          "age": { "type": "integer", "format": "int32", "minimum": 18, "exclusiveMaximum": 150 },
+          "height": { "type": "number", "minimum": 0.5, "maximum": 0.9 },
+          "rank": { "type": "integer", "multipleOf": 7 },
+          "active": { "type": "boolean" },
+          "status": { "type": "string", "enum": ["draft", "in review"] },
+          "tags": { "type": "array", "items": { "type": "string" }, "minItems": 2 },
+          "scores": { "type": "array", "items": { "type": ["number", "null"], "maximum": 3 } },
+          "address": {
+            "type": "object",
+            "required": ["city"],
+            "properties": { "city": { "type": "string", "minLength": 1 } }
+          },
+          "options": { "type": "object", "nullable": true }
+        }
+      }
+    }
+  }
+}
