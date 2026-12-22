@@ -119,8 +119,7 @@ async fn refuses_the_page_of_another_site() -> Test {
 
 #[tokio::test]
 async fn needs_a_tool_to_answer() -> Test {
-    let api =
-        App::new(Config::default()).routes(Router::new().summary("Nothing").mcp().get("/latest", latest)).build()?;
+    let api = App::new(Config::default()).routes(Router::new().get("/latest", latest)).build()?;
 
     assert_eq!(Client::new(api).get("/mcp").await?.status(), StatusCode::NOT_FOUND);
     Ok(())

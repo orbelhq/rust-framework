@@ -181,19 +181,27 @@ async fn takes_10_mb_unless_the_route_sets_another_limit() -> Test {
     Ok(())
 }
 
-/// The status of a body that is no form.
-async fn status(media: &'static str) -> std::result::Result<u16, Box<dyn Error>> {
+/// The status of the answer to a body sent as `media`.
+async fn status(media: &'static str, body: &'static [u8]) -> std::result::Result<u16, Box<dyn Error>> {
     let client = client(Path::new("unused"))?;
     let request = http::Request::post("/profiles").header(header::CONTENT_TYPE, media);
 
-    Ok(client.send(request.body(Bytes::from_static(b"{}"))?).await?.status().as_u16())
+    Ok(client.send(request.body(Bytes::from_static(body))?).await?.status().as_u16())
+}
+
+#[tokio::test]
+async fn refuses_a_text_that_is_not_utf_8() -> Test {
+    let body = b"--x\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nAd\xff\r\n--x--\r\n";
+
+    assert_eq!(status("multipart/form-data; boundary=x", body).await?, 400);
+    Ok(())
 }
 
 #[tokio::test]
 async fn refuses_a_body_that_is_no_form() -> Test {
-    assert_eq!(status("application/json").await?, 415);
-    assert_eq!(status("multipart/form-data").await?, 400);
-    assert_eq!(status("multipart/form-data; boundary=x").await?, 400);
+    assert_eq!(status("application/json", b"{}").await?, 415);
+    assert_eq!(status("multipart/form-data", b"{}").await?, 400);
+    assert_eq!(status("multipart/form-data; boundary=x", b"{}").await?, 400);
     Ok(())
 }
 

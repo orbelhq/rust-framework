@@ -1,4 +1,5 @@
 mod paths;
+mod route;
 
 use std::convert::Infallible;
 use std::fmt;
@@ -14,13 +15,12 @@ use tower::{Layer, Service};
 use crate::conditional;
 use crate::extract::no_route;
 use crate::handler::DescribeHandler;
-use crate::openapi::Operation;
 use crate::problem::Problem;
 use crate::reply::{NoContent, Result};
-use crate::session;
 
 pub(crate) use paths::Paths;
 pub use paths::RouteError;
+pub(crate) use route::Route;
 
 /// The routes of a domain: the handlers of Axum, each with what the `OpenAPI` document and the AI agents read of it.
 ///
@@ -44,28 +44,15 @@ pub use paths::RouteError;
 #[derive(Clone)]
 pub struct Router<S = ()> {
     routes: Vec<Route<S>>,
-}
-
-/// One method of one path.
-#[derive(Clone)]
-pub(crate) struct Route<S = ()> {
-    method: Method,
-    path: String,
-    service: MethodRouter<S>,
-    describe: fn(&mut Operation<'_>),
-    /// What the route does, in a few words.
-    summary: Option<String>,
-    /// Tells whether an agent can call it.
-    tool: bool,
-    /// Tells whether it answers only a client that has a session.
-    private: bool,
+    /// Tells whether a method that is for the routes before it came before any.
+    misplaced: bool,
 }
 
 impl<S: Clone + Send + Sync + 'static> Router<S> {
     /// A router without routes.
     #[must_use]
     pub const fn new() -> Self {
-        Self { routes: Vec::new() }
+        Self { routes: Vec::new(), misplaced: false }
     }
 
     /// Answers `GET path`, and `HEAD path` without the body. A `200` gets an `ETag`, unless it has one.
@@ -109,9 +96,8 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
     /// Says what the route declared just before does, for the `OpenAPI` document and the AI agents:
     /// `summary("List the users")`.
     #[must_use]
-    pub fn summary(mut self, summary: &str) -> Self {
-        self.routes.last_mut().into_iter().for_each(|route| route.summary = Some(summary.to_owned()));
-        self
+    pub fn summary(self, summary: &str) -> Self {
+        self.change_last(|route| route.summary = Some(summary.to_owned()))
     }
 
     /// Makes the route declared just before a tool of `POST /mcp`, for AI agents, which read its
@@ -120,9 +106,8 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
     /// A call goes through the middlewares, the extractors and the handler of the route, as its HTTP request does, with
     /// the `Authorization` of the agent.
     #[must_use]
-    pub fn mcp(mut self) -> Self {
-        self.routes.last_mut().into_iter().for_each(|route| route.tool = true);
-        self
+    pub fn mcp(self) -> Self {
+        self.change_last(|route| route.tool = true)
     }
 
     /// Answers the route declared just before only to a client that has a session, with `Authorization: Bearer <token>`
@@ -131,13 +116,24 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
     /// Its handler reads the [`Session`](crate::Session). A request of the cookie that changes something sends the CSRF
     /// token of the session in `X-CSRF-Token`, `403` otherwise. An agent sees the tool only when it has a session.
     #[must_use]
-    pub fn require_session(mut self) -> Self {
-        self.routes.last_mut().into_iter().for_each(Route::require_session);
+    pub fn require_session(self) -> Self {
+        self.change_last(Route::require_session)
+    }
+
+    /// Changes the route declared just before. Without one, the API refuses to start: `require_session` before a route
+    /// would leave it open.
+    fn change_last(mut self, change: impl FnOnce(&mut Route<S>)) -> Self {
+        match self.routes.last_mut() {
+            Some(route) => change(route),
+            None => self.misplaced = true,
+        }
+
         self
     }
 
     /// Runs a middleware of tower, or one of [`axum::middleware::from_fn`], around the routes declared before it, as
-    /// [`axum::Router::route_layer`] does. The last one added runs first.
+    /// [`axum::Router::route_layer`] does. The last one added runs first. Without a route before it, the API refuses to
+    /// start.
     #[must_use]
     pub fn layer<L>(self, layer: L) -> Self
     where
@@ -146,38 +142,42 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
         <L::Service as Service<Request>>::Response: IntoResponse + 'static,
         <L::Service as Service<Request>>::Future: Send + 'static,
     {
+        let misplaced = self.misplaced || self.routes.is_empty();
         let around = |route: Route<S>| Route { service: route.service.route_layer(layer.clone()), ..route };
 
-        Self { routes: self.routes.into_iter().map(around).collect() }
+        Self { routes: self.routes.into_iter().map(around).collect(), misplaced }
     }
 
-    /// Runs a middleware around the routes whose path starts with a prefix.
+    /// Runs a middleware around the route of a prefix, such as `/v1`, and those under it.
     pub(crate) fn layer_under(self, prefix: &str, layer: &impl Fn(MethodRouter<S>) -> MethodRouter<S>) -> Self {
-        let (inside, outside): (Vec<_>, Vec<_>) =
-            self.routes.into_iter().partition(|route| route.path.starts_with(prefix));
+        let (inside, outside): (Vec<_>, Vec<_>) = self.routes.into_iter().partition(|route| route.is_under(prefix));
         let layered = inside.into_iter().map(|route| Route { service: layer(route.service), ..route });
 
-        Self { routes: outside.into_iter().chain(layered).collect() }
+        Self { routes: outside.into_iter().chain(layered).collect(), ..self }
     }
 
     /// Adds the routes of another router.
     #[must_use]
     pub fn merge(mut self, other: Self) -> Self {
         self.routes.extend(other.routes);
+        self.misplaced |= other.misplaced;
         self
     }
 
     /// Adds the routes of another router under a prefix: `nest("/users", users)` serves its route `/` at `/users`.
     #[must_use]
-    pub fn nest(mut self, prefix: &str, other: Self) -> Self {
-        self.routes.extend(other.routes.into_iter().map(|route| route.under(prefix)));
-        self
+    pub fn nest(self, prefix: &str, other: Self) -> Self {
+        let routes = other.routes.into_iter().map(|route| route.under(prefix)).collect();
+
+        self.merge(Self { routes, ..other })
     }
 
     /// Gives the handlers their state, so that the router can join those of other domains.
     #[must_use]
     pub fn with_state<T>(self, state: S) -> Router<T> {
-        Router { routes: self.routes.into_iter().map(|route| route.with_state(state.clone())).collect() }
+        let routes = self.routes.into_iter().map(|route| route.with_state(state.clone())).collect();
+
+        Router { routes, misplaced: self.misplaced }
     }
 }
 
@@ -190,6 +190,10 @@ impl<S> Router<S> {
 impl Router {
     /// The router of Axum, which answers `404` and `405` as problem details.
     pub(crate) fn into_axum(self) -> std::result::Result<axum::Router, RouteError> {
+        if self.misplaced {
+            return Err(RouteError::Misplaced);
+        }
+
         Paths::new(&self.routes)?;
         let router = self.routes.into_iter().fold(axum::Router::new(), Route::add_to);
 
@@ -211,61 +215,6 @@ pub(crate) async fn refuse_method(method: Method, uri: Uri) -> Result<NoContent>
     Err(Problem::new(StatusCode::METHOD_NOT_ALLOWED, detail))
 }
 
-impl Route {
-    fn add_to(router: axum::Router, route: Self) -> axum::Router {
-        router.route(&route.path, route.service)
-    }
-}
-
-impl<S: Clone + Send + Sync + 'static> Route<S> {
-    fn under(self, prefix: &str) -> Self {
-        let path = if self.path == "/" { prefix.to_owned() } else { format!("{prefix}{}", self.path) };
-
-        Self { path, ..self }
-    }
-
-    fn with_state<T>(self, state: S) -> Route<T> {
-        let Self { method, path, service, describe, summary, tool, private } = self;
-
-        Route { method, path, service: service.with_state(state), describe, summary, tool, private }
-    }
-
-    fn require_session(&mut self) {
-        self.private = true;
-        self.service = self.service.clone().route_layer(from_fn(session::require));
-    }
-}
-
-impl<S> Route<S> {
-    pub(crate) const fn method(&self) -> &Method {
-        &self.method
-    }
-
-    pub(crate) fn path(&self) -> &str {
-        &self.path
-    }
-
-    pub(crate) fn summary(&self) -> Option<&str> {
-        self.summary.as_deref()
-    }
-
-    pub(crate) const fn is_tool(&self) -> bool {
-        self.tool
-    }
-
-    pub(crate) const fn is_private(&self) -> bool {
-        self.private
-    }
-
-    pub(crate) fn describe(&self, operation: &mut Operation<'_>) {
-        (self.describe)(operation);
-
-        if self.private {
-            operation.secured();
-        }
-    }
-}
-
 impl<S: Clone + Send + Sync + 'static> Default for Router<S> {
     fn default() -> Self {
         Self::new()
@@ -275,11 +224,5 @@ impl<S: Clone + Send + Sync + 'static> Default for Router<S> {
 impl<S> fmt::Debug for Router<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Router").field("routes", &self.routes).finish_non_exhaustive()
-    }
-}
-
-impl<S> fmt::Debug for Route<S> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{} {}", self.method, self.path)
     }
 }

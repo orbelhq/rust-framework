@@ -21,6 +21,8 @@ pub enum RouteError {
     Input(String, String),
     /// The version has no route, or stops answering before it is deprecated.
     Deprecation(u32),
+    /// A `summary`, `mcp`, `require_session` or `layer` of a router comes before any route.
+    Misplaced,
 }
 
 /// The paths of the routes, matched as Axum does: by the same crate.
@@ -84,18 +86,27 @@ impl fmt::Display for RouteError {
             Self::Input(route, reason) => {
                 write!(formatter, "the route `{route}` reads an input whose JSON Schema is not valid: {reason}")
             }
-            Self::Deprecation(version) => write!(
-                formatter,
-                "version {version} has no route to deprecate, or stops answering before it is deprecated"
-            ),
             Self::MalformedPath(route) | Self::Duplicate(route) | Self::Parameters(route) => {
                 write!(formatter, "the route `{route}` {}", self.fault())
             }
+            Self::Deprecation(_) | Self::Misplaced => self.fmt_without_route(formatter),
         }
     }
 }
 
 impl RouteError {
+    /// Writes an error that no route of the API holds.
+    fn fmt_without_route(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Self::Deprecation(version) = self {
+            return write!(
+                formatter,
+                "version {version} has no route to deprecate, or stops answering before it is deprecated"
+            );
+        }
+
+        formatter.write_str("`summary`, `mcp`, `require_session` and `layer` come after the routes that they are for")
+    }
+
     /// What is wrong with the path of a route.
     const fn fault(&self) -> &'static str {
         match self {

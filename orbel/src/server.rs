@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum_server::{Handle, Server};
 use tokio::net::TcpListener;
 use tokio::signal;
-use tokio::task::JoinHandle;
+use tokio::task::JoinSet;
 use tower::ServiceExt as _;
 
 use crate::api::Api;
@@ -35,9 +35,9 @@ impl Api {
         let listener = TcpListener::bind(self.config().address).await?;
         let stop = stop_signal()?;
         let folders = expiring(self.config()).into_iter();
-        let pruning: Vec<_> = folders.map(|folder| tokio::spawn(folder.prune_every(PRUNE_INTERVAL))).collect();
+        let pruning: JoinSet<_> = folders.map(|folder| folder.prune_every(PRUNE_INTERVAL)).collect();
         let served = self.serve(listener, stop).await;
-        pruning.iter().for_each(JoinHandle::abort);
+        drop(pruning);
 
         served
     }
@@ -50,11 +50,12 @@ impl Api {
     pub async fn serve(self, listener: TcpListener, stop: impl Future<Output = ()> + Send + 'static) -> io::Result<()> {
         tracing::info!(address = %listener.local_addr()?, "serving");
         let handle = Handle::new();
-        let stopping = tokio::spawn(stop_after(stop, handle.clone()));
+        // Dropped with this future, the set ends the task that waits for the stop.
+        let stopping = JoinSet::from_iter([stop_after(stop, handle.clone())]);
         let service = self.into_service().map_request(|request: http::Request<_>| request.map(Body::new));
         let service = ServiceExt::into_make_service_with_connect_info::<SocketAddr>(service);
         let served = server(listener).handle(handle).serve(service).await;
-        stopping.abort();
+        drop(stopping);
 
         served
     }

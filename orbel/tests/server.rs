@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 type Test = std::result::Result<(), Box<dyn Error>>;
 
@@ -170,6 +170,15 @@ async fn run_until(signal: &str) -> Test {
 async fn runs_until_an_interrupt_or_a_sigterm() -> Test {
     run_until("-INT").await?;
     run_until("-TERM").await
+}
+
+#[tokio::test]
+async fn ends_its_tasks_when_it_is_given_up() -> Test {
+    let mut server = start(Duration::ZERO).await?;
+    exchange(server.address, "GET /slow HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").await?;
+    server.served.abort();
+
+    Ok(timeout(Duration::from_secs(5), server.stop.closed()).await?)
 }
 
 #[tokio::test]

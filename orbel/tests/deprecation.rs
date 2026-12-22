@@ -18,7 +18,7 @@ async fn fail() -> Result<Resource<&'static str>> {
 
 /// Three versions of the same routes.
 fn app() -> App {
-    let routes = || Router::new().get("/user", show).get("/failure", fail);
+    let routes = || Router::new().get("/", show).get("/user", show).get("/failure", fail);
 
     App::new(Config::default()).version(1, routes()).version(2, routes()).version(11, routes())
 }
@@ -33,6 +33,7 @@ async fn announces_the_end_of_a_version() -> Test {
     let client = Client::new(app.build()?);
     let headers = [
         ("/v1/user", Some("@1797724800"), Some("Thu, 01 Jul 2027 00:00:00 GMT")),
+        ("/v1", Some("@1797724800"), Some("Thu, 01 Jul 2027 00:00:00 GMT")),
         ("/v1/failure", Some("@1797724800"), Some("Thu, 01 Jul 2027 00:00:00 GMT")),
         ("/v2/user", Some("@1797811200"), None),
         ("/v11/user", None, None),

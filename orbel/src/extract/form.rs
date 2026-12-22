@@ -118,7 +118,7 @@ impl Received {
             text.extend_from_slice(&chunk);
         }
 
-        self.sent.texts.push((name, String::from_utf8_lossy(&text).into_owned()));
+        self.sent.texts.push((name, String::from_utf8(text).map_err(malformed)?));
         Ok(())
     }
 

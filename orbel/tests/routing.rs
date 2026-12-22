@@ -2,6 +2,7 @@
 
 use std::error::Error;
 
+use orbel::axum::Extension;
 use orbel::testing::{Answer, Client};
 use orbel::{App, Config, NoContent, Path, Resource, Result, RouteError, Router, State, StatusCode, Target};
 use schemars::JsonSchema;
@@ -185,6 +186,24 @@ fn refuses_two_routes_of_the_same_requests() {
 
     assert_eq!(refusal(renamed), Some(RouteError::Duplicate(String::from("GET /users/{user_id}"))));
     assert_eq!(refusal(again), Some(RouteError::Duplicate(String::from("POST /users"))));
+}
+
+#[test]
+fn refuses_what_is_for_a_route_before_any() {
+    let early: [Router<&'static str>; 5] = [
+        Router::new().layer(Extension(())).get("/users", named),
+        Router::new().require_session().get("/users", named),
+        Router::new().summary("List the users").get("/users", named).summary("List the users"),
+        Router::new().merge(Router::new().mcp()).get("/users", named),
+        Router::new().nest("/users", Router::new().mcp().get("/", named)),
+    ];
+
+    for router in early {
+        assert_eq!(refusal(router), Some(RouteError::Misplaced));
+    }
+
+    let message = "`summary`, `mcp`, `require_session` and `layer` come after the routes that they are for";
+    assert_eq!(RouteError::Misplaced.to_string(), message);
 }
 
 #[test]
