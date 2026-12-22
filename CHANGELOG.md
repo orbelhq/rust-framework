@@ -16,9 +16,14 @@ All notable changes to this project are documented in this file. The format foll
 
 - **Breaking:** an `Option<T>` of an input is a field that the client may leave out: `null` answers `422`, where it was
   ignored, and the OpenAPI document no longer shows it. A field that takes `null` is a `Patch<T>`.
+- The log line of an error of 500 or more gives every cause behind it, the closest first, where it gave one:
+  `cause="price not read: No such file or directory (os error 2)"`. Its detail is a field of its own.
 
 ### Fixed
 
+- A line break in the message of an error, such as a value that a client sent, no longer starts a line of its own in the
+  log.
+- `LOG_LEVEL=debug` writes one line for each request, no longer followed by `end of stream`.
 - `Throttle` counts the call of a tool of `POST /mcp` once, where it counted the message then its request.
 
 ## [0.1.0-alpha.1] - 2026-12-22

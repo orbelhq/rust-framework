@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::sync::Arc;
-use std::{fmt, io};
+use std::{fmt, io, iter};
 
 use axum::body::Body;
 use axum::response::{IntoResponse, Response};
@@ -90,12 +90,21 @@ impl Problem {
         self.0.status
     }
 
+    /// Logs a status of 500 or more, with the errors behind it, quoted so that none starts a line of its own.
     fn log(&self) {
         if self.0.status.is_server_error() {
-            let (status, cause) = (self.0.status.as_u16(), self.source().map(tracing::field::display));
+            let (status, detail) = (self.0.status.as_u16(), self.0.detail.as_deref());
 
-            tracing::error!(status, cause, "{self}");
+            tracing::error!(status, detail, cause = self.causes(), "{}", title(self.0.status));
         }
+    }
+
+    /// The error behind the problem and those that caused it, the closest first: `price not read: file not found`.
+    fn causes(&self) -> Option<String> {
+        let causes: Vec<String> =
+            iter::successors(self.source(), |&cause| cause.source()).map(ToString::to_string).collect();
+
+        (!causes.is_empty()).then(|| causes.join(": "))
     }
 
     fn body(&self, debug: bool) -> Body {

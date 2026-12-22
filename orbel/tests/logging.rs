@@ -1,6 +1,7 @@
 //! What the API writes to its log.
 
 use std::error::Error;
+use std::fmt;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -43,7 +44,25 @@ async fn show(State(state): State<&'static str>) -> Result<Resource<&'static str
 }
 
 async fn fail() -> Result<NoContent> {
-    Err(Problem::internal("disk full"))
+    tracing::info!(order = 7, "computing the price");
+
+    Err(Problem::internal(Unread(io::Error::other("disk\nfull"))))
+}
+
+/// An error that another one caused.
+#[derive(Debug)]
+struct Unread(io::Error);
+
+impl fmt::Display for Unread {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("price not read")
+    }
+}
+
+impl Error for Unread {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.0)
+    }
 }
 
 /// The log of `GET path`, sent with the request id `req-1`.
@@ -73,6 +92,18 @@ async fn logs_the_cause_of_an_internal_error() -> Test {
     let log = log_of("/fail").await?;
 
     assert!(log.contains("ERROR request{id=\"req-1\""), "{log}");
-    assert!(log.contains("500 Internal Server Error status=500 cause=disk full"), "{log}");
+    assert!(log.contains(r#"Internal Server Error status=500 cause="price not read: disk\nfull""#), "{log}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn logs_the_lines_of_a_handler_with_its_request() -> Test {
+    let log = log_of("/fail").await?;
+
+    assert!(
+        log.contains(r#"INFO request{id="req-1" method=GET path="/fail"}: logging: computing the price order=7"#),
+        "{log}"
+    );
+    assert_eq!(log.lines().count(), 3, "{log}");
     Ok(())
 }
