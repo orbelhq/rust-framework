@@ -25,7 +25,8 @@ it: no placeholder, no empty layer.
 `cargo clippy --all-targets --all-features -- -D warnings`, `cargo doc` with warnings denied, the tests through
 `cargo llvm-cov` with 100 % line coverage, the doctests, and `cargo audit --deny warnings`. CI runs the same command.
 `cargo-llvm-cov` 0.9.4 and `cargo-audit` 0.23.0 must be installed (`cargo install --locked ...`). A task is finished
-only when `cargo xtask check` passes; a step you could not run is reported as not run, with its cause, never as
+only when `cargo xtask check` passes. The 100 % includes the lines of PostgreSQL and MySQL: without the two servers that
+`TEST_DATABASES` names, as in `.github/workflows/ci.yml`, the coverage step fails on these lines alone. A step you could not run is reported as not run, with its cause, never as
 passed.
 
 ## Limits (blocking)

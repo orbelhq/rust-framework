@@ -98,7 +98,7 @@ async fn tries_the_values_that_the_document_gives() -> Test {
 async fn leaves_a_domain_that_exists() -> Test {
     let project = project()?;
     write(&project, "src/people.rs", "")?;
-    write(&project, "src/routes/v1.rs", "const DOMAINS: &[Routes] = &[crate::people::routes];\n")?;
+    write(&project, "src/routes/v1.rs", "const DOMAINS: &[u8] = &[];\n\nfn people_routes() {\n    people::list\n}\n")?;
     let document = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/code/openapi.json");
     let made = orbel(&project, &["make", "api", document]).await?;
 
@@ -114,7 +114,7 @@ async fn refuses_a_domain_that_another_version_serves() -> Test {
     write(&project, "src/dogs.rs", "")?;
     let made = made_in(&project, &paths).await?;
     let expected = json!([
-        { "path": "/v1/dogs", "reason": "the domain exists: add crate::dogs::routes to src/routes/v1.rs" },
+        { "path": "/v1/dogs", "reason": "the domain exists: add its routes to src/routes/v1.rs" },
         { "path": "/v7/dogs", "reason": "src/routes/v7.rs: No such file or directory (os error 2)." },
     ]);
 

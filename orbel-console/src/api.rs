@@ -63,10 +63,14 @@ fn domain(document: &Value, of: &Collection<'_>, folder: &Path) -> Result<bool, 
 
 /// Leaves a domain that exists, and refuses one that the version of the document does not serve.
 fn kept(Resource { names, version, folder, .. }: &Resource) -> Result<bool, String> {
-    let (routes, file) = (format!("crate::{}::routes", names.module), path(*version));
+    let (module, file) = (&names.module, path(*version));
     let code = read(folder, &file).map_err(|failure| failure.to_string())?;
 
-    if code.contains(&routes) { Ok(false) } else { Err(format!("the domain exists: add {routes} to {file}")) }
+    if code.contains(&format!("{module}::")) {
+        return Ok(false);
+    }
+
+    Err(format!("the domain exists: add its routes to {file}"))
 }
 
 impl Made {

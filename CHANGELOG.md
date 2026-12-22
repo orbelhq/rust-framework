@@ -12,6 +12,14 @@ All notable changes to this project are documented in this file. The format foll
   Redis, so that a limit holds for all of them. A counter that fails answers `500`. Without `shared`,
   each process still counts in its memory.
 
+### Changed
+
+- **Breaking:** `orbel make resource` and `make api` write the routes of a domain as a function of the file of its
+  version, `products_routes` in `src/routes/v1.rs`, listed in `DOMAINS`, no longer in its façade, which exports the
+  handlers. A version that lists `crate::users::routes` keeps working.
+- They write its test in `tests/feature/products.rs`, which `tests/feature/main.rs` declares: the first domain creates
+  that file.
+
 ## [0.1.0-alpha.2] - 2026-12-22
 
 ### Added

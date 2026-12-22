@@ -16,7 +16,8 @@ async fn lists_the_files_that_it_writes() -> Test {
     let layers = ["interface", "application", "domain", "infrastructure"];
     let layers = layers.map(|layer| format!("src/categories/{layer}.rs"));
     let files =
-        [&[String::from("src/categories.rs")], layers.as_slice(), &[String::from("tests/categories.rs")]].concat();
+        [&[String::from("src/categories.rs")], layers.as_slice(), &[String::from("tests/feature/categories.rs")]]
+            .concat();
     let expected = json!({ "files": files, "routes": "/v1/categories" });
 
     assert_eq!(serde_json::from_str::<Value>(&made.output)?, expected);
@@ -30,8 +31,19 @@ async fn adds_each_domain_to_the_version() -> Test {
     make(&project, &["Address", "lines:array"]).await?;
     let version = read(&project, "src/routes/v1.rs")?;
 
+    assert!(version.contains("= &[categories_routes, addresses_routes];\n"), "{version}");
+    assert!(version.contains("\nfn addresses_routes(storage: &Storage) -> Router {\n"), "{version}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn declares_each_domain_and_its_test() -> Test {
+    let project = project()?;
+    make(&project, &["Category", "name:string"]).await?;
+    make(&project, &["Address", "lines:array"]).await?;
+
     assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod categories;\nmod routes;\n"));
-    assert!(version.contains("= &[crate::categories::routes, crate::addresses::routes];\n"), "{version}");
+    assert!(read(&project, "tests/feature/main.rs")?.ends_with("\n\nmod addresses;\nmod categories;\n"));
     Ok(())
 }
 
@@ -62,11 +74,11 @@ async fn refuses_a_name_that_the_code_cannot_carry() -> Test {
 #[tokio::test]
 async fn never_writes_over_a_file() -> Test {
     let project = project()?;
-    write(&project, "tests/products.rs", "// Mine.\n")?;
+    write(&project, "tests/feature/products.rs", "// Mine.\n")?;
     let refused = make(&project, &["Product", "name:string"]).await?;
     let twice = make(&project, &["Price", "amount:int", "amount:float"]).await?;
 
-    assert_eq!(refused.errors, "tests/products.rs already exists.\n");
+    assert_eq!(refused.errors, "tests/feature/products.rs already exists.\n");
     assert_eq!(twice.errors, "Two fields have the same name.\n");
     assert!(!project.path().join("src/products.rs").exists());
     Ok(())
@@ -101,6 +113,15 @@ async fn writes_nothing_in_a_project_laid_out_otherwise() -> Test {
     assert_eq!(unnamed, (String::from("Cargo.toml names no package.\n"), false));
     assert_eq!(empty, (String::from("No constant `DOMAINS` that lists the routes of the domains.\n"), false));
     assert_eq!(nothing.errors, "No src/routes/v1.rs: there is no version to start from.\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeps_the_routes_that_the_version_has() -> Test {
+    let code = "const DOMAINS: &[u8] = &[];\n\nfn products_routes() {}\n";
+    let taken = made_with("src/routes/v1.rs", code).await?;
+
+    assert_eq!(taken, (String::from("The version has `products_routes` already.\n"), false));
     Ok(())
 }
 

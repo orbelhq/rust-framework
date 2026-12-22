@@ -19,8 +19,14 @@ const TEMPLATES: [(&str, &str); 6] = [
     ("src/*/application.rs", include_str!("../templates/application.rs.jinja")),
     ("src/*/domain.rs", include_str!("../templates/domain.rs.jinja")),
     ("src/*/infrastructure.rs", include_str!("../templates/infrastructure.rs.jinja")),
-    ("tests/*.rs", include_str!("../templates/test.rs.jinja")),
+    ("tests/feature/*.rs", include_str!("../templates/test.rs.jinja")),
 ];
+
+/// The function of the routes of a domain, in the file of its version.
+const ROUTES: &str = include_str!("../templates/routes.rs.jinja");
+
+/// The tests that call the API as a client does: one program, with a module for each domain.
+const TESTS: &str = "tests/feature/main.rs";
 
 /// The functions of a domain have a line for each field: a longer one would be over the limit of the project.
 const MOST_FIELDS: usize = 16;
@@ -95,14 +101,24 @@ fn library(folder: &Path) -> Result<String, Failure> {
     name.map(|name| name.replace('-', "_")).ok_or_else(|| Failure::new("Cargo.toml names no package."))
 }
 
-/// The files of the project that declare the domain and its routes.
-fn registered(asked: &Resource) -> Result<[Source; 2], Failure> {
+/// The files of the project that declare the domain, its routes and its test.
+fn registered(asked: &Resource) -> Result<[Source; 3], Failure> {
     let module = &asked.names.module;
     let library = declared(&read(&asked.folder, "src/lib.rs")?, module)?;
     let file = path(asked.version);
-    let version = served(&read(&asked.folder, &file)?, module)?;
+    let version = served(&read(&asked.folder, &file)?, module, &filled(ROUTES, &words(asked)?)?)?;
+    let tests = declared(&tests(&asked.folder)?, module)?;
 
-    Ok([(String::from("src/lib.rs"), library), (file, version)])
+    Ok([(String::from("src/lib.rs"), library), (file, version), (String::from(TESTS), tests)])
+}
+
+/// The code of the program of the tests, which the first domain starts.
+fn tests(folder: &Path) -> Result<String, Failure> {
+    if folder.join(TESTS).exists() {
+        return read(folder, TESTS);
+    }
+
+    Ok(String::from("//! The API, as a client calls it.\n\n"))
 }
 
 fn report(asked: &Resource, created: &[Source]) -> Output {
