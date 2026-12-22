@@ -60,7 +60,7 @@ its `Precondition` to `Table::update_if` answers `412` when the client changes a
 | Part | What you get |
 | --- | --- |
 | Routing | Versions by path or `Accept-Version`, nested routers, `405` with `Allow`, `HEAD`, `OPTIONS`; a wrong route stops the start |
-| Input | JSON bodies up to 1 MB and query strings, read into your types by serde and checked against their JSON Schema, every wrong field at once, `Patch<T>` for a field that can be cleared |
+| Input | JSON bodies up to 128 KiB and query strings, read into your types by serde and checked against their JSON Schema, every wrong field at once, `Patch<T>` for a field that can be cleared |
 | Uploads | `Form<T>` reads a form of up to 10 MB, whose files are fields of the type `Upload` or `Image`, written to the disk as they arrive; `Uploads` keeps them in `storage/uploads` under random names |
 | Answers | `Resource`, `Created`, `Page`, `NoContent`, `ETag` and `304`, safe headers by default |
 | Middlewares | Any layer of tower, your own with `axum::middleware::from_fn`, `cors`, and `Throttle` with the client behind `TRUSTED_PROXIES` |

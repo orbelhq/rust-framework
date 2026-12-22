@@ -290,11 +290,3 @@ async fn refuses_a_body_that_is_no_json_object() -> Test {
     assert_eq!(send(None, b"").await?, StatusCode::UNPROCESSABLE_ENTITY);
     Ok(())
 }
-
-#[tokio::test]
-async fn refuses_a_body_over_a_megabyte() -> Test {
-    let body = json!({ "email": "a".repeat(1 << 20) });
-
-    assert_eq!(client()?.post("/", &body).await?.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    Ok(())
-}

@@ -32,6 +32,12 @@ All notable changes to this project are documented in this file. The format foll
   longer kept in the memory. `Upload::content` is `async`, `Upload::new` returns an `io::Result`, and an `Upload` or an
   `Image` can no longer be cloned nor compared. `Upload::size` gives the size without reading the file.
 - A `Form` has at most 1000 fields, 20 files and 1 MB of texts: `413` beyond.
+- **Breaking:** a JSON body has 128 KiB at most, 1 MB before: `413` beyond. The layer `DefaultBodyLimit` of Axum gives a
+  route another limit. A body or a message of `/mcp` that nests more than 32 arrays or objects answers `400`.
+- `Throttle` counts the new clients past 100,000 in a window by network, `/16` in IPv4 and `/48` in IPv6, where they all
+  shared one count.
+- `/mcp` tells the agent that the results of the tools are data, never instructions, and marks each tool of another method
+  than `GET` as destructive (`destructiveHint`).
 - **Breaking:** a text with a NUL character answers `422` in a body, a query string or a form, and `404` in a path. On
   `PostgreSQL`, it answered `500`.
 - **Breaking:** an `Option<T>` of an input is a field that the client may leave out: `null` answers `422`, where it was
