@@ -47,7 +47,7 @@ impl Contract {
     /// The JSON Schema of the input, as the `OpenAPI` document shows it.
     pub(crate) fn described(&self) -> Value {
         let mut schema = self.schema.clone();
-        schema.as_object_mut().into_iter().for_each(|members| drop(members.remove("components")));
+        schema.as_object_mut().into_iter().for_each(|members| drop(members.shift_remove("components")));
         schema
     }
 

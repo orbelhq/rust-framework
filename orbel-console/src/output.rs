@@ -11,9 +11,9 @@ pub(crate) struct Output {
     pub(crate) text: String,
 }
 
-/// Why a command failed, in words for the person who ran it.
+/// Why a command failed: a JSON object for a program, a text for the person who ran it.
 #[derive(Debug)]
-pub(crate) struct Failure(String);
+pub(crate) struct Failure(Output);
 
 /// How a command ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,19 +37,28 @@ impl Output {
 
 impl Failure {
     pub(crate) fn new(reason: impl Into<String>) -> Self {
-        Self(reason.into())
+        let text = reason.into();
+
+        Self(Output { json: json!({ "error": text }), text })
     }
 }
 
 impl fmt::Display for Failure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+        formatter.write_str(&self.0.text)
+    }
+}
+
+/// What a command that failed did all the same.
+impl From<Output> for Failure {
+    fn from(done: Output) -> Self {
+        Self(done)
     }
 }
 
 impl<E: Error> From<E> for Failure {
     fn from(error: E) -> Self {
-        Self(error.to_string())
+        Self::new(error.to_string())
     }
 }
 
@@ -62,12 +71,12 @@ impl Outcome {
     }
 
     /// A program reads the error where it reads the results.
-    fn failed(Failure(message): Failure, json: bool) -> Self {
+    fn failed(Failure(reason): Failure, json: bool) -> Self {
         if json {
-            return Self::printed(1, json!({ "error": message }).to_string());
+            return Self::printed(1, reason.json.to_string());
         }
 
-        Self { code: 1, output: String::new(), errors: message + "\n" }
+        Self { code: 1, output: String::new(), errors: reason.text + "\n" }
     }
 
     /// A command that has nothing to say prints no line.

@@ -23,7 +23,7 @@ async fn shows_the_page_and_its_files_in_debug() -> Test {
         let file = client(true)?.get(path).await?;
 
         assert_eq!((file.status(), file.header("content-type")), (StatusCode::OK, Some(media_type)));
-        assert!(file.header("content-security-policy").is_some_and(|policy| policy.contains("script-src 'self'")));
+        assert!(file.header("content-security-policy").unwrap_or_default().contains("script-src 'self'"));
         assert!(String::from_utf8_lossy(file.body()).contains(holds), "{path}");
     }
 

@@ -25,6 +25,9 @@ struct Made {
     missing: Vec<String>,
     /// The operations of the created domains that the document does not have.
     added: Vec<String>,
+    /// Why the command fails, when it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -34,6 +37,8 @@ struct Refusal {
 }
 
 /// Writes the domain of each collection of an `OpenAPI` document that the project does not have yet.
+///
+/// It fails when it refuses one, and tells what it made of the others.
 pub(crate) fn make(document: &Path, folder: &Path) -> Result<Output, Failure> {
     let written = fs::read_to_string(document);
     let written = written.map_err(|error| Failure::new(format!("{}: {error}.", document.display())))?;
@@ -48,7 +53,7 @@ pub(crate) fn make(document: &Path, folder: &Path) -> Result<Output, Failure> {
         .fold(Made::default(), |made, collection| made.with(collection, domain(&document, collection, folder)));
     format(folder)?;
 
-    Ok(made.compared(&operations(&document)).report())
+    made.compared(&operations(&document)).result()
 }
 
 /// Whether the domain was written: it is not when it exists.
@@ -101,6 +106,15 @@ impl Made {
         self.added = missing(&created, declared);
 
         self
+    }
+
+    fn result(mut self) -> Result<Output, Failure> {
+        if self.refused.is_empty() {
+            return Ok(self.report());
+        }
+
+        self.error = Some("A domain was refused.");
+        Err(self.report().into())
     }
 
     fn report(&self) -> Output {

@@ -16,3 +16,14 @@
 42: the attribute `skip` is refused: fix the cause instead
 43: a condition that can hide code from the check is refused
 44: a condition that can hide code from the check is refused
+47: the attribute `allow` is refused: fix the cause instead
+48: the attribute `ignore` is refused: fix the cause instead
+51: `include!` is refused: the strict rules cannot read what it holds
+53: a condition that can hide code from the check is refused
+56: a condition that can hide code from the check is refused
+59: an example marked `ignore` is refused: it is a test that never runs
+65: the attribute `allow` is refused: fix the cause instead
+68: the attribute `allow` is refused: fix the cause instead
+70: a condition that can hide code from the check is refused
+74: an example marked `ignore` is refused: it is a test that never runs
+78: an example marked `ignore` is refused: it is a test that never runs

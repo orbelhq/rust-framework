@@ -115,7 +115,8 @@ pub(crate) enum Make {
     ///
     /// A domain has five operations: list, create, show, change and delete. The command names the other operations of
     /// the document, whose routes are to write by hand, and those of the domains that the document does not have. It
-    /// reads the JSON body of the `POST`; it does not read the parameters, the answers, nor the security.
+    /// reads the JSON body of the `POST`; it does not read the parameters, the answers, nor the security. It exits
+    /// with 1 when it refuses a domain, and writes the others: it then prints its report as an error.
     Api {
         /// The document, in JSON.
         #[arg(default_value = "openapi.json")]

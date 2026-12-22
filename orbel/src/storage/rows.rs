@@ -3,10 +3,11 @@ use std::io::{self, ErrorKind};
 
 use serde_json::Value as Json;
 
+use super::columns::columns;
 use super::folder::Files;
 use super::json::json;
 use super::records::{Change, Check, Result};
-use super::{Model, StorageError};
+use super::{Model, StorageError, Values};
 
 /// The models by id. A deleted one stays as `null`, so that no new one takes its id, as with a key of SQL.
 pub(super) type Rows<T> = BTreeMap<i64, Option<T>>;
@@ -40,7 +41,7 @@ pub(super) fn change<T: Model>(
 
 /// Writes the model with the others, unless it takes the unique value of another one, or makes the file too large.
 fn keep<T: Model>(files: &mut dyn Files, mut rows: Rows<T>, id: i64, model: T) -> Result<T> {
-    check_unique(&rows, &model)?;
+    check_unique(&rows, &columns(&model)?)?;
     rows.insert(id, Some(model.clone()));
     let content = serde_json::to_vec_pretty(&rows).map_err(io::Error::from)?;
 
@@ -53,22 +54,22 @@ fn keep<T: Model>(files: &mut dyn Files, mut rows: Rows<T>, id: i64, model: T) -
 }
 
 /// Refuses a model that shares the value of a unique column with one of the rows: O(n) in their number.
-fn check_unique<T: Model>(rows: &Rows<T>, model: &T) -> Result<()> {
-    T::UNIQUE.iter().try_for_each(|column| check_free(rows, column, &value_of(model, column)?))
+fn check_unique<T: Model>(rows: &Rows<T>, values: &Values) -> Result<()> {
+    T::UNIQUE.iter().try_for_each(|column| check_free(rows, column, &value_of::<T>(values, column)?))
 }
 
 fn check_free<T: Model>(rows: &Rows<T>, column: &'static str, value: &Json) -> Result<()> {
-    let shared = |other| value_of(other, column).ok().as_ref() == Some(value);
+    let shared = |other: &T| value_of::<T>(&other.values(), column).ok().as_ref() == Some(value);
     let taken = !value.is_null() && rows.values().flatten().any(shared);
 
     if taken { Err(StorageError::taken(T::TABLE, column)) } else { Ok(()) }
 }
 
 /// The value of the column in JSON, `null` when it is missing.
-fn value_of<T: Model>(model: &T, column: &'static str) -> Result<Json> {
-    let found = model.values().into_iter().find(|(name, _)| *name == column);
+fn value_of<T: Model>(values: &Values, column: &'static str) -> Result<Json> {
+    let found = values.iter().find(|(name, _)| *name == column);
 
-    found.map(|(_, value)| json(value)).ok_or(StorageError::UnknownColumn { table: T::TABLE, column })
+    found.map(|(_, value)| json(value.clone())).ok_or(StorageError::UnknownColumn { table: T::TABLE, column })
 }
 
 /// Leaves `null` in the place of the model, and tells whether there was one.

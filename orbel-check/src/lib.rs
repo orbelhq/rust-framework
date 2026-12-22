@@ -7,8 +7,10 @@
 
 mod command;
 mod condition;
+mod expansion;
 mod files;
 mod layer;
+mod manifest;
 mod meter;
 mod names;
 mod pins;

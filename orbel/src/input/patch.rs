@@ -39,6 +39,12 @@ pub enum Patch<T> {
 }
 
 impl<T> Patch<T> {
+    /// The value that the client sent, `None` for a `null` as for a field that was not sent: what a creation stores.
+    #[must_use]
+    pub fn value(self) -> Option<T> {
+        self.or(None)
+    }
+
     /// Changes `current` as the client asked.
     pub fn apply(self, current: &mut Option<T>) {
         *current = self.or(current.take());
@@ -75,5 +81,15 @@ impl<T: JsonSchema> JsonSchema for Patch<T> {
         let mut schema = Option::<T>::json_schema(generator);
         schema.insert(NULLABLE.into(), true.into());
         schema
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Patch;
+
+    #[test]
+    fn gives_the_value_that_was_sent() {
+        assert_eq!([Patch::Set(2), Patch::Clear, Patch::Keep].map(Patch::value), [Some(2), None, None]);
     }
 }

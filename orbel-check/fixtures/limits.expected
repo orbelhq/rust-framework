@@ -7,3 +7,8 @@
 65: `blocks`: statements 12 is over the limit of 8
 65: `blocks`: nesting depth 2 is over the limit of 1
 78: `measured`: nesting depth 2 is over the limit of 1
+84: `CLASSIFY`: nesting depth 2 is over the limit of 1
+86: `asserted`: cyclomatic complexity 5 is over the limit of 3
+86: `asserted`: nesting depth 2 is over the limit of 1
+94: `MIXED`: nesting depth 2 is over the limit of 1
+98: `CLASS`: nesting depth 2 is over the limit of 1

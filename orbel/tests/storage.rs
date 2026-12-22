@@ -162,7 +162,7 @@ async fn filters_the_models() -> Test {
     let lent = books.select().filter("title", None::<&str>).filter("lent", Some(true)).first().await?;
     let thick = books.select().filter("pages", Some(612_i32)).first().await?;
 
-    assert_eq!([last, lent, thick].map(|book| book.map(|book| book.id)), [Some(3), Some(2), Some(2)]);
+    assert_eq!([last, lent, thick].iter().flatten().map(|book| book.id).collect::<Vec<_>>(), [3, 2, 2]);
     assert_eq!(books.select().filter("title", Some("Ulysses")).first().await?, None);
     Ok(())
 }

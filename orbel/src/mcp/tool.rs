@@ -117,7 +117,7 @@ fn filled(segment: &str, arguments: &mut Map<String, Value>) -> Option<String> {
     let Some(name) = segment.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')) else {
         return Some(segment.to_owned());
     };
-    let value = arguments.remove(name).map(|value| texts(&value).concat())?;
+    let value = arguments.shift_remove(name).map(|value| texts(&value).concat())?;
 
     (!value.is_empty()).then(|| encoded_segment(&value))
 }
@@ -127,8 +127,12 @@ fn texts(value: &Value) -> Vec<String> {
     match value {
         Value::Null => Vec::new(),
         Value::Array(entries) => entries.iter().flat_map(texts).collect(),
-        _ => vec![value.as_str().map_or_else(|| value.to_string(), str::to_owned)],
+        _ => vec![text(value)],
     }
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
 
 /// The headers of the message that its request keeps, such as `Authorization`.

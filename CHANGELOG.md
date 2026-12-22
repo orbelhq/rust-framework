@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file. The format foll
 - `Storage::begin` starts a `Transaction`, whose tables change together: `commit` stores every change, and an error or a
   drop stores none, on JSON files as on each database. A table of a transaction that has ended answers
   `StorageError::Finished`.
+- `Patch::value` gives the value that a client sent when it creates a model: a field that takes `null` is a `Patch` there
+  too, as an `Option` refuses it.
 
 ### Changed
 
@@ -20,6 +22,18 @@ All notable changes to this project are documented in this file. The format foll
 - **Breaking:** `StorageError::Unavailable` holds any error, since JSON files can be busy too.
 - **Breaking:** `Storage::Json` holds a `JsonFolder`, which the clones of the storage share: open one storage, and clone
   it.
+- **Breaking:** a change answers `StorageError::MissingColumn` when serde writes a field that `Model::values` forgets:
+  a JSON file kept it, and a database lost it without an error. Serde gives a field the name of its column: move a
+  `rename_all` or a `flatten` of a model to its answer.
+- **Breaking:** the check closes other ways around its rules. It reads the arguments and the blocks of a macro call, and
+  each closure of a constant. It refuses `r#allow`, an example marked `ignore`, an `include!` under another name, a
+  `cfg` on `not(test)` or `not(feature = "...")`, a vague name with a number such as `data2` or of a file of `tests/`,
+  a slice of a text that can panic, an unused item hidden as `_legacy`, and a layer that goes through the façade of its
+  domain. A variable can have the name of a layer. An arm of `select!` with braces opens a level, and the `&&` of an
+  `assert!` counts.
+- **Breaking:** the check reads every manifest and every file of settings of the repository, even of a package that the
+  workspace does not name: `[lints]`, a target outside a `.rs` file, `test = false`, `harness = false` on a library, a nested `[workspace]`, a second
+  `clippy.toml`, a `.cargo/audit.toml`. The `orbel` crates have the version of `orbel-check`.
 
 ### Fixed
 
@@ -27,6 +41,11 @@ All notable changes to this project are documented in this file. The format foll
 - `Api::run` and `Api::serve`, when their future is dropped before its end, end the tasks that wait for the stop and
   that remove the expired files. A connection already accepted still finishes.
 - A text of a form that is not UTF-8 answers `400`: its bytes were replaced without a word.
+- `orbel make api` follows the document: a field that takes `null` accepts it, the `default` of a field is the value of
+  one that is left out, and the fields keep their order. It exits with 1 when it refuses a domain, and still writes the
+  others.
+- The members of a JSON object keep their order, in the answers as in the OpenAPI document. A database may sort those of
+  a JSON column.
 
 ## [0.1.0-alpha.3] - 2026-12-22
 

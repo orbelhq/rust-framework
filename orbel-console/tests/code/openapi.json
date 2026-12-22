@@ -6,15 +6,14 @@
       "post": { "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Gauge" } } } } }
     },
     "/v1/people/{id}": { "patch": {} },
-    "/v1/uploads": { "post": { "requestBody": { "content": { "image/png": {} } } } },
-    "/v1/product": { "post": {} },
-    "/v1/trees": { "post": { "requestBody": { "$ref": "#/components/requestBodies/Tree" } } },
+    "/v1/authors": {
+      "post": { "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Author" } } } } }
+    },
     "/health": { "get": {} }
   },
   "components": {
     "requestBodies": {
-      "Person": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Person" } } } },
-      "Tree": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Tree" } } } }
+      "Person": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Person" } } } }
     },
     "schemas": {
       "Gauge": {
@@ -30,7 +29,27 @@
           "note": { "type": "string", "example": "a page\f of a text" }
         }
       },
-      "Tree": { "type": "object", "properties": { "parent": { "$ref": "#/components/schemas/Tree" } } },
+      "Author": {
+        "type": "object",
+        "required": ["name", "country", "language"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "bio": { "type": ["string", "null"] },
+          "country": { "type": ["string", "null"], "minLength": 2, "maxLength": 2, "example": "SN" },
+          "active": { "type": "boolean", "default": true },
+          "language": { "type": "string", "default": "fr" },
+          "rate": { "type": "number", "default": 2 },
+          "stage": { "type": "string", "enum": ["draft", "ready"], "default": "draft" },
+          "signature": { "type": "string", "default": "" },
+          "notice": { "type": "string", "default": "All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read." },
+          "level": { "type": ["integer", "null"], "default": 3 },
+          "roles": { "type": "array", "items": { "type": "string" }, "default": ["writer"] },
+          "marks": { "type": "array", "items": { "type": ["integer", "null"] }, "default": [1, null] },
+          "links": { "type": "array", "items": { "type": "string" }, "default": [] },
+          "options": { "type": "object", "default": { "theme": "dark", "size": 2 } },
+          "extras": { "type": "object", "default": {} }
+        }
+      },
       "Person": {
         "type": "object",
         "required": ["id", "email", "age", "height", "active", "tags", "address", "code"],

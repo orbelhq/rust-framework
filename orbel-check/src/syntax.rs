@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use proc_macro2::{Ident, TokenTree};
+use syn::ext::IdentExt;
 use syn::visit::Visit;
-use syn::{FnArg, Meta, Signature};
+use syn::{FnArg, Meta, Signature, UseTree};
 
 /// Files that start a crate inside `src/`, with the files of `src/bin/`.
 const ROOT_FILES: [&str; 2] = ["src/lib.rs", "src/main.rs"];
@@ -35,28 +36,58 @@ impl<'ast> Visit<'ast> for SelfFinder {
     }
 }
 
+/// The text of a name: `allow` for `r#allow`, which is the same one.
+pub(crate) fn plain(ident: &Ident) -> String {
+    ident.unraw().to_string()
+}
+
 /// The names in the path of an attribute, followed by the words of a `cfg_attr`, which may hold a hidden `allow`.
 pub(crate) fn attribute_words(meta: &Meta) -> Vec<String> {
-    let names = meta.path().segments.iter().map(|segment| segment.ident.to_string());
     let hidden = match meta {
-        Meta::List(list) if meta.path().is_ident("cfg_attr") => {
+        Meta::List(list) if last_name(meta.path()) == "cfg_attr" => {
             list.tokens.clone().into_iter().filter_map(word).collect()
         }
         _ => Vec::new(),
     };
 
-    names.chain(hidden).collect()
+    names(meta.path()).into_iter().chain(hidden).collect()
 }
 
 /// The last name of a path: `allow` for `clippy::allow`.
 pub(crate) fn last_name(path: &syn::Path) -> String {
-    path.segments.last().map(|segment| segment.ident.to_string()).unwrap_or_default()
+    path.segments.last().map(|segment| plain(&segment.ident)).unwrap_or_default()
+}
+
+/// The names of a path.
+pub(crate) fn names(path: &syn::Path) -> Vec<String> {
+    path.segments.iter().map(|segment| plain(&segment.ident)).collect()
+}
+
+/// The names of each path that an import takes, without the name after `as`.
+pub(crate) fn use_paths(tree: &UseTree) -> Vec<Vec<String>> {
+    match tree {
+        UseTree::Path(path) => prefixed(&plain(&path.ident), use_paths(&path.tree)),
+        UseTree::Group(group) => group.items.iter().flat_map(use_paths).collect(),
+        leaf => vec![vec![leaf_name(leaf)]],
+    }
+}
+
+fn prefixed(first: &str, paths: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    paths.into_iter().map(|path| [vec![first.to_owned()], path].concat()).collect()
+}
+
+fn leaf_name(leaf: &UseTree) -> String {
+    match leaf {
+        UseTree::Name(name) => plain(&name.ident),
+        UseTree::Rename(rename) => plain(&rename.ident),
+        _ => String::from("*"),
+    }
 }
 
 /// The word of a token, if it is one.
 fn word(token: TokenTree) -> Option<String> {
     match token {
-        TokenTree::Ident(ident) => Some(ident.to_string()),
+        TokenTree::Ident(ident) => Some(plain(&ident)),
         _ => None,
     }
 }

@@ -1,8 +1,10 @@
 use syn::visit::{self, Visit};
 use syn::{
     BinOp, Block, Expr, ExprAsync, ExprBinary, ExprBlock, ExprClosure, ExprConst, ExprForLoop, ExprIf, ExprLoop,
-    ExprMatch, ExprTryBlock, ExprUnsafe, ExprWhile, Item, LocalInit, PatGuard, Stmt,
+    ExprMatch, ExprTryBlock, ExprUnsafe, ExprWhile, Item, LocalInit, Macro, PatGuard, Stmt,
 };
+
+use crate::expansion::expressions;
 
 /// Cyclomatic complexity of a function.
 const MAX_COMPLEXITY: usize = 3;
@@ -13,9 +15,14 @@ const MAX_LINES: usize = 20;
 /// Blocks inside blocks of a function: an `if` in an `if` is at depth 2.
 const MAX_NESTING: usize = 1;
 
-/// The measures of a function body, its closures included and its nested items excluded.
-#[derive(Debug, Default)]
+/// What is measured, its value and its limit.
+type Measure = (&'static str, usize, usize);
+
+/// The measures of a function body, its nested items excluded.
+#[derive(Default)]
 struct Meter {
+    /// The bodies of the closures of a constant, left to be measured alone; a function includes its own.
+    apart: Option<Vec<Expr>>,
     complexity: usize,
     statements: usize,
     depth: usize,
@@ -26,12 +33,28 @@ struct Meter {
 pub(crate) fn breaches(body: &Block) -> Vec<String> {
     let mut meter = Meter { complexity: 1, ..Meter::default() };
     meter.visit_block(body);
-    let measures = [
-        ("cyclomatic complexity", meter.complexity, MAX_COMPLEXITY),
-        ("statements", meter.statements, MAX_STATEMENTS),
-        ("lines", body_lines(body), MAX_LINES),
-        ("nesting depth", meter.nesting, MAX_NESTING),
-    ];
+
+    over([meter.measures().as_slice(), &[("lines", body_lines(body), MAX_LINES)]].concat())
+}
+
+/// The limits that the value of a constant breaks, each of its closures measured alone as a function. A table may be
+/// long.
+pub(crate) fn value_breaches(value: &Expr) -> Vec<String> {
+    let mut meter = Meter { complexity: 1, apart: Some(Vec::new()), ..Meter::default() };
+    meter.visit_body(value);
+    let closures = meter.apart.take().unwrap_or_default();
+
+    over(meter.measures().to_vec()).into_iter().chain(closures.iter().flat_map(closure_breaches)).collect()
+}
+
+fn closure_breaches(body: &Expr) -> Vec<String> {
+    let mut meter = Meter { complexity: 1, ..Meter::default() };
+    meter.visit_body(body);
+
+    over(meter.measures().to_vec())
+}
+
+fn over(measures: Vec<Measure>) -> Vec<String> {
     let over = measures.into_iter().filter(|(_, measure, limit)| measure > limit);
 
     over.map(|(name, measure, limit)| format!("{name} {measure} is over the limit of {limit}")).collect()
@@ -45,6 +68,14 @@ fn body_lines(body: &Block) -> usize {
 }
 
 impl Meter {
+    const fn measures(&self) -> [Measure; 3] {
+        [
+            ("cyclomatic complexity", self.complexity, MAX_COMPLEXITY),
+            ("statements", self.statements, MAX_STATEMENTS),
+            ("nesting depth", self.nesting, MAX_NESTING),
+        ]
+    }
+
     /// Visits a block one level deeper.
     fn nested(&mut self, visit: impl FnOnce(&mut Self)) {
         self.depth += 1;
@@ -72,6 +103,12 @@ impl Meter {
 
 impl<'ast> Visit<'ast> for Meter {
     fn visit_item(&mut self, _: &'ast Item) {}
+
+    fn visit_macro(&mut self, node: &'ast Macro) {
+        for expression in expressions(node.tokens.clone()) {
+            self.visit_expr(&expression);
+        }
+    }
 
     fn visit_block(&mut self, node: &'ast Block) {
         self.statements += node.stmts.iter().filter(|statement| !matches!(statement, Stmt::Item(_))).count();
@@ -127,10 +164,20 @@ impl<'ast> Visit<'ast> for Meter {
     }
 
     fn visit_expr_closure(&mut self, node: &'ast ExprClosure) {
+        if let Some(closures) = &mut self.apart {
+            closures.push(node.body.as_ref().clone());
+            return;
+        }
+
         self.nested(|meter| meter.visit_body(&node.body));
     }
 
     fn visit_expr_block(&mut self, node: &'ast ExprBlock) {
+        // `{}` in a macro call is a value, such as an empty object of `json!`.
+        if node.block.stmts.is_empty() {
+            return;
+        }
+
         self.nested(|meter| meter.visit_block(&node.block));
     }
 

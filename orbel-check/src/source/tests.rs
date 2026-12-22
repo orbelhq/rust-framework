@@ -34,6 +34,13 @@ fn refuses_attributes_and_macros_that_hide_code_from_the_rules() {
 }
 
 #[test]
+fn refuses_the_vague_name_of_a_target() {
+    let expected = "1: the file `utils` uses the vague word `utils`: name the role\n";
+
+    assert_eq!(report("tests/utils.rs", ""), expected);
+}
+
+#[test]
 fn keeps_modules_private_below_the_crate_root() {
     let expected = include_str!("../../fixtures/modules.expected");
     assert_eq!(report("src/users.rs", include_str!("../../fixtures/modules.rs.txt")), expected);
@@ -63,6 +70,16 @@ fn keeps_the_order_of_the_layers() {
     assert_eq!(report("src/users/domain.rs", layers).lines().count(), 3);
     assert!(report("src/users/infrastructure.rs", layers).starts_with(&format!("1: {infrastructure}\n4: ")));
     assert_eq!(report("src/users.rs", layers), "");
+}
+
+#[test]
+fn keeps_a_layer_away_from_the_facade_of_its_domain() {
+    let expected = include_str!("../../fixtures/facade.expected");
+    let text = include_str!("../../fixtures/facade.rs.txt");
+
+    assert_eq!(report("app/src/users/domain.rs", text), expected);
+    assert_eq!(report("src/users/domain/email.rs", text), include_str!("../../fixtures/facade-below.expected"));
+    assert_eq!(report("src/domain.rs", text), "");
 }
 
 #[test]

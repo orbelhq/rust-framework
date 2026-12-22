@@ -5,6 +5,7 @@ use orbel_check::vague_word;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::default::{DefaultValue, default_value};
 use crate::names::identifier;
 use crate::samples::samples;
 use crate::schema::{Shape, shape};
@@ -19,8 +20,12 @@ pub(crate) struct Field {
     pub(crate) name: String,
     /// Its name in the code: `r#type` for `type`.
     ident: String,
-    /// Whether it may be missing or `null`.
+    /// Whether the client must send it when it creates one.
+    required: bool,
+    /// Whether the model may have no value for it.
     optional: bool,
+    /// Its value when the client leaves it out.
+    default: Option<DefaultValue>,
     #[serde(flatten)]
     shape: Shape,
     /// Two valid values, as the code of a test writes them.
@@ -39,12 +44,14 @@ impl TryFrom<Property<'_>> for Field {
 
     fn try_from(Property { name, schema, required }: Property<'_>) -> Result<Self, String> {
         check(name)?;
-        let shape = shape(schema)?;
+        let (shape, default) = (shape(schema)?, default_value(schema)?);
 
         Ok(Self {
             name: name.to_owned(),
             ident: identifier(name)?,
-            optional: shape.nullable || !required,
+            required,
+            optional: shape.nullable || !(required || default.is_some()),
+            default,
             shape,
             samples: samples(schema)?,
         })

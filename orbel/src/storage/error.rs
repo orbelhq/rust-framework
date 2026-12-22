@@ -54,6 +54,14 @@ pub enum StorageError {
         /// The name of the column.
         column: &'static str,
     },
+    /// [`Model::values`](super::Model::values) forgets a field of the model, which a database would lose.
+    #[error("the `values` of the model of `{table}` have no column `{column}` for its field")]
+    MissingColumn {
+        /// The name of the table.
+        table: &'static str,
+        /// The name of the field.
+        column: String,
+    },
     /// There is no room for the change: the JSON file of the table would be larger than 8 MiB, or the disk of the
     /// database is full.
     #[error(transparent)]

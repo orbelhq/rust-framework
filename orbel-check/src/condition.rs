@@ -5,8 +5,8 @@ use crate::syntax::last_name;
 
 /// What a condition may name: the check builds the tests with every feature, and a platform needs code of its own.
 const ALLOWED: [&str; 5] = ["test", "feature", "unix", "windows", "target_os"];
-/// What joins conditions: without any, it is always true or always false.
-const JOINS: [&str; 3] = ["all", "any", "not"];
+/// What a condition may exclude: the check never builds the code that a test or a feature takes away.
+const PLATFORMS: [&str; 3] = ["unix", "windows", "target_os"];
 
 /// The conditions between two parentheses.
 type Conditions = Punctuated<Meta, Token![,]>;
@@ -16,15 +16,18 @@ pub(crate) fn hides(attribute: &Attribute) -> bool {
     let conditions = attribute.parse_args_with(Conditions::parse_terminated);
 
     match last_name(attribute.path()).as_str() {
-        "cfg" => !all_known(conditions),
+        "cfg" => !all_known(conditions, &ALLOWED),
         "cfg_attr" => !first_known(conditions),
         _ => false,
     }
 }
 
-/// Tells whether there are conditions, and only known ones: `false` is not even one.
-fn all_known(conditions: Result<Conditions>) -> bool {
-    conditions.is_ok_and(|conditions| !conditions.is_empty() && conditions.iter().all(is_known))
+/// Tells whether there are conditions, and only these ones: without any, it is always true or always false, and
+/// `false` is not even one.
+fn all_known(conditions: Result<Conditions>, names: &[&str]) -> bool {
+    let conditions = conditions.unwrap_or_default();
+
+    !conditions.is_empty() && conditions.iter().all(|condition| is_known(condition, names))
 }
 
 /// Tells whether the first part of a `cfg_attr`, its condition, is known, and whether no attribute after it holds
@@ -32,20 +35,28 @@ fn all_known(conditions: Result<Conditions>) -> bool {
 fn first_known(parts: Result<Conditions>) -> bool {
     let mut parts = parts.into_iter().flatten();
 
-    parts.next().is_some_and(|condition| is_known(&condition)) && !parts.any(|attribute| is_conditional(&attribute))
+    parts.next().is_some_and(|condition| is_known(&condition, &ALLOWED))
+        && !parts.any(|attribute| is_conditional(&attribute))
 }
 
 fn is_conditional(attribute: &Meta) -> bool {
     ["cfg", "cfg_attr"].contains(&last_name(attribute.path()).as_str())
 }
 
-fn is_known(condition: &Meta) -> bool {
+fn is_known(condition: &Meta, names: &[&str]) -> bool {
     let name = last_name(condition.path());
 
     match condition {
-        Meta::List(list) if JOINS.contains(&name.as_str()) => {
-            all_known(list.parse_args_with(Conditions::parse_terminated))
-        }
-        _ => ALLOWED.contains(&name.as_str()),
+        Meta::List(list) => all_known(list.parse_args_with(Conditions::parse_terminated), inside(&name, names)),
+        _ => names.contains(&name.as_str()),
+    }
+}
+
+/// What the conditions that `join` holds may name.
+fn inside<'names>(join: &str, names: &'names [&'names str]) -> &'names [&'names str] {
+    match join {
+        "all" | "any" => names,
+        "not" => &PLATFORMS,
+        _ => &[],
     }
 }

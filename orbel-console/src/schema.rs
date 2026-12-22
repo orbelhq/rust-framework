@@ -29,7 +29,6 @@ const SAID: [&str; 17] = [
 pub(crate) struct Shape {
     /// Its type, such as `Vec<String>`.
     rust: String,
-    #[serde(skip)]
     pub(crate) nullable: bool,
     /// Whether a database keeps it as JSON.
     json: bool,
@@ -127,7 +126,7 @@ fn is_plain(schema: &Value) -> bool {
 }
 
 /// The attribute of any other rule: `extend` writes it in the schema as it is.
-fn rule(name: &str, value: &Value) -> String {
+pub(crate) fn rule(name: &str, value: &Value) -> String {
     match (name, value.as_str()) {
         ("format", Some("email")) => String::from("email"),
         ("format", Some("uri")) => String::from("url"),

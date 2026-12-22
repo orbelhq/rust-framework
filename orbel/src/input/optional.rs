@@ -15,7 +15,7 @@ pub(super) fn refuse_null(schema: &mut Schema) {
 }
 
 fn settle(property: &mut Schema) {
-    if property.remove(NULLABLE).is_some() {
+    if property.as_object_mut().and_then(|members| members.shift_remove(NULLABLE)).is_some() {
         return;
     }
 

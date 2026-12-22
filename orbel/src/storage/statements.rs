@@ -5,9 +5,9 @@ use sea_query::{
     UpdateStatement,
 };
 
-use super::Model;
 use super::filter::Filter;
 use super::records::{Query, Sort};
+use super::{Model, Values};
 
 /// The models of the query, in its order.
 pub(super) fn select<T: Model>(query: &Query) -> SelectStatement {
@@ -58,8 +58,8 @@ pub(super) fn select_one<T: Model>(id: impl Into<Expr>) -> SelectStatement {
     statement
 }
 
-pub(super) fn insert<T: Model>(model: &T) -> InsertStatement {
-    let (columns, values): (Vec<_>, Vec<_>) = model.values().into_iter().unzip();
+pub(super) fn insert<T: Model>(values: Values) -> InsertStatement {
+    let (columns, values): (Vec<_>, Vec<_>) = values.into_iter().unzip();
     let mut statement = Sql::insert();
     // It panics on another number of values than columns: each comes with its column.
     statement.into_table(T::TABLE).columns(columns).values_panic(values.into_iter().map(Expr::from));
@@ -67,8 +67,8 @@ pub(super) fn insert<T: Model>(model: &T) -> InsertStatement {
     statement
 }
 
-pub(super) fn update<T: Model>(id: i64, model: &T) -> UpdateStatement {
-    let values = model.values().into_iter().map(|(column, value)| (column, value.into()));
+pub(super) fn update<T: Model>(id: i64, values: Values) -> UpdateStatement {
+    let values = values.into_iter().map(|(column, value)| (column, value.into()));
     let mut statement = Sql::update();
     statement.table(T::TABLE).values(values).and_where(is(id));
 

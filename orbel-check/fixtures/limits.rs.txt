@@ -80,3 +80,21 @@ trait Shape {
         width
     }
 }
+
+const CLASSIFY: fn(bool) -> u8 = |left| { if left { if left { 1 } else { 2 } } else { 3 } };
+
+fn asserted(left: bool) {
+    assert!(left && left && left && left, "{left}");
+    select! { _ = left => { if left { return } } }
+    let answer = json!({ "a": {}, "b": [{ "c": 1 }, {}] });
+}
+
+const RULES: [fn(u8) -> bool; 3] = [|size| size > 3 && size < 9, |size| size == 1 || size == 2, |size| size > 8];
+
+static MIXED: (fn() -> u8, [fn(bool) -> u8; 1]) =
+    (|| 1, once![|left| if left { if left { 1 } else { 2 } } else { 3 }]);
+
+trait Classed {
+    const CLASS: fn(bool) -> u8 = |left| if left { if left { 1 } else { 2 } } else { 3 };
+    const LEVEL: u8;
+}

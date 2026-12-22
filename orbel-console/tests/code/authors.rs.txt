@@ -1,0 +1,76 @@
+//! What `openapi.json` says of a field that is `null` or left out.
+
+use std::error::Error;
+
+use orbel::testing::Client;
+use orbel::{Config, StatusCode};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+type Test = Result<(), Box<dyn Error>>;
+
+async fn client() -> Result<(TempDir, Client), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let config = Config { storage_path: folder.path().into(), debug: true, ..Config::default() };
+
+    Ok((folder, Client::new(my_api::api(config).await?)))
+}
+
+#[tokio::test]
+async fn takes_null_and_gives_the_defaults() -> Test {
+    let (_folder, client) = client().await?;
+    let input = json!({ "name": "Awa", "bio": null, "country": null, "language": "wo" });
+    let expected = json!({
+        "id": 1, "name": "Awa", "bio": null, "country": null, "active": true, "language": "wo", "rate": 2.0,
+        "stage": "draft", "signature": "",
+        "notice": (["All the texts of this author are free to read."; 10].join(" ")), "level": 3,
+        "roles": ["writer"], "marks": [1, null], "links": [],
+        "options": { "theme": "dark", "size": 2 }, "extras": {},
+    });
+
+    // The text also tells the order of the fields, that of the document.
+    assert_eq!(client.post("/v1/authors", &input).await?.at("/data")?.to_string(), expected.to_string());
+    Ok(())
+}
+
+#[tokio::test]
+async fn takes_null_in_place_of_a_default() -> Test {
+    let (_folder, client) = client().await?;
+    let input = json!({ "name": "Awa", "country": "SN", "language": "wo", "level": null });
+
+    assert_eq!(client.post("/v1/authors", &input).await?.at("/data/level")?, Value::Null);
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_null_where_the_document_does() -> Test {
+    let (_folder, client) = client().await?;
+    let input = json!({ "name": "Awa", "country": "SN", "language": "wo", "active": null });
+
+    assert_eq!(client.post("/v1/authors", &input).await?.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    Ok(())
+}
+
+#[tokio::test]
+async fn asks_for_a_required_field_that_takes_null_or_has_a_default() -> Test {
+    let (_folder, client) = client().await?;
+
+    for input in [json!({ "name": "Awa", "country": "SN" }), json!({ "name": "Awa", "language": "wo" })] {
+        assert_eq!(client.post("/v1/authors", &input).await?.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn shows_the_defaults_in_the_document() -> Test {
+    let (_folder, client) = client().await?;
+    let body = "/paths/~1v1~1authors/post/requestBody/content/application~1json/schema/properties";
+    let properties = client.get("/openapi.json").await?.at(body)?;
+
+    for (name, value) in [("active", json!(true)), ("language", json!("fr")), ("level", json!(3))] {
+        assert_eq!(properties.pointer(&format!("/{name}/default")), Some(&value), "{name}");
+    }
+
+    Ok(())
+}
