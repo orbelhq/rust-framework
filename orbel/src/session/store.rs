@@ -1,19 +1,32 @@
+use std::collections::HashMap;
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use time::OffsetDateTime;
+use tower_sessions_core::SessionStore;
+use tower_sessions_core::session::{Id, Record};
 
 use super::Session;
+use super::cached::CachedSessions;
 use super::claim::COOKIE;
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::token;
 
+/// The place of the values in the record of a session.
+const VALUES: &str = "values";
+
 /// Starts, finds and ends the sessions of the clients.
 ///
-/// Only a hash of each token is stored, in the cache of `CACHE_PATH`, for `SESSION_LIFETIME` seconds: a copy of its
-/// files opens no session.
+/// Only a hash of each token is stored, for `SESSION_LIFETIME` seconds: a copy of what is stored opens no session.
+///
+/// The sessions are in the cache of `CACHE_PATH`, the files of one server. For several servers, set
+/// [`Config::session_store`] to a store that they share, any [`SessionStore`] of
+/// [tower-sessions](https://docs.rs/tower-sessions): `tower-sessions-redis-store` for Redis, or
+/// `tower-sessions-sqlx-store` for the database of the API.
 ///
 /// ```
 /// use orbel::{Config, Sessions};
@@ -30,9 +43,32 @@ use crate::token;
 /// # Ok(())
 /// # }
 /// ```
+///
+/// In the database of the tables:
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use orbel::{Config, Database, Secret};
+/// use tower_sessions_sqlx_store::SqliteStore;
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let folder = tempfile::tempdir()?;
+/// # let url = Secret::new(format!("sqlite:{}/api.sqlite", folder.path().display()));
+/// # let mut config = Config::default();
+/// if let Database::Sqlite(pool) = Database::connect(&url).await? {
+///     let store = SqliteStore::new(pool);
+///     store.migrate().await?;
+///     config.session_store = Some(Arc::new(store));
+/// }
+/// # assert!(config.session_store.is_some());
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct Sessions {
-    cache: Cache,
+    store: Arc<dyn SessionStore>,
     lifetime: Duration,
 }
 
@@ -40,17 +76,23 @@ impl Sessions {
     /// The sessions of the API that has these settings.
     #[must_use]
     pub fn new(config: &Config) -> Self {
-        Self { cache: Cache::new(&config.cache_path), lifetime: config.session_lifetime }
+        let shared = config.session_store.clone();
+        let store = shared.unwrap_or_else(|| Arc::new(CachedSessions(Cache::new(&config.cache_path))));
+
+        Self { store, lifetime: config.session_lifetime }
     }
 
     /// Starts a session, for example when a user signs in. Give its token to the client once.
     ///
     /// # Errors
     ///
-    /// When the values cannot be written as JSON, or the cache cannot store them.
+    /// When the values cannot be written as JSON, or the store cannot keep them.
     pub async fn start<T: Serialize + Send + Sync>(&self, values: T) -> io::Result<Session<T>> {
         let session = Session { token: token::random()?, values };
-        self.cache.set(&key(&session.token), &session.values, self.lifetime).await?;
+        let contents = HashMap::from([(VALUES.to_owned(), serde_json::to_value(&session.values)?)]);
+        let mut record =
+            Record { id: id(&session.token), data: contents, expiry_date: OffsetDateTime::now_utc() + self.lifetime };
+        self.store.create(&mut record).await.map_err(io::Error::other)?;
 
         Ok(session)
     }
@@ -59,9 +101,11 @@ impl Sessions {
     ///
     /// # Errors
     ///
-    /// When the cache cannot be read, or the session holds values of another type.
+    /// When the store cannot be read, or the session holds values of another type.
     pub async fn find<T: DeserializeOwned>(&self, token: &str) -> io::Result<Option<Session<T>>> {
-        let values = self.cache.get(&key(token)).await?;
+        let record = self.store.load(&id(token)).await.map_err(io::Error::other)?;
+        let values =
+            record.and_then(|mut record| record.data.remove(VALUES)).map(serde_json::from_value).transpose()?;
 
         Ok(values.map(|values| Session { token: token.to_owned(), values }))
     }
@@ -71,13 +115,13 @@ impl Sessions {
     ///
     /// # Errors
     ///
-    /// When the cache cannot store the new session or end the old one, which then goes on alone.
+    /// When the store cannot keep the new session or end the old one, which then goes on alone.
     pub async fn rotate<T: Serialize + Send + Sync>(&self, session: Session<T>) -> io::Result<Session<T>> {
-        let old = key(&session.token);
+        let old = id(&session.token);
         let rotated = self.start(session.values).await?;
 
-        if let Err(error) = self.cache.delete(&old).await {
-            return self.end(&rotated).await.and(Err(error));
+        if let Err(error) = self.store.delete(&old).await {
+            return self.end(&rotated).await.and(Err(io::Error::other(error)));
         }
 
         Ok(rotated)
@@ -87,9 +131,9 @@ impl Sessions {
     ///
     /// # Errors
     ///
-    /// When the cache cannot forget it: the token would go on working.
+    /// When the store cannot forget it: the token would go on working.
     pub async fn end<T: Sync>(&self, session: &Session<T>) -> io::Result<()> {
-        self.cache.delete(&key(&session.token)).await
+        self.store.delete(&id(&session.token)).await.map_err(io::Error::other)
     }
 
     /// The `Set-Cookie` that gives the session to a browser, for as long as it lasts. The API reads this cookie with
@@ -122,7 +166,7 @@ fn set_cookie(token: &str, lifetime: Duration) -> String {
     format!("{COOKIE}={token}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax", lifetime.as_secs())
 }
 
-/// The key of a session in the cache.
-fn key(token: &str) -> String {
-    format!("session.{}", token::sha256(token))
+/// The id of a session in its store.
+fn id(token: &str) -> Id {
+    Id(token::id(token))
 }

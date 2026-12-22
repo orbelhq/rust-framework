@@ -110,7 +110,7 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 | `file.rs` | The files that the cache, the tables and the uploads write, each replaced whole |
 | `upload.rs` | `Upload` and `Image`, the files of a form; `Uploads`, the folder that keeps them |
 | `cache.rs` | `Cache`: one file for each key, written apart then renamed |
-| `session.rs`, `token.rs` | `Sessions` in the cache, `Session<T>` as an argument of a handler, the guard of `Router::require_session`; the application keeps its own users and passwords |
+| `session.rs`, `token.rs` | `Sessions` in the cache or in a `SessionStore` of tower-sessions that several servers share, `Session<T>` as an argument of a handler, the guard of `Router::require_session`; the application keeps its own users and passwords |
 | `database.rs` | `Database`: the pool of sqlx that `DATABASE_URL` names, its migrations, and the answer to its errors |
 | `testing.rs` | `Client`: requests without a server |
 

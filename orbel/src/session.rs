@@ -1,5 +1,6 @@
 //! The sessions of the clients: a token that only the client knows, and the values kept for it in the cache.
 
+mod cached;
 mod claim;
 mod guard;
 mod store;

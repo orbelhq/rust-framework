@@ -55,6 +55,8 @@ All notable changes to this project are documented in this file. The format foll
   routes in version 1 and its test. The fields are of the types `string`, `int`, `float`, `bool` and `array`.
 - `orbel make api openapi.json` writes the domain of each `POST /v1/products` of an OpenAPI document, with the rules of its
   body, and says which paths it could not write, and why. `Patch::or` gives the value of a field once changed.
+- `Config::session_store` keeps the sessions in a store that several servers share, any `SessionStore` of tower-sessions,
+  such as those for Redis and for sqlx. `None` keeps them in the cache.
 - `orbel mcp` serves the routes and the OpenAPI document of the project to an AI agent, on stdio. `orbel ai install` copies
   the skills of `.ai/skills` to `.claude/skills` and `.agents/skills`.
 - `orbel version new` starts the next version from the last one. `orbel version deprecate 1 --sunset 2027-07-01` announces
