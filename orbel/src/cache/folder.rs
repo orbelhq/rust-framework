@@ -1,11 +1,10 @@
-use std::fs::{self, DirBuilder, DirEntry};
-use std::io::{self, ErrorKind, Write};
+use std::fs::{self, DirEntry};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tempfile::NamedTempFile;
-
 use super::entry::Entry;
+use crate::file::{found, replace};
 use crate::token::sha256;
 
 /// The digits of a SHA-256, before the extension of a file.
@@ -26,15 +25,9 @@ impl Folder {
         read(&self.file(key))
     }
 
-    /// Writes the entry apart, then renames its file: a reader never sees half of it.
+    /// Writes the entry in place of the one of the key.
     pub(super) fn write(&self, key: &str, entry: &Entry) -> io::Result<()> {
-        create(&self.0)?;
-        let mut file = NamedTempFile::new_in(&self.0)?;
-        file.write_all(&serde_json::to_vec(entry)?)?;
-        file.as_file().sync_all()?;
-        file.persist(self.file(key))?;
-
-        Ok(())
+        replace(&self.0, &file_name(key), &serde_json::to_vec(entry)?)
     }
 
     pub(super) fn remove(&self, key: &str) -> io::Result<()> {
@@ -62,17 +55,12 @@ impl Folder {
     }
 
     fn file(&self, key: &str) -> PathBuf {
-        self.0.join(sha256(key)).with_extension("json")
+        self.0.join(file_name(key))
     }
 }
 
-/// Creates the folder, for the user of the API alone.
-fn create(folder: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-
-    builder.recursive(true).create(folder)
+fn file_name(key: &str) -> String {
+    format!("{}.json", sha256(key))
 }
 
 fn read(file: &Path) -> io::Result<Option<Entry>> {
@@ -100,12 +88,4 @@ fn is_entry(path: &Path) -> bool {
 
 fn is_hash(name: &str) -> bool {
     name.len() == NAME_LENGTH && name.bytes().all(|digit| digit.is_ascii_hexdigit())
-}
-
-/// The result, `None` for a file or a folder that does not exist.
-fn found<T>(result: io::Result<T>) -> io::Result<Option<T>> {
-    match result {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        other => other.map(Some),
-    }
 }

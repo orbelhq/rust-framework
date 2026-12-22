@@ -64,6 +64,7 @@ a `Precondition` answers `412` when the client changes a version that it has not
 | Middlewares | Any layer of tower, your own with `axum::middleware::from_fn`, `cors`, and `Throttle` with the client behind `TRUSTED_PROXIES` |
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
 | MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP |
+| Tables | `Table<T>` keeps a model in `storage/data`, a JSON file for each table: `find`, `create`, `update`, `delete`, and `select()` with filters, a sort and pages |
 | Cache | JSON values in `storage/cache`, shared by every process of the API: `get`, `set`, `remember` |
 | Sessions | `Sessions` starts, rotates and ends them, stored as hashes; `.require_session()` after a route, whose handler takes `Session<T>`; a cookie with a CSRF token for browsers (`SESSION_COOKIE=true`) |
 | Database | With the feature `sqlx`, errors as `500` or `503`; `DATABASE_URL` that no log shows; your own pool and queries |

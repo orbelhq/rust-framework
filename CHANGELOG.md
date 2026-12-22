@@ -23,6 +23,9 @@ All notable changes to this project are documented in this file. The format foll
 - `Config` from `.env` and the environment; `Api::run` with timeouts and a graceful stop; logs through `tracing`.
 - `Cache`: JSON values kept for a while in the files of `CACHE_PATH`, with `remember`; `Api::run` prunes it every 15
   minutes. An `io::Error` answers `500`.
+- `Table<T>` keeps the models of a type in one JSON file of `STORAGE_PATH`: `find`, `create`, `update`, `delete`, and
+  `select()` with filters, a sort and pages. A `Model` names its table and the values of its columns. A deleted id is
+  never given again, and two changes at once lose nothing, even from two processes.
 - `Sessions` starts, finds, rotates and ends sessions, of which the cache holds only a hash, for `SESSION_LIFETIME`
   seconds. `Router::require_session` answers `401` without `Authorization: Bearer <token>`, and the handler takes a
   `Session<T>`. With `SESSION_COOKIE=true`, a browser sends the cookie `__Host-orbel_session` instead, with

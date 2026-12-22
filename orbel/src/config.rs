@@ -20,6 +20,7 @@ use tracing::Level;
 /// | `APP_DEBUG` | `false` | Shows the cause of internal errors; ignored with `APP_ENV=production` |
 /// | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where the API listens |
 /// | `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn` or `error` |
+/// | `STORAGE_PATH` | `storage/data` | The folder of the tables of [`Storage::json`](crate::Storage::json) |
 /// | `CACHE_PATH` | `storage/cache` | The folder of the [`Cache`](crate::Cache) |
 /// | `SESSION_LIFETIME` | `7200` | How long a session lasts, in seconds |
 /// | `SESSION_COOKIE` | `false` | Reads the session of a browser from its cookie too |
@@ -38,6 +39,8 @@ pub struct Config {
     pub address: SocketAddr,
     /// The lowest level written to the log.
     pub log_level: Level,
+    /// The folder of the tables, a JSON file each.
+    pub storage_path: PathBuf,
     /// The folder of the cache.
     pub cache_path: PathBuf,
     /// How long a session lasts after it starts.
@@ -107,6 +110,7 @@ impl Default for Config {
             debug: false,
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)),
             log_level: Level::INFO,
+            storage_path: PathBuf::from("storage/data"),
             cache_path: PathBuf::from("storage/cache"),
             session_lifetime: Duration::from_hours(2),
             session_cookie: false,
@@ -148,6 +152,7 @@ impl Config {
             debug: read(variables, "APP_DEBUG")?.unwrap_or(false) && local,
             address: SocketAddr::from((host, port)),
             log_level: read(variables, "LOG_LEVEL")?.unwrap_or(defaults.log_level),
+            storage_path: read(variables, "STORAGE_PATH")?.unwrap_or(defaults.storage_path),
             cache_path: read(variables, "CACHE_PATH")?.unwrap_or(defaults.cache_path),
             session_lifetime: read(variables, "SESSION_LIFETIME")?.map_or(defaults.session_lifetime, seconds),
             session_cookie: read(variables, "SESSION_COOKIE")?.unwrap_or(false),

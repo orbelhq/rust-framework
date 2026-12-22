@@ -36,7 +36,6 @@ fn reads_each_variable() -> Test {
         ("HOST", "::1"),
         ("PORT", "9000"),
         ("LOG_LEVEL", "debug"),
-        ("CACHE_PATH", "/var/cache/api"),
         ("DATABASE_URL", "postgres://api:s3cret@db/api"),
         ("TRUSTED_PROXIES", "10.0.0.0/8, 192.168.1.10"),
     ])?;
@@ -44,9 +43,20 @@ fn reads_each_variable() -> Test {
     assert!(read.debug);
     assert_eq!((read.name.as_str(), read.version.as_str()), ("Shop", "2.1.0"));
     assert_eq!(read.address.to_string(), "[::1]:9000");
-    assert_eq!((read.log_level.as_str(), read.cache_path.as_path()), ("DEBUG", Path::new("/var/cache/api")));
+    assert_eq!(read.log_level.as_str(), "DEBUG");
     assert_eq!(read.database_url, Some(Secret::new("postgres://api:s3cret@db/api")));
     assert_eq!(read.trusted_proxies, ["10.0.0.0/8".parse()?, "192.168.1.10/32".parse()?]);
+    Ok(())
+}
+
+#[test]
+fn reads_the_folders() -> Test {
+    let read = config(&[("CACHE_PATH", "/var/cache/api"), ("STORAGE_PATH", "/var/lib/api")])?;
+
+    assert_eq!(
+        (read.cache_path.as_path(), read.storage_path.as_path()),
+        (Path::new("/var/cache/api"), Path::new("/var/lib/api"))
+    );
     Ok(())
 }
 
