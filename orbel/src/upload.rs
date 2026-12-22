@@ -3,11 +3,17 @@
 mod store;
 
 use std::borrow::Cow;
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 use infer::MatcherType;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
+use serde_json::{Value, json};
+use tempfile::{NamedTempFile, TempPath};
+
+use crate::input::take_file;
 
 pub use store::Uploads;
 
@@ -20,28 +26,62 @@ const KEPT: &[&str] = &[
     "rar", "tar", "epub",
 ];
 
+/// How much of the start of a file tells its type.
+const KIND_BYTES: u64 = 8192;
+
 /// The types of an [`Image`].
 const IMAGES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
 /// A file of a [`Form`](crate::Form), which [`Uploads::store`] keeps.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(expecting = "a file")]
+///
+/// It is on the disk, in the temporary folder of the system (`TMPDIR`), until it is dropped: a large file takes no
+/// memory.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "Reference")]
 pub struct Upload {
-    pub(crate) name: String,
-    #[serde(with = "serde_bytes")]
-    pub(crate) content: Vec<u8>,
+    name: String,
+    file: TempPath,
+    size: u64,
+    /// What the first bytes tell.
+    kind: Option<infer::Type>,
+}
+
+/// What serde carries in the place of a file: the field of the form that has it.
+#[derive(Deserialize)]
+#[serde(expecting = "a file")]
+struct Reference {
+    file: String,
 }
 
 /// A file whose content is a JPEG, PNG, GIF or WebP image, whatever its name says: `422` otherwise.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(try_from = "Upload")]
 pub struct Image(pub Upload);
 
 impl Upload {
     /// A file with the name that the client gives it.
-    #[must_use]
-    pub fn new(name: impl Into<String>, content: impl Into<Vec<u8>>) -> Self {
-        Self { name: name.into(), content: content.into() }
+    ///
+    /// # Errors
+    ///
+    /// When the temporary file cannot be written.
+    pub fn new(name: impl Into<String>, content: impl AsRef<[u8]>) -> io::Result<Self> {
+        let mut file = NamedTempFile::new()?;
+        file.write_all(content.as_ref())?;
+
+        Self::received(name.into(), file.into_temp_path())
+    }
+
+    /// The file that a client sent, once it is whole.
+    pub(crate) fn received(name: String, file: TempPath) -> io::Result<Self> {
+        let mut start = Vec::new();
+        File::open(&file)?.take(KIND_BYTES).read_to_end(&mut start)?;
+
+        Ok(Self { name, size: file.metadata()?.len(), kind: infer::get(&start), file })
+    }
+
+    /// The value of a form for the file of this field.
+    pub(crate) fn reference(field: &str) -> Value {
+        json!({ "file": field })
     }
 
     /// The name that the client gave to the file: any text, never a safe path.
@@ -50,17 +90,26 @@ impl Upload {
         &self.name
     }
 
-    /// The bytes of the file.
+    /// How many bytes the file has.
     #[must_use]
-    pub fn content(&self) -> &[u8] {
-        &self.content
+    pub const fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// The bytes of the file, read into the memory.
+    ///
+    /// # Errors
+    ///
+    /// When the temporary file cannot be read.
+    pub async fn content(&self) -> io::Result<Vec<u8>> {
+        tokio::fs::read(&self.file).await
     }
 
     /// The type that the first bytes tell, such as `image/png`, `None` when they tell none. The type that the client
     /// declares is not read.
     #[must_use]
     pub fn media_type(&self) -> Option<&'static str> {
-        infer::get(&self.content).map(|kind| kind.mime_type())
+        self.kind.map(|kind| kind.mime_type())
     }
 
     /// The extension of a stored file: that of its content for an image, a sound or a video, and that of its name
@@ -74,9 +123,17 @@ impl Upload {
 
     fn media_extension(&self) -> Option<&'static str> {
         let media = [MatcherType::Image, MatcherType::Audio, MatcherType::Video];
-        let kind = infer::get(&self.content).filter(|kind| media.contains(&kind.matcher_type()));
+        let kind = self.kind.filter(|kind| media.contains(&kind.matcher_type()));
 
         kind.map(|kind| kind.extension())
+    }
+}
+
+impl TryFrom<Reference> for Upload {
+    type Error = &'static str;
+
+    fn try_from(sent: Reference) -> Result<Self, Self::Error> {
+        take_file(&sent.file).ok_or("it must be a file of a form")
     }
 }
 

@@ -77,6 +77,11 @@ pub(super) fn of_type(error: &serde_path_to_error::Error<serde_json::Error>) -> 
     invalid(json!({ name: [message] }))
 }
 
+/// The 422 of a file sent for a field of another type, one that takes any JSON.
+pub(super) fn of_file(name: &str) -> Problem {
+    invalid(json!({ name: [format!("The {name} field must not be a file.")] }))
+}
+
 /// The 422 of a text that holds a NUL character, at this place.
 pub(super) fn of_nul(place: &str) -> Problem {
     let name = field(place);

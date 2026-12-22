@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::problem::Problem;
 use crate::reply::Result;
 pub(crate) use contract::Contract;
-pub(crate) use form::Sent;
+pub(crate) use form::{Sent, take_file};
 pub use patch::Patch;
 
 /// The entries of a list, or the value alone: a keyword of JSON Schema such as `type` takes both.

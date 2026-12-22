@@ -1,28 +1,37 @@
-use axum::body::Bytes;
 use axum::extract::multipart::{Field, MultipartError};
 use axum::extract::{FromRequest, Multipart, Request};
 use http::StatusCode;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
+use tempfile::{NamedTempFile, TempPath};
+use tokio::io::AsyncWriteExt;
+use tokio::task::spawn_blocking;
 
-use super::{FORM, in_time, media_type, too_large};
+use super::{FORM, MAX_BODY_BYTES, in_time, media_type, too_large};
 use crate::input::{Contracts, Sent};
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
 use crate::reply::Result;
 use crate::upload::Upload;
 
+/// The most fields that a form has.
+const MAX_FIELDS: usize = 1000;
+/// The most files that a form has.
+const MAX_FILES: usize = 20;
+
 /// The validated `multipart/form-data` body, the last argument of a handler.
 ///
 /// Its type derives `serde::Deserialize` and `schemars::JsonSchema`, and its files are fields of the type [`Upload`] or
 /// [`Image`](crate::Image).
 ///
+/// The files are written to the disk while they arrive, see [`Upload`].
+///
 /// A text becomes a number, a boolean or a list where the type asks for one, and an empty one was not sent. A field
 /// has one file, the last one sent.
 ///
-/// A body that is not a form answers `415`, an unreadable one `400`, one over 10 MB `413`, one that takes more than 30
-/// seconds `408`, and a wrong field `422` with every error. The layer
-/// [`DefaultBodyLimit`](axum::extract::DefaultBodyLimit) of Axum gives a route another limit than 10 MB.
+/// A body that is not a form answers `415`, an unreadable one `400`, one that takes more than 30 seconds `408`, and a
+/// wrong field `422` with every error. A form over 10 MB, 1000 fields, 20 files or 1 MB of texts answers `413`. The
+/// layer [`DefaultBodyLimit`](axum::extract::DefaultBodyLimit) of Axum gives a route another limit than 10 MB.
 ///
 /// ```
 /// use orbel::{Created, Form, Image, Result, State, Target, Uploads};
@@ -70,32 +79,81 @@ impl<T: JsonSchema + 'static> Describe for Form<T> {
 
 async fn read(request: Request) -> Result<Sent> {
     let mut parts = Multipart::from_request(request, &()).await.map_err(malformed)?;
-    let mut sent = Sent::default();
+    let mut received = Received::default();
 
     while let Some(part) = parts.next_field().await.map_err(unreadable)? {
-        keep(&mut sent, part).await.map_err(unreadable)?;
+        received.add(part).await?;
     }
 
-    Ok(sent)
+    Ok(received.sent)
 }
 
-/// Adds a part of the form to those sent.
-async fn keep(sent: &mut Sent, part: Field<'_>) -> std::result::Result<(), MultipartError> {
-    let name = part.name().unwrap_or_default().to_owned();
-    let file_name = part.file_name().map(str::to_owned);
-    let content = part.bytes().await?;
+/// The part of a form that has arrived, with what its limits count.
+#[derive(Default)]
+struct Received {
+    sent: Sent,
+    fields: usize,
+    files: usize,
+    text_bytes: usize,
+}
 
-    match file_name {
-        Some(file_name) => sent.files.extend(chosen(name, file_name, content)),
-        None => sent.texts.push((name, String::from_utf8_lossy(&content).into_owned())),
+impl Received {
+    async fn add(&mut self, part: Field<'_>) -> Result<()> {
+        count(&mut self.fields, 1, MAX_FIELDS)?;
+        let name = part.name().unwrap_or_default().to_owned();
+
+        match part.file_name().map(str::to_owned) {
+            Some(file_name) => self.add_file(name, file_name, part).await,
+            None => self.add_text(name, part).await,
+        }
     }
 
-    Ok(())
+    async fn add_text(&mut self, name: String, mut part: Field<'_>) -> Result<()> {
+        let mut text = Vec::new();
+
+        while let Some(chunk) = part.chunk().await.map_err(unreadable)? {
+            count(&mut self.text_bytes, chunk.len(), MAX_BODY_BYTES)?;
+            text.extend_from_slice(&chunk);
+        }
+
+        self.sent.texts.push((name, String::from_utf8_lossy(&text).into_owned()));
+        Ok(())
+    }
+
+    /// Keeps a file, but the one without a name that a browser sends when the user chose none.
+    async fn add_file(&mut self, name: String, file_name: String, part: Field<'_>) -> Result<()> {
+        if file_name.is_empty() {
+            return Ok(());
+        }
+
+        count(&mut self.files, 1, MAX_FILES)?;
+        let file = on_disk(part).await?;
+        let file = spawn_blocking(|| Upload::received(file_name, file)).await.map_err(Problem::internal)?;
+        self.sent.files.insert(name, file.map_err(Problem::internal)?);
+
+        Ok(())
+    }
 }
 
-/// The file of a field, `None` for the one without a name that a browser sends when the user chose none.
-fn chosen(field: String, name: String, content: Bytes) -> Option<(String, Upload)> {
-    (!name.is_empty()).then(|| (field, Upload::new(name, content)))
+/// Adds to a count, or refuses the body that goes over its limit.
+fn count(total: &mut usize, more: usize, limit: usize) -> Result<()> {
+    *total += more;
+
+    if *total > limit { Err(too_large()) } else { Ok(()) }
+}
+
+/// Writes a file to the disk as it arrives: a file in the memory would let a few clients fill it.
+async fn on_disk(mut part: Field<'_>) -> Result<TempPath> {
+    let created = spawn_blocking(NamedTempFile::new).await.map_err(Problem::internal)?;
+    let (file, path) = created.map_err(Problem::internal)?.into_parts();
+    let mut file = tokio::fs::File::from_std(file);
+
+    while let Some(chunk) = part.chunk().await.map_err(unreadable)? {
+        file.write_all(&chunk).await.map_err(Problem::internal)?;
+    }
+
+    file.flush().await.map_err(Problem::internal)?;
+    Ok(path)
 }
 
 fn unreadable(error: MultipartError) -> Problem {

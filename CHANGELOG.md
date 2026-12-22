@@ -28,6 +28,10 @@ All notable changes to this project are documented in this file. The format foll
 - **Breaking:** the sessions are in a folder of their own, `SESSION_PATH` (`storage/sessions`), and no longer in the cache:
   `orbel cache clear` signs nobody out. The sessions of the previous version end, and
   `orbel cache clear` removes their files.
+- **Breaking:** the files of a `Form` are written to the temporary folder of the system (`TMPDIR`) while they arrive, no
+  longer kept in the memory. `Upload::content` is `async`, `Upload::new` returns an `io::Result`, and an `Upload` or an
+  `Image` can no longer be cloned nor compared. `Upload::size` gives the size without reading the file.
+- A `Form` has at most 1000 fields, 20 files and 1 MB of texts: `413` beyond.
 - **Breaking:** a text with a NUL character answers `422` in a body, a query string or a form, and `404` in a path. On
   `PostgreSQL`, it answered `500`.
 - **Breaking:** an `Option<T>` of an input is a field that the client may leave out: `null` answers `422`, where it was

@@ -9,9 +9,18 @@ use tempfile::NamedTempFile;
 /// Writes the content apart, then renames its file: a reader never sees half of it, even after a crash. Only the user
 /// of the API can read the file, and its folder, which is created when it is missing.
 pub(crate) fn replace(folder: &Path, name: &str, content: &[u8]) -> io::Result<()> {
+    write(folder, name, |file| file.write_all(content))
+}
+
+/// Copies a file, which may be on another disk, as [`replace`] writes one.
+pub(crate) fn copy(source: &Path, folder: &Path, name: &str) -> io::Result<()> {
+    write(folder, name, |file| io::copy(&mut File::open(source)?, file).map(drop))
+}
+
+fn write(folder: &Path, name: &str, content: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     create(folder)?;
     let mut file = NamedTempFile::new_in(folder)?;
-    file.write_all(content)?;
+    content(file.as_file_mut())?;
     file.as_file().sync_all()?;
     file.persist(folder.join(name))?;
 

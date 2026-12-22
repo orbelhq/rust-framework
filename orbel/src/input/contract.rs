@@ -5,14 +5,14 @@ use http::uri::Scheme;
 use jsonschema::{ValidationError, Validator};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
-use serde::Deserializer;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use super::form::{Node, Sent};
+use super::form::{Sent, with_files};
 use super::optional::refuse_null;
 use super::{nul, query, refusal};
 use crate::reply::Result;
+use crate::upload::Upload;
 
 /// The schema of an input, ready to check a request.
 #[derive(Debug)]
@@ -78,10 +78,21 @@ impl Contract {
         let mut members = query::members(sent.texts.into_iter(), &self.schema);
         // For the schema, a file is a text: only its presence counts there.
         members.extend(sent.files.keys().map(|name| (name.clone(), Value::from(""))));
-        let checked = Value::Object(members);
-        self.check(&checked)?;
+        let mut form = Value::Object(members);
+        self.check(&form)?;
+        refer(&mut form, sent.files.keys());
 
-        typed(Node::of(&checked, sent.files))
+        let (input, left) = with_files(sent.files, || typed(form));
+
+        input.and_then(|input| self.all_taken(input, &left))
+    }
+
+    /// The input, or the 422 of the first of these files whose field is one of the input, which did not take it.
+    fn all_taken<T>(&self, input: T, left: &[String]) -> Result<T> {
+        let mut fields = self.schema.pointer("/properties").and_then(Value::as_object).into_iter().flat_map(Map::keys);
+        let misplaced = fields.find(|field| left.contains(field));
+
+        misplaced.map_or(Ok(input), |name| Err(refusal::of_file(name)))
     }
 
     /// Answers the 422 with every field that breaks the schema, up to [`refusal::MAX_ERRORS`], or with the first text
@@ -97,8 +108,17 @@ impl Contract {
     }
 }
 
+/// Puts in the form what [`Upload`] reads in the place of each file.
+fn refer<'form>(form: &mut Value, files: impl Iterator<Item = &'form String>) {
+    let references = files.map(|name| (name.clone(), Upload::reference(name)));
+
+    if let Value::Object(members) = form {
+        members.extend(references);
+    }
+}
+
 /// The value as its Rust type, or the 422 of the first field that the type refuses.
-fn typed<'de, T: DeserializeOwned>(sent: impl Deserializer<'de, Error = serde_json::Error>) -> Result<T> {
+fn typed<T: DeserializeOwned>(sent: Value) -> Result<T> {
     serde_path_to_error::deserialize(sent).map_err(|error| refusal::of_type(&error))
 }
 

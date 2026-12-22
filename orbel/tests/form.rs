@@ -7,7 +7,7 @@ use orbel::axum::body::Bytes;
 use orbel::axum::extract::DefaultBodyLimit;
 use orbel::testing::{Answer, Client, MultipartForm};
 use orbel::{
-    App, Config, Form, Image, Resource, Result, RouteError, Router, State, StatusCode, Upload, Uploads, header,
+    App, Config, Form, Image, Problem, Resource, Result, RouteError, Router, State, StatusCode, Upload, Uploads, header,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -47,7 +47,10 @@ struct Profile {
 
 async fn create(State(uploads): State<Uploads>, Form(input): Form<Profile>) -> Result<Resource<Value>> {
     let Profile { name, age, shape, frame, extra, tags, avatar, notes } = input;
-    let notes = notes.map(|Attachment(file)| json!([file.name(), file.content().len(), file.media_type()]));
+    let notes = match notes {
+        Some(Attachment(file)) => json!([file.name(), file.size(), file.content().await.map_err(Problem::internal)?]),
+        None => Value::Null,
+    };
     let path = uploads.store(avatar.0, "avatars").await?;
 
     let texts = json!([name, age, shape, frame, extra, tags]);
@@ -101,7 +104,7 @@ async fn reads_the_files_and_stores_them() -> Test {
     let path: String = serde_json::from_value(created.at("/data/avatar")?)?;
     let stored = path.strip_prefix("uploads/").ok_or("the path does not start with uploads/")?;
 
-    assert_eq!(created.at("/data/notes")?, json!(["../n.txt", 5, null]));
+    assert_eq!(created.at("/data/notes")?, json!(["../n.txt", 5, b"Hello"]));
     assert_eq!(std::fs::read(folder.path().join(stored))?, PNG);
     Ok(())
 }
@@ -135,7 +138,7 @@ async fn refuses_a_file_in_the_place_of_a_text() -> Test {
         ("shape", "The shape field must be one of: round, square."),
         ("frame", "The frame field is invalid"),
         ("tags", "The tags field must be an array."),
-        ("extra", "The extra.content field is invalid"),
+        ("extra", "The extra field must not be a file."),
     ];
 
     for (field, message) in expected {
@@ -208,7 +211,7 @@ async fn the_document_shows_a_form() -> Test {
 /// The extension of the stored file.
 async fn extension(name: &str, content: &[u8]) -> std::result::Result<Option<String>, Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
-    let path = Uploads::new(folder.path()).store(Upload::new(name, content), "files").await?;
+    let path = Uploads::new(folder.path()).store(Upload::new(name, content)?, "files").await?;
 
     Ok(Path::new(&path).extension().and_then(|extension| extension.to_str()).map(str::to_owned))
 }
@@ -223,10 +226,12 @@ async fn keeps_only_a_safe_extension() -> Test {
 }
 
 #[tokio::test]
-async fn refuses_a_folder_that_could_leave_the_uploads() {
+async fn refuses_a_folder_that_could_leave_the_uploads() -> Test {
     let uploads = Uploads::new("unused");
 
     for folder in ["", "..", "a/b", "Avatars"] {
-        assert!(uploads.store(Upload::new("a.txt", "a"), folder).await.is_err(), "{folder}");
+        assert!(uploads.store(Upload::new("a.txt", "a")?, folder).await.is_err(), "{folder}");
     }
+
+    Ok(())
 }

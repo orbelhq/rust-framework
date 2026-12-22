@@ -16,7 +16,8 @@ use crate::config::Config;
 
 /// How long a client may take to send the headers of a request, or to send the next request of its connection.
 const HEADERS_TIMEOUT: Duration = Duration::from_secs(10);
-/// The largest line and headers of a request, refused with 431 beyond.
+/// The read buffer of a connection. A request whose line and headers do not fit answers 431: about 100 KB, because the
+/// buffer grows by steps.
 const MAX_HEADERS_BYTES: usize = 64 * 1024;
 /// How long the requests in flight have to finish once the server stops.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
