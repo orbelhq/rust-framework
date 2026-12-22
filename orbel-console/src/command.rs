@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
+
+use crate::field::Field;
+use crate::names::Names;
 
 /// The commands of an Orbel API.
 #[derive(Debug, Parser)]
@@ -83,4 +86,19 @@ pub(crate) enum Make {
         #[arg(long, default_value = "database/migrations")]
         folder: PathBuf,
     },
+    /// Create a domain with its routes: `make resource Product name:string price:float`.
+    Resource(Box<Resource>),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct Resource {
+    /// The model, such as `Product` or `ProductLine`.
+    #[arg(value_name = "MODEL")]
+    pub(crate) names: Names,
+    /// Its fields, such as `name:string`, of the types string, int, float, bool and array.
+    #[arg(value_name = "NAME:TYPE", required = true)]
+    pub(crate) fields: Vec<Field>,
+    /// The folder of the project.
+    #[arg(long, default_value = ".")]
+    pub(crate) folder: PathBuf,
 }

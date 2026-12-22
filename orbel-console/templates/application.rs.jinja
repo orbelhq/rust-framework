@@ -1,0 +1,114 @@
+use orbel::{Model, Page, Paging, Storage, StorageError, Table, Values};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// {{ names.one | capitalize }} as it is stored. The API shows it as a response of its own, its public contract.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub(crate) struct {{ names.model }} {
+    pub(crate) id: i64,
+{%- for field in fields %}
+{%- if field.rust == "Vec<String>" %}
+    #[sqlx(json)]
+{%- endif %}
+    pub(crate) {{ field.ident }}: {{ field.rust }},
+{%- endfor %}
+}
+
+impl Model for {{ names.model }} {
+    const TABLE: &'static str = "{{ names.module }}";
+
+    fn id_mut(&mut self) -> &mut i64 {
+        &mut self.id
+    }
+
+    fn values(&self) -> Values {
+        vec![
+{%- for field in fields %}
+{%- if field.rust == "Vec<String>" %}
+            ("{{ field.name }}", serde_json::Value::from(self.{{ field.ident }}.clone()).into()),
+{%- elif field.rust == "String" %}
+            ("{{ field.name }}", self.{{ field.ident }}.clone().into()),
+{%- else %}
+            ("{{ field.name }}", self.{{ field.ident }}.into()),
+{%- endif %}
+{%- endfor %}
+        ]
+    }
+}
+
+/// What it takes to create {{ names.one }}.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct Create{{ names.model }} {
+{%- for field in fields %}
+{%- if field.rust == "String" %}
+    #[schemars(length(min = 1, max = 255))]
+{%- endif %}
+    {{ field.ident }}: {{ field.rust }},
+{%- endfor %}
+}
+
+/// The changes of {{ names.one }}: only the fields sent change.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct Update{{ names.model }} {
+{%- for field in fields %}
+{%- if field.rust == "String" %}
+    #[schemars(length(min = 1, max = 255))]
+{%- endif %}
+    {{ field.ident }}: Option<{{ field.rust }}>,
+{%- endfor %}
+}
+
+/// The use cases of the {{ names.many }}. Its clones share the same table.
+#[derive(Debug, Clone)]
+pub(crate) struct {{ names.models }}(Table<{{ names.model }}>);
+
+impl {{ names.models }} {
+    pub(crate) fn new(storage: &Storage) -> Self {
+        Self(Table::new(storage))
+    }
+
+    pub(crate) async fn list(&self, paging: Paging) -> Result<Page<{{ names.model }}>, StorageError> {
+        self.0.select().paginate(paging).await
+    }
+
+    pub(crate) async fn find(&self, id: i64) -> Result<Option<{{ names.model }}>, StorageError> {
+        self.0.find(id).await
+    }
+
+    pub(crate) async fn create(&self, input: Create{{ names.model }}) -> Result<{{ names.model }}, StorageError> {
+        // The table gives the id.
+        let {{ names.variable }} = {{ names.model }} {
+            id: 0,
+{%- for field in fields %}
+            {{ field.ident }}: input.{{ field.ident }},
+{%- endfor %}
+        };
+
+        self.0.create({{ names.variable }}).await
+    }
+
+    /// Changes the fields sent: two changes at once cannot undo each other.
+    pub(crate) async fn update(&self, id: i64, input: Update{{ names.model }}) -> Result<Option<{{ names.model }}>, StorageError> {
+        self.0.update(id, |stored| *stored = input.applied_to(stored)).await
+    }
+
+    /// Tells whether the {{ names.singular }} existed.
+    pub(crate) async fn delete(&self, id: i64) -> Result<bool, StorageError> {
+        self.0.delete(id).await
+    }
+}
+
+impl Update{{ names.model }} {
+    fn applied_to(self, stored: &{{ names.model }}) -> {{ names.model }} {
+        {{ names.model }} {
+            id: stored.id,
+{%- for field in fields %}
+{%- if field.rust in ["String", "Vec<String>"] %}
+            {{ field.ident }}: self.{{ field.ident }}.unwrap_or_else(|| stored.{{ field.ident }}.clone()),
+{%- else %}
+            {{ field.ident }}: self.{{ field.ident }}.unwrap_or(stored.{{ field.ident }}),
+{%- endif %}
+{%- endfor %}
+        }
+    }
+}

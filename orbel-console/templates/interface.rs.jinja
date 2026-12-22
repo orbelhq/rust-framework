@@ -1,0 +1,75 @@
+use orbel::{Created, Json, NoContent, Page, Paging, Path, Precondition, Problem, Resource, Result, State, StatusCode, Target};
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use super::application::{Create{{ names.model }}, {{ names.model }}, {{ names.models }}, Update{{ names.model }}};
+
+/// The JSON of {{ names.one }}: the public contract of the API.
+#[derive(Debug, Serialize, JsonSchema)]
+pub(crate) struct {{ names.model }}Response {
+    id: i64,
+{%- for field in fields %}
+    {{ field.ident }}: {{ field.rust }},
+{%- endfor %}
+}
+
+pub(crate) async fn list(State({{ names.module }}): State<{{ names.models }}>, paging: Paging) -> Result<Page<{{ names.model }}Response>> {
+    Ok({{ names.module }}.list(paging).await?.map({{ names.model }}Response::from))
+}
+
+pub(crate) async fn show(State({{ names.module }}): State<{{ names.models }}>, Path(id): Path<i64>) -> Result<Resource<{{ names.model }}Response>> {
+    Ok(Resource(shown(id, {{ names.module }}.find(id).await?)?))
+}
+
+pub(crate) async fn create(
+    State({{ names.module }}): State<{{ names.models }}>,
+    target: Target,
+    Json(input): Json<Create{{ names.model }}>,
+) -> Result<Created<{{ names.model }}Response>> {
+    let {{ names.variable }} = {{ names.module }}.create(input).await?;
+
+    Ok(Created::new(target.member({{ names.variable }}.id), {{ names.variable }}.into()))
+}
+
+/// Changes the fields sent, unless `If-Match` names another version than the current one.
+pub(crate) async fn update(
+    State({{ names.module }}): State<{{ names.models }}>,
+    Path(id): Path<i64>,
+    precondition: Precondition,
+    Json(input): Json<Update{{ names.model }}>,
+) -> Result<Resource<{{ names.model }}Response>> {
+    precondition.check(&shown(id, {{ names.module }}.find(id).await?)?)?;
+
+    Ok(Resource(shown(id, {{ names.module }}.update(id, input).await?)?))
+}
+
+pub(crate) async fn delete(
+    State({{ names.module }}): State<{{ names.models }}>,
+    Path(id): Path<i64>,
+    precondition: Precondition,
+) -> Result<NoContent> {
+    precondition.check(&shown(id, {{ names.module }}.find(id).await?)?)?;
+    let existed = {{ names.module }}.delete(id).await?;
+
+    if existed { Ok(NoContent) } else { Err(missing(id)) }
+}
+
+/// The {{ names.singular }} as the API shows it, or `404` when the id has none.
+fn shown(id: i64, {{ names.variable }}: Option<{{ names.model }}>) -> Result<{{ names.model }}Response> {
+    {{ names.variable }}.map(Into::into).ok_or_else(|| missing(id))
+}
+
+fn missing(id: i64) -> Problem {
+    Problem::new(StatusCode::NOT_FOUND, format!("{{ names.singular | capitalize }} {id} does not exist."))
+}
+
+impl From<{{ names.model }}> for {{ names.model }}Response {
+    fn from({{ names.variable }}: {{ names.model }}) -> Self {
+        Self {
+            id: {{ names.variable }}.id,
+{%- for field in fields %}
+            {{ field.ident }}: {{ names.variable }}.{{ field.ident }},
+{%- endfor %}
+        }
+    }
+}

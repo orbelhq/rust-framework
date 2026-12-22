@@ -51,6 +51,8 @@ All notable changes to this project are documented in this file. The format foll
 - The crate `orbel-console`: the `orbel` command of a project, `Console::new(api).migrations(...).seed(...)`, on clap.
   `routes`, `openapi`, `migrate`, `migrate status`, `make migration`, `db seed`, `cache clear` and `cache prune`, with
   one JSON object for `--json`. `Database::applied` gives the migrations that a database has.
+- `orbel make resource Product name:string price:float` writes a domain: its model, its use cases, its handlers, its
+  routes in version 1 and its test. The fields are of the types `string`, `int`, `float`, `bool` and `array`.
 - Workspace with the crate `orbel`, the checker `orbel-check` and `cargo xtask`.
 - Strict rules: cyclomatic complexity 3, 8 statements, 20 lines, nesting 1, 2 constructor parameters, no vague
   name, no lint suppression, private modules below the crate root, application layer without HTTP, pinned

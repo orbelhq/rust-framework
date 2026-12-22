@@ -7,7 +7,7 @@ use orbel::{Config, Database};
 use serde_json::{Value, json};
 use sqlx::migrate::{Migration, Migrator};
 
-use crate::command::{Make, Migrations};
+use crate::command::Migrations;
 use crate::output::{Failure, Output, aligned};
 
 /// Applies the migrations, or tells which ones are applied.
@@ -57,15 +57,13 @@ fn name(migration: &Migration) -> String {
 }
 
 /// Creates the next migration of the folder, an empty file.
-pub(crate) fn make(file: Make) -> Result<Output, Failure> {
-    let Make::Migration { name, folder } = file;
-
-    if !is_plain(&name) {
+pub(crate) fn make(name: &str, folder: &Path) -> Result<Output, Failure> {
+    if !is_plain(name) {
         return Err(Failure::new(format!("{name:?} is not a name such as create_orders.")));
     }
 
-    fs::create_dir_all(&folder)?;
-    let path = folder.join(format!("{:04}_{name}.sql", last(&folder)? + 1));
+    fs::create_dir_all(folder)?;
+    let path = folder.join(format!("{:04}_{name}.sql", last(folder)? + 1));
     File::create_new(&path)?;
 
     Ok(Output { json: json!({ "created": path }), text: format!("Created: {}", path.display()) })

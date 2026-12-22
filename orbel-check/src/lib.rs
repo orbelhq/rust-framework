@@ -17,4 +17,5 @@ mod syntax;
 mod task;
 mod violation;
 
+pub use names::vague_word;
 pub use task::run;

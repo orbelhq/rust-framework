@@ -25,13 +25,16 @@ flate2 = "1.1"
 form_urlencoded = "1.2.3"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 getrandom = { version = "0.4.4", features = ["std"] }
+heck = "0.5.0"
 hmac = "0.13.0"
 http = "1.6.0"
 infer = { version = "0.22.0", default-features = false }
 ipnet = "2.12.3"
 jsonschema = { version = "0.67.0", default-features = false }
 matchit = "0.8.4"
+minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "serde"] }
 percent-encoding = "2.3.2"
+pluralizer = "0.6.0"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 quote = "1.0.47"
 schemars = "1.2.3"
