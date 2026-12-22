@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.0-alpha.4] - 2026-12-22
+
 ### Added
 
 - `Storage::begin` starts a `Transaction`, whose tables change together: `commit` stores every change, and an error or a
