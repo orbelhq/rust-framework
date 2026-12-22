@@ -20,6 +20,7 @@
 //! }
 //! ```
 
+mod calls;
 mod command;
 mod console;
 mod edit;
@@ -28,7 +29,9 @@ mod inspect;
 mod migration;
 mod names;
 mod output;
+mod project;
 mod resource;
+mod version;
 
 pub use console::Console;
 pub use output::Outcome;

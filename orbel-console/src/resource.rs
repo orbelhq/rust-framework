@@ -1,7 +1,5 @@
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use minijinja::value::{Serde, Value};
 use minijinja::{Environment, UndefinedBehavior};
@@ -11,6 +9,7 @@ use toml::Table;
 use crate::command::Resource;
 use crate::edit::{declared, merged};
 use crate::output::{Failure, Output};
+use crate::project::{Source, format, read, write};
 
 /// The file of the routes of the version that takes the new ones.
 const VERSION: &str = "src/routes/v1.rs";
@@ -23,9 +22,6 @@ const TEMPLATES: [(&str, &str); 5] = [
     ("src/routes/*.rs", include_str!("../templates/routes.rs.jinja")),
     ("tests/*.rs", include_str!("../templates/test.rs.jinja")),
 ];
-
-/// A file of the project, by its path from the root, and its code.
-type Source = (String, String);
 
 /// Writes a domain and its test, and adds its routes to version 1. Nothing is written when a file of the domain exists,
 /// or when the project is not laid out as the skeleton is.
@@ -81,25 +77,6 @@ fn registered(asked: &Resource) -> Result<[Source; 3], Failure> {
 
     Ok([("src/lib.rs", library), ("src/routes.rs", routes), (VERSION, version)]
         .map(|(path, code)| (path.to_owned(), code)))
-}
-
-fn read(folder: &Path, path: &str) -> Result<String, Failure> {
-    fs::read_to_string(folder.join(path)).map_err(|error| Failure::new(format!("{path}: {error}.")))
-}
-
-fn write(folder: &Path, (path, code): &Source) -> Result<(), Failure> {
-    let path = folder.join(path);
-    fs::create_dir_all(path.parent().unwrap_or(folder))?;
-
-    Ok(fs::write(path, code)?)
-}
-
-/// Lays the code out as the project asks.
-fn format(folder: &Path) -> Result<(), Failure> {
-    let done = Command::new("cargo").arg("fmt").current_dir(folder).output()?;
-    let errors = String::from_utf8_lossy(&done.stderr);
-
-    if done.status.success() { Ok(()) } else { Err(Failure::new(format!("Files written, not formatted: {errors}"))) }
 }
 
 fn report(asked: &Resource, created: &[Source]) -> Output {

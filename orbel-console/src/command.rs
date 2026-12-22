@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
+use time::Date;
+use time::error::Parse;
+use time::macros::format_description;
 
 use crate::field::Field;
 use crate::names::Names;
@@ -22,6 +25,21 @@ pub(crate) enum Command {
     Inspect(Inspect),
     #[command(flatten)]
     Stored(Stored),
+    #[command(flatten)]
+    Code(Code),
+}
+
+/// What changes the code of the project, and needs no settings.
+#[derive(Debug, Subcommand)]
+pub(crate) enum Code {
+    /// Start or end a version of the API.
+    Version {
+        /// The folder of the project.
+        #[arg(long, global = true, default_value = ".")]
+        folder: PathBuf,
+        #[command(subcommand)]
+        change: VersionChange,
+    },
     /// Write the code of the project.
     #[command(subcommand)]
     Make(Make),
@@ -88,6 +106,24 @@ pub(crate) enum Make {
     },
     /// Create a domain with its routes: `make resource Product name:string price:float`.
     Resource(Box<Resource>),
+}
+
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub(crate) enum VersionChange {
+    /// Start the next version from the last one.
+    New,
+    /// Announce to its clients that a version ends.
+    Deprecate {
+        /// Its number, such as `1`.
+        version: u32,
+        /// The day it stops answering, such as `2027-07-01`.
+        #[arg(long, value_parser = day)]
+        sunset: Option<Date>,
+    },
+}
+
+fn day(text: &str) -> Result<Date, Parse> {
+    Date::parse(text, format_description!("[year]-[month]-[day]"))
 }
 
 #[derive(Debug, Args)]
