@@ -1,0 +1,27 @@
+[package]
+name = "orbel-console"
+description = "The orbel command of an API: its routes, its database and its cache"
+keywords = ["api", "cli", "framework", "migrations"]
+categories = ["command-line-utilities", "web-programming::http-server"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+
+[dependencies]
+clap.workspace = true
+futures-util.workspace = true
+orbel.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+
+[dev-dependencies]
+sqlx = { workspace = true, features = ["macros"] }
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

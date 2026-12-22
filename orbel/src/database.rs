@@ -1,8 +1,9 @@
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use http::StatusCode;
 use http::header::{HeaderValue, RETRY_AFTER};
-use sqlx::migrate::Migrator;
+use sqlx::migrate::{Migrate, MigrateError, Migrator};
 use sqlx::mysql::MySqlPool;
 use sqlx::postgres::PgPool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
@@ -71,6 +72,30 @@ impl Database {
 
         Ok(migrated.map_err(sqlx::Error::from)?)
     }
+
+    /// The versions of the migrations that the database has applied.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub async fn applied(&self, migrations: &Migrator) -> Result<BTreeSet<i64>, StorageError> {
+        let table = &migrations.table_name;
+        let applied = match self {
+            Self::Sqlite(pool) => versions(&mut *pool.acquire().await?, table).await,
+            Self::Postgres(pool) => versions(&mut *pool.acquire().await?, table).await,
+            Self::MySql(pool) => versions(&mut *pool.acquire().await?, table).await,
+        };
+
+        Ok(applied.map_err(sqlx::Error::from)?)
+    }
+}
+
+/// The versions in the table where sqlx keeps them, created when it is missing.
+async fn versions<C: Migrate + Send>(connection: &mut C, table: &str) -> Result<BTreeSet<i64>, MigrateError> {
+    connection.ensure_migrations_table(table).await?;
+    let applied = connection.list_applied_migrations(table).await?;
+
+    Ok(applied.into_iter().map(|migration| migration.version).collect())
 }
 
 async fn sqlite(url: &str) -> sqlx::Result<SqlitePool> {
