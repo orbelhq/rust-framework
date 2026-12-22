@@ -151,6 +151,15 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
         Self { routes: self.routes.into_iter().map(around).collect() }
     }
 
+    /// Runs a middleware around the routes whose path starts with a prefix.
+    pub(crate) fn layer_under(self, prefix: &str, layer: &impl Fn(MethodRouter<S>) -> MethodRouter<S>) -> Self {
+        let (inside, outside): (Vec<_>, Vec<_>) =
+            self.routes.into_iter().partition(|route| route.path.starts_with(prefix));
+        let layered = inside.into_iter().map(|route| Route { service: layer(route.service), ..route });
+
+        Self { routes: outside.into_iter().chain(layered).collect() }
+    }
+
     /// Adds the routes of another router.
     #[must_use]
     pub fn merge(mut self, other: Self) -> Self {

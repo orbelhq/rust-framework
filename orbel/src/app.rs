@@ -11,6 +11,7 @@ use http::header::CACHE_CONTROL;
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
+use time::Date;
 use tower::{Layer, Service, ServiceBuilder};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::normalize_path::NormalizePathLayer;
@@ -18,6 +19,8 @@ use tower_http::normalize_path::NormalizePathLayer;
 use crate::api::Api;
 use crate::client::identified;
 use crate::config::Config;
+use crate::deprecation::Deprecation;
+use crate::docs::docs;
 use crate::mcp::Toolbox;
 use crate::middleware::local_only;
 use crate::openapi::document;
@@ -50,6 +53,7 @@ pub struct App {
     config: Config,
     router: Router,
     layers: Vec<Around>,
+    deprecations: Vec<Deprecation>,
 }
 
 /// The body of `GET /health`.
@@ -62,7 +66,7 @@ impl App {
     /// An API without routes, but `GET /health`.
     #[must_use]
     pub const fn new(config: Config) -> Self {
-        Self { config, router: Router::new(), layers: Vec::new() }
+        Self { config, router: Router::new(), layers: Vec::new(), deprecations: Vec::new() }
     }
 
     /// Runs a middleware of tower, or one of [`axum::middleware::from_fn`], around every request, those that no route
@@ -86,6 +90,18 @@ impl App {
         Self { router: self.router.nest(&format!("/v{number}"), router), ..self }
     }
 
+    /// Announces that a version is deprecated since a day, and the day when it stops answering, if it is decided:
+    /// `deprecate(1, date!(2026-12-20), Some(date!(2027-07-01)))`, with [`time::macros::date`]. Each day starts at
+    /// midnight UTC.
+    ///
+    /// Every answer of its routes then carries the header `Deprecation` (RFC 9745), and `Sunset` (RFC 8594). The
+    /// version goes on answering after this day, until you remove it.
+    #[must_use]
+    pub fn deprecate(mut self, version: u32, since: Date, sunset: Option<Date>) -> Self {
+        self.deprecations.push(Deprecation { version, since, sunset });
+        self
+    }
+
     /// Serves the routes without a version.
     #[must_use]
     pub fn routes(self, router: Router) -> Self {
@@ -96,17 +112,25 @@ impl App {
     ///
     /// # Errors
     ///
-    /// The first route that can never answer as it is written.
+    /// The first route that can never answer as it is written, or the first version whose deprecation makes no sense.
     pub fn build(self) -> Result<Api, RouteError> {
-        Paths::new(self.router.routes())?;
-        let (openapi, inputs) = document(&self.config, self.router.routes())?;
-        let shown = self.router.clone().merge(documentation(&self.config, &openapi));
+        let app = self.checked()?;
+        let (openapi, inputs) = document(&app.config, app.router.routes())?;
+        let shown = app.router.clone().merge(documentation(&app.config, &openapi));
         let toolbox = Toolbox::new(&openapi, shown.routes())?;
-        let tools = toolbox.into_router(self.around(shown.clone().into_axum()?).layer(Extension(Arc::clone(&inputs))));
-        let routes = self.around(shown.merge(tools).into_axum()?).layer(Extension(inputs));
-        let service = finished(served(routes, &self.config));
+        let tools = toolbox.into_router(app.around(shown.clone().into_axum()?).layer(Extension(Arc::clone(&inputs))));
+        let routes = app.around(shown.merge(tools).into_axum()?).layer(Extension(inputs));
+        let service = finished(served(routes, &app.config));
 
-        Ok(Api { service, config: Arc::new(self.config), openapi })
+        Ok(Api { service, config: Arc::new(app.config), openapi })
+    }
+
+    /// The API with well-formed routes, whose old versions announce their end.
+    fn checked(mut self) -> Result<Self, RouteError> {
+        Paths::new(self.router.routes())?;
+        self.router = self.deprecations.iter().try_fold(self.router, |router, policy| policy.announce(router))?;
+
+        Ok(self)
     }
 
     /// The routes behind the middlewares of the API, and those that every API has.
@@ -150,9 +174,9 @@ async fn health() -> impl IntoResponse {
     ([(CACHE_CONTROL, "no-store")], Resource(Health { status: "ok" }))
 }
 
-/// The route of the document in debug, which the document does not show.
+/// The routes of the document and of its page in debug, which the document does not show.
 fn documentation(config: &Config, openapi: &Arc<Value>) -> Router {
-    let shown = Router::new().get("/openapi.json", show_openapi).with_state(Arc::clone(openapi));
+    let shown = Router::new().get("/openapi.json", show_openapi).with_state(Arc::clone(openapi)).merge(docs());
 
     if config.debug { shown } else { Router::new() }
 }

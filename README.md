@@ -65,14 +65,16 @@ a `Precondition` answers `412` when the client changes a version that it has not
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
 | MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP |
 | Tables | `Table<T>` keeps a model in `storage/data`, a JSON file for each table: `find`, `create`, `update`, `delete`, and `select()` with filters, a sort and pages |
+| Documentation | In debug, `GET /docs` shows the routes and tries them, from `GET /openapi.json` |
+| Compression | JSON and texts of 1 KB or more in gzip, with an `ETag` of their own |
+| Versions | `App::deprecate` announces the end of one: headers `Deprecation` and `Sunset` |
 | Cache | JSON values in `storage/cache`, shared by every process of the API: `get`, `set`, `remember` |
 | Sessions | `Sessions` starts, rotates and ends them, stored as hashes; `.require_session()` after a route, whose handler takes `Session<T>`; a cookie with a CSRF token for browsers (`SESSION_COOKIE=true`) |
 | Database | `STORAGE_DRIVER=database` moves the tables to the SQLite, PostgreSQL or MySQL of `DATABASE_URL`, with the same code; migrations and your own queries with sqlx |
 | Server | HTTP/1.1 on Tokio and Hyper, timeouts, a graceful stop on `SIGTERM`, `GET /health` |
 | Tests | `orbel::testing::Client`: requests without a server |
 
-Not there yet: a store of sessions shared by several servers, uploads, gzip, deprecated versions, and the commands of the `orbel`
-CLI.
+Not there yet: a store of sessions shared by several servers, uploads, and the commands of the `orbel` CLI.
 
 ## This Repository
 

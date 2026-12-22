@@ -33,6 +33,9 @@ All notable changes to this project are documented in this file. The format foll
 - An OpenAPI 3.1 document written from the types of the handlers: `Api::openapi`, and `GET /openapi.json` in debug. The
   JSON of an answer derives `schemars::JsonSchema`; `APP_NAME` and `APP_VERSION` name the API, `Router::summary` says what a
   route does.
+- `GET /docs` in debug: a page that shows the routes and tries them.
+- JSON and texts of 1 KB or more in gzip for a client that takes it, with an `ETag` of their own.
+- `App::deprecate` announces the end of a version with the headers `Deprecation` and `Sunset`.
 - `Router::mcp` makes a route a tool of `POST /mcp`, for AI agents: the Model Context Protocol 2026-07-28, and the
   clients of the versions from 2025-03-26.
 - `STORAGE_DRIVER=database` keeps the tables in the SQLite, PostgreSQL or MySQL of `DATABASE_URL`, with the same code as
