@@ -1,8 +1,9 @@
 mod cors;
-mod local;
+mod hosts;
 mod throttle;
 
 pub use cors::cors;
-pub(crate) use local::local_only;
+pub use hosts::{Host, HostError};
+pub(crate) use hosts::{Hosts, called, own_hosts_only};
 pub(crate) use throttle::Counted;
 pub use throttle::Throttle;

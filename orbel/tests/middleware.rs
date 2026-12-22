@@ -201,30 +201,3 @@ async fn opens_a_public_api_to_any_origin() -> Test {
     assert!(answer.header("vary").is_some_and(|names| !names.contains("origin")));
     Ok(())
 }
-
-/// The status of a request to this `Host`, in debug on `address`.
-async fn in_debug(address: &str, host: &str) -> Result<StatusCode, Box<dyn Error>> {
-    let config = Config { debug: true, address: address.parse()?, ..Config::default() };
-
-    Ok(ask(App::new(config), "GET", &[("host", host)]).await?.status())
-}
-
-#[tokio::test]
-async fn answers_localhost_only_in_debug() -> Test {
-    for host in ["localhost:8000", "127.0.0.1", "[::1]:8000"] {
-        assert_eq!(in_debug("127.0.0.1:8000", host).await?, StatusCode::OK, "{host}");
-    }
-
-    for host in ["evil.example.com", "192.0.2.1:8000", ""] {
-        assert_eq!(in_debug("127.0.0.1:8000", host).await?, StatusCode::MISDIRECTED_REQUEST, "{host}");
-    }
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn answers_any_host_on_a_public_address_or_out_of_debug() -> Test {
-    assert_eq!(in_debug("0.0.0.0:8000", "a.dev").await?, StatusCode::OK);
-    assert_eq!(ask(app(), "GET", &[("host", "a.dev")]).await?.status(), StatusCode::OK);
-    Ok(())
-}

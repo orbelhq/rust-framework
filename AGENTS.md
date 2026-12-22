@@ -115,7 +115,7 @@ says where each one keeps each concept.
 | `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |
 | `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the layers of tower-http around every request: id, log, headers |
 | `gzip.rs`, `deprecation.rs`, `docs.rs` | The compression of tower-http and the tag of a compressed body; the headers of a version that ends; the page of `/docs`, which comes from the Go core |
-| `middleware.rs` | `cors` on tower-http, `Throttle`, localhost only in debug |
+| `middleware.rs` | `cors` on tower-http, `Throttle`, the `Host` names that the API answers |
 | `config.rs`, `client.rs` | `Config` from `.env` and the environment; `ClientIp`, behind the trusted proxies |
 | `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes |
 | `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |

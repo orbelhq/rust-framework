@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 use std::{env, fs, io, process};
 
-use orbel::{Config, ConfigError, Secret, StorageDriver};
+use orbel::{Config, ConfigError, Host, Secret, StorageDriver};
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -47,6 +47,24 @@ fn reads_each_variable() -> Test {
     assert_eq!(read.database_url, Some(Secret::new("postgres://api:s3cret@db/api")));
     assert_eq!(read.trusted_proxies, ["10.0.0.0/8".parse()?, "192.168.1.10/32".parse()?]);
     Ok(())
+}
+
+#[test]
+fn reads_the_hosts_in_one_form() -> Test {
+    let read = config(&[("APP_HOSTS", "API.example.com, shop_api, ::FFFF:192.0.2.1")])?;
+
+    assert_eq!(read.hosts, ["api.example.com".parse()?, "shop_api".parse()?, "192.0.2.1".parse()?]);
+    Ok(())
+}
+
+#[test]
+fn refuses_what_is_no_host() {
+    let refused = "a.dev:80".parse::<Host>().err().map(|error| error.to_string());
+    assert_eq!(refused.as_deref(), Some("a host is a name or an address, without a scheme nor a port"));
+
+    for wrong in ["https://a.dev", "a.dev:8000", "*.a.dev", "a..dev", "[::1]", "a.dev/", "a.dev,"] {
+        assert!(config(&[("APP_HOSTS", wrong)]).is_err(), "{wrong}");
+    }
 }
 
 #[test]
@@ -95,10 +113,17 @@ fn hides_the_password_of_the_database() -> Test {
     Ok(())
 }
 
+/// Tells whether `APP_DEBUG=true` counts in this environment.
+fn debugs_in(environment: &&str) -> bool {
+    config(&[("APP_DEBUG", "true"), ("APP_ENV", environment)]).is_ok_and(|read| read.debug)
+}
+
 #[test]
-fn never_debugs_in_production() -> Test {
+fn debugs_only_while_developing() -> Test {
+    let environments = ["local", "", "development", "production", "testing", "prod", "Local"];
+
+    assert_eq!(environments.into_iter().filter(debugs_in).collect::<Vec<_>>(), ["local", "development", "testing"]);
     assert!(!config(&[("APP_DEBUG", "true")])?.debug);
-    assert!(!config(&[("APP_DEBUG", "true"), ("APP_ENV", "production")])?.debug);
     Ok(())
 }
 
