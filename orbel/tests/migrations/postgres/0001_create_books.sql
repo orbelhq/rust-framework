@@ -1,0 +1,8 @@
+CREATE TABLE books (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title VARCHAR(80) NOT NULL,
+    pages BIGINT,
+    lent BOOLEAN NOT NULL,
+    added TIMESTAMPTZ NOT NULL,
+    UNIQUE (title, pages)
+);

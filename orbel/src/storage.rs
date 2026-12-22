@@ -1,8 +1,13 @@
 //! The tables of the application. The storage keeps them; the models and the queries do not know how.
 
+mod engine;
 mod error;
+mod json;
+mod records;
 mod rows;
 mod selection;
+mod sql;
+mod statements;
 mod table;
 
 use std::path::{Path, PathBuf};
@@ -11,6 +16,13 @@ use std::sync::Arc;
 use sea_query::Value;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use sqlx::FromRow;
+use sqlx::mysql::MySqlRow;
+use sqlx::postgres::PgRow;
+use sqlx::sqlite::SqliteRow;
+
+use crate::config::{Config, StorageDriver};
+use crate::database::{Database, unknown_address};
 
 pub use error::StorageError;
 pub use selection::Selection;
@@ -19,13 +31,13 @@ pub use table::Table;
 /// The values of the columns of a model, by name.
 pub type Values = Vec<(&'static str, Value)>;
 
-/// A type that a [`Table`] keeps.
+/// A type that a [`Table`] keeps, in a JSON file with serde or in a database with [`FromRow`]: derive the three.
 ///
 /// ```
 /// use orbel::{Model, Values};
 /// use serde::{Deserialize, Serialize};
 ///
-/// #[derive(Debug, Clone, Serialize, Deserialize)]
+/// #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 /// struct User {
 ///     id: i64,
 ///     email: String,
@@ -43,7 +55,18 @@ pub type Values = Vec<(&'static str, Value)>;
 ///     }
 /// }
 /// ```
-pub trait Model: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
+pub trait Model:
+    Clone
+    + Serialize
+    + DeserializeOwned
+    + for<'row> FromRow<'row, SqliteRow>
+    + for<'row> FromRow<'row, PgRow>
+    + for<'row> FromRow<'row, MySqlRow>
+    + Send
+    + Sync
+    + Unpin
+    + 'static
+{
     /// The name of its table, such as `users`.
     const TABLE: &'static str;
 
@@ -54,17 +77,38 @@ pub trait Model: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
     fn values(&self) -> Values;
 }
 
-/// Where the tables are: a JSON file for each, in one folder, enough to prototype without a database.
-///
-/// Each call reads the file of its table whole, O(n) in the number of models. Every process of the API shares the
-/// tables, on one computer.
+/// Where the tables are. The same [`Table`] reads and writes them in both.
 #[derive(Debug, Clone)]
-pub struct Storage(Arc<Path>);
+pub enum Storage {
+    /// A JSON file for each, in one folder, enough to prototype without a database.
+    ///
+    /// Each call reads the file of its table whole, O(n) in the number of models. Every process of the API shares the
+    /// tables, on one computer.
+    Json(Arc<Path>),
+    /// The tables of a database, that its migrations create with a key `id` that it increments.
+    Database(Database),
+}
 
 impl Storage {
-    /// The tables of this folder, that of `STORAGE_PATH`, which is created at the first change.
+    /// The storage that `STORAGE_DRIVER` chooses: the folder of `STORAGE_PATH`, or the database of `DATABASE_URL`.
+    ///
+    /// # Errors
+    ///
+    /// When `DATABASE_URL` names no known database, or this one does not answer.
+    pub async fn open(config: &Config) -> Result<Self, StorageError> {
+        match config.storage_driver {
+            StorageDriver::Json => Ok(Self::json(&config.storage_path)),
+            StorageDriver::Database => {
+                let address = config.database_url.as_ref().ok_or_else(unknown_address)?;
+
+                Ok(Self::Database(Database::connect(address).await?))
+            }
+        }
+    }
+
+    /// The tables of this folder, which is created at the first change.
     #[must_use]
     pub fn json(folder: impl Into<PathBuf>) -> Self {
-        Self(folder.into().into())
+        Self::Json(folder.into().into())
     }
 }

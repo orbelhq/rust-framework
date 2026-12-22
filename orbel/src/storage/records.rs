@@ -1,0 +1,64 @@
+use std::result;
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
+use sea_query::Value;
+
+use super::json::JsonTable;
+use super::sql::SqlTable;
+use super::{Model, Storage, StorageError};
+use crate::database::Database;
+use crate::page::{Page, Paging};
+
+pub(super) type Result<T> = result::Result<T, StorageError>;
+pub(super) type Answer<'table, T> = BoxFuture<'table, Result<T>>;
+pub(super) type Change<T> = Box<dyn FnOnce(&mut T) + Send>;
+
+/// What a kind of storage does for the models of one table.
+pub(super) trait Records<T>: Send + Sync {
+    fn page(&self, query: Query, paging: Paging) -> Answer<'_, Page<T>>;
+    fn first(&self, query: Query) -> Answer<'_, Option<T>>;
+    fn create(&self, model: T) -> Answer<'_, T>;
+    fn update(&self, id: i64, change: Change<T>) -> Answer<'_, Option<T>>;
+    fn delete(&self, id: i64) -> Answer<'_, bool>;
+}
+
+/// The models to read: those whose columns equal every filter, in the order of a column.
+#[derive(Debug)]
+pub(super) struct Query {
+    pub(super) filters: Vec<(&'static str, Value)>,
+    pub(super) sort: Sort,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Sort {
+    pub(super) column: &'static str,
+    pub(super) descending: bool,
+}
+
+impl Sort {
+    pub(super) const BY_ID: Self = Self { column: "id", descending: false };
+
+    /// `"name"`, or `"-name"` for descending.
+    pub(super) fn parse(text: &'static str) -> Self {
+        let descending = text.strip_prefix('-');
+
+        Self { column: descending.unwrap_or(text), descending: descending.is_some() }
+    }
+}
+
+/// The table of the model in this storage.
+pub(super) fn records<T: Model>(storage: &Storage) -> Arc<dyn Records<T>> {
+    match storage {
+        Storage::Json(folder) => Arc::new(JsonTable(Arc::clone(folder))),
+        Storage::Database(database) => database_records(database),
+    }
+}
+
+fn database_records<T: Model>(database: &Database) -> Arc<dyn Records<T>> {
+    match database {
+        Database::Sqlite(pool) => Arc::new(SqlTable(pool.clone())),
+        Database::Postgres(pool) => Arc::new(SqlTable(pool.clone())),
+        Database::MySql(pool) => Arc::new(SqlTable(pool.clone())),
+    }
+}

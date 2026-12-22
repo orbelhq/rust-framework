@@ -21,6 +21,25 @@ jobs:
     name: Verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The servers of tests/databases.rs, whose password protects nothing.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: orbel
+          POSTGRES_USER: orbel
+          POSTGRES_PASSWORD: orbel
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: orbel
+          MYSQL_USER: orbel
+          MYSQL_PASSWORD: orbel
+          MYSQL_ROOT_PASSWORD: orbel
+        ports: ['3306:3306']
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,6 +55,10 @@ jobs:
       # The same command as on a laptop and in the pre-push hook.
       - name: cargo xtask check
         run: cargo xtask check
+        env:
+          TEST_DATABASES: >-
+            postgres=postgres://orbel:orbel@127.0.0.1:5432/orbel
+            mysql=mysql://orbel:orbel@127.0.0.1:3306/orbel
 
   single-commit:
     name: Single commit

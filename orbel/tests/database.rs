@@ -1,5 +1,4 @@
 //! The errors of the database, as a client reads them.
-#![cfg(feature = "sqlx")]
 
 use std::error::Error;
 

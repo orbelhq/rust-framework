@@ -21,10 +21,11 @@ use tracing::Level;
 /// | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where the API listens |
 /// | `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn` or `error` |
 /// | `STORAGE_PATH` | `storage/data` | The folder of the tables of [`Storage::json`](crate::Storage::json) |
+/// | `STORAGE_DRIVER` | `json` | Where the tables are: `json`, or `database` for those of `DATABASE_URL` |
 /// | `CACHE_PATH` | `storage/cache` | The folder of the [`Cache`](crate::Cache) |
 /// | `SESSION_LIFETIME` | `7200` | How long a session lasts, in seconds |
 /// | `SESSION_COOKIE` | `false` | Reads the session of a browser from its cookie too |
-/// | `DATABASE_URL` | none | The database of the API, such as `sqlite:storage/database.sqlite` |
+/// | `DATABASE_URL` | none | The database: `sqlite:storage/api.sqlite`, `postgres://...` or `mysql://...` |
 /// | `TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` names the client: `10.0.0.0/8,192.168.1.10` |
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -41,6 +42,8 @@ pub struct Config {
     pub log_level: Level,
     /// The folder of the tables, a JSON file each.
     pub storage_path: PathBuf,
+    /// Where [`Storage::open`](crate::Storage::open) keeps the tables.
+    pub storage_driver: StorageDriver,
     /// The folder of the cache.
     pub cache_path: PathBuf,
     /// How long a session lasts after it starts.
@@ -51,6 +54,28 @@ pub struct Config {
     pub database_url: Option<Secret>,
     /// The proxies in front of the API.
     pub trusted_proxies: Vec<IpNet>,
+}
+
+/// Where the tables of the API are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StorageDriver {
+    /// In JSON files, enough to prototype without a database.
+    #[default]
+    Json,
+    /// In the database of `DATABASE_URL`.
+    Database,
+}
+
+impl FromStr for StorageDriver {
+    type Err = ();
+
+    fn from_str(text: &str) -> Result<Self, ()> {
+        match text {
+            "json" => Ok(Self::Json),
+            "database" => Ok(Self::Database),
+            _ => Err(()),
+        }
+    }
 }
 
 /// A setting that no log shows: its `Debug` hides the value.
@@ -111,6 +136,7 @@ impl Default for Config {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)),
             log_level: Level::INFO,
             storage_path: PathBuf::from("storage/data"),
+            storage_driver: StorageDriver::default(),
             cache_path: PathBuf::from("storage/cache"),
             session_lifetime: Duration::from_hours(2),
             session_cookie: false,
@@ -153,6 +179,7 @@ impl Config {
             address: SocketAddr::from((host, port)),
             log_level: read(variables, "LOG_LEVEL")?.unwrap_or(defaults.log_level),
             storage_path: read(variables, "STORAGE_PATH")?.unwrap_or(defaults.storage_path),
+            storage_driver: read(variables, "STORAGE_DRIVER")?.unwrap_or_default(),
             cache_path: read(variables, "CACHE_PATH")?.unwrap_or(defaults.cache_path),
             session_lifetime: read(variables, "SESSION_LIFETIME")?.map_or(defaults.session_lifetime, seconds),
             session_cookie: read(variables, "SESSION_COOKIE")?.unwrap_or(false),

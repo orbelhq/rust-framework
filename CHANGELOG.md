@@ -35,7 +35,10 @@ All notable changes to this project are documented in this file. The format foll
   route does.
 - `Router::mcp` makes a route a tool of `POST /mcp`, for AI agents: the Model Context Protocol 2026-07-28, and the
   clients of the versions from 2025-03-26.
-- Feature `sqlx`: an error of the database answers `500`, or `503` with `Retry-After` when no connection is free.
+- `STORAGE_DRIVER=database` keeps the tables in the SQLite, PostgreSQL or MySQL of `DATABASE_URL`, with the same code as
+  the JSON files. `Database` is the pool of sqlx for your own queries, and applies your migrations. A change that a
+  constraint refuses answers `409`, any other error of the database `500`, or `503` with `Retry-After` when no
+  connection is free.
   `DATABASE_URL` is a `Secret`, which no log shows; `Paging` gives the `LIMIT` and `OFFSET` of a query.
 - `orbel::testing::Client`, requests without a server.
 - Workspace with the crate `orbel`, the checker `orbel-check` and `cargo xtask`.

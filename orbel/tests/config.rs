@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 use std::{env, fs, io, process};
 
-use orbel::{Config, ConfigError, Secret};
+use orbel::{Config, ConfigError, Secret, StorageDriver};
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -65,6 +65,15 @@ fn reads_the_settings_of_the_sessions() -> Test {
     let read = config(&[("SESSION_LIFETIME", "60"), ("SESSION_COOKIE", "true")])?;
 
     assert_eq!((read.session_lifetime, read.session_cookie), (Duration::from_mins(1), true));
+    Ok(())
+}
+
+#[test]
+fn reads_where_the_tables_are() -> Test {
+    assert_eq!(config(&[])?.storage_driver, StorageDriver::Json);
+    assert_eq!(config(&[("STORAGE_DRIVER", "json")])?.storage_driver, StorageDriver::Json);
+    assert_eq!(config(&[("STORAGE_DRIVER", "database")])?.storage_driver, StorageDriver::Database);
+    assert!(config(&[("STORAGE_DRIVER", "redis")]).is_err());
     Ok(())
 }
 
