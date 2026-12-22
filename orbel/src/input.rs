@@ -3,7 +3,7 @@
 
 mod contract;
 mod form;
-mod nul;
+mod nul_character;
 mod optional;
 mod patch;
 mod query;

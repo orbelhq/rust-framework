@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use super::form::{Sent, with_files};
 use super::optional::refuse_null;
-use super::{nul, query, refusal};
+use super::{nul_character, query, refusal};
 use crate::reply::Result;
 use crate::upload::Upload;
 
@@ -104,7 +104,7 @@ impl Contract {
             return Err(refusal::of_schema(&self.schema, &errors));
         }
 
-        nul::place(sent).map_or(Ok(()), |place| Err(refusal::of_nul(&place)))
+        nul_character::place(sent).map_or(Ok(()), |place| Err(refusal::of_nul(&place)))
     }
 }
 
