@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.0-alpha.1] - 2026-12-22
+
 ### Added
 
 - `App`, `Router` and `Api` on Axum: versions by path or `Accept-Version`, nested routers with their own state and layers,
