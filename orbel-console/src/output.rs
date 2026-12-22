@@ -70,8 +70,11 @@ impl Outcome {
         Self { code: 1, output: String::new(), errors: message + "\n" }
     }
 
+    /// A command that has nothing to say prints no line.
     fn printed(code: u8, output: String) -> Self {
-        Self { code, output: output + "\n", errors: String::new() }
+        let output = if output.is_empty() { output } else { output + "\n" };
+
+        Self { code, output, errors: String::new() }
     }
 
     /// What clap says of a line that it cannot read, or the help that the line asks for.

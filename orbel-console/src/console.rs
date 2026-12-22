@@ -10,9 +10,9 @@ use orbel::{Api, Cache, Config, ConfigError};
 use serde_json::json;
 use sqlx::migrate::Migrator;
 
-use crate::command::{CacheChange, Code, Command, Inspect, Line, Make, Stored};
+use crate::command::{Ai, CacheChange, Code, Command, Inspect, Line, Make, Stored};
 use crate::output::{Failure, Outcome, Output};
-use crate::{api, inspect, migration, resource, version};
+use crate::{ai, api, inspect, mcp, migration, resource, version};
 
 /// What the project does with its settings.
 type Task<T> = Box<dyn Fn(Config) -> BoxFuture<'static, Result<T, Failure>> + Send + Sync>;
@@ -114,6 +114,7 @@ impl Console {
         let api = (self.api)(config).await?;
 
         match question {
+            Inspect::Mcp => mcp::serve(api.openapi().clone()).await,
             Inspect::Routes => Ok(inspect::routes(api.openapi())),
             Inspect::Openapi { output } => inspect::document(api.openapi(), output.as_deref()),
         }
@@ -137,6 +138,7 @@ impl Console {
 
 fn write(code: Code) -> Result<Output, Failure> {
     match code {
+        Code::Ai(Ai::Install { folder }) => ai::install(&folder),
         Code::Make(code) => make(code),
         Code::Version { folder, change } => version::change(&folder, change),
     }

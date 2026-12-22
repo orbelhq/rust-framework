@@ -40,6 +40,9 @@ pub(crate) enum Code {
         #[command(subcommand)]
         change: VersionChange,
     },
+    /// Help the AI agents of the project.
+    #[command(subcommand)]
+    Ai(Ai),
     /// Write the code of the project.
     #[command(subcommand)]
     Make(Make),
@@ -50,6 +53,8 @@ pub(crate) enum Code {
 pub(crate) enum Inspect {
     /// List the routes.
     Routes,
+    /// Serve `routes` and `openapi` to the AI agents of the project, by the Model Context Protocol on stdio.
+    Mcp,
     /// Print the `OpenAPI` document of the routes.
     Openapi {
         /// Write the document to this file instead.
@@ -111,6 +116,16 @@ pub(crate) enum Make {
         /// The document, in JSON.
         #[arg(default_value = "openapi.json")]
         document: PathBuf,
+        /// The folder of the project.
+        #[arg(long, default_value = ".")]
+        folder: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Ai {
+    /// Copy the skills of `.ai/skills` where the agents read them, `.claude/skills` and `.agents/skills`.
+    Install {
         /// The folder of the project.
         #[arg(long, default_value = ".")]
         folder: PathBuf,
