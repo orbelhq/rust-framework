@@ -53,6 +53,10 @@
             "integration_id": 15368
           },
           {
+            "context": "Parity / Check",
+            "integration_id": 15368
+          },
+          {
             "context": "Single commit",
             "integration_id": 15368
           }
