@@ -19,6 +19,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 use tracing::Span;
 
+use crate::gzip::{compression, tagged};
 use crate::problem::Problem;
 use crate::version::has_version;
 
@@ -41,6 +42,8 @@ pub(crate) fn finished(routes: axum::Router) -> ApiService {
         .layer(fixed(CONTENT_SECURITY_POLICY, "default-src 'none'; frame-ancestors 'none'"))
         .layer(fixed(REFERRER_POLICY, "no-referrer"))
         .layer(from_fn(finish))
+        .map_response(tagged)
+        .layer(compression())
         .map_response(without_false_length)
         .service(routes);
 

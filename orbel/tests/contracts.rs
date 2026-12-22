@@ -70,7 +70,7 @@ fn refuses_an_input_whose_schema_is_not_valid() {
     let message = refused.err().map(|error| error.to_string()).unwrap_or_default();
 
     assert!(
-        message.starts_with("the handler of `POST /broken` reads an input whose JSON Schema is not valid: "),
+        message.starts_with("the route `POST /broken` reads an input whose JSON Schema is not valid: "),
         "{message}"
     );
 }

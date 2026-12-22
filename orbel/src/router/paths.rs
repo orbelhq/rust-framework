@@ -19,6 +19,8 @@ pub enum RouteError {
     /// The JSON Schema of an input is not valid, for example because of the pattern of a field: the route, then the
     /// reason.
     Input(String, String),
+    /// The version has no route, or stops answering before it is deprecated.
+    Deprecation(u32),
 }
 
 /// The paths of the routes, matched as Axum does: by the same crate.
@@ -79,26 +81,28 @@ fn is_segment(text: &str) -> bool {
 impl fmt::Display for RouteError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MalformedPath(route) => write!(formatter, "the path of the route `{route}` is malformed"),
-            Self::Duplicate(route) => write!(
+            Self::Input(route, reason) => {
+                write!(formatter, "the route `{route}` reads an input whose JSON Schema is not valid: {reason}")
+            }
+            Self::Deprecation(version) => write!(
                 formatter,
-                "the route `{route}` answers the same paths, or has the same tool name, as another one"
+                "version {version} has no route to deprecate, or stops answering before it is deprecated"
             ),
-            Self::Parameters(route) | Self::Input(route, _) => {
-                write!(formatter, "the handler of `{route}` {}", self.fault())
+            Self::MalformedPath(route) | Self::Duplicate(route) | Self::Parameters(route) => {
+                write!(formatter, "the route `{route}` {}", self.fault())
             }
         }
     }
 }
 
 impl RouteError {
-    /// What is wrong with the handler of the route.
-    fn fault(&self) -> String {
-        if let Self::Input(_, reason) = self {
-            return format!("reads an input whose JSON Schema is not valid: {reason}");
+    /// What is wrong with the path of a route.
+    const fn fault(&self) -> &'static str {
+        match self {
+            Self::MalformedPath(_) => "has a malformed path",
+            Self::Duplicate(_) => "answers the same paths, or has the same tool name, as another one",
+            _ => "has a handler that does not take each parameter of the path in its `Path`",
         }
-
-        String::from("does not take each parameter of the path in its `Path`")
     }
 }
 

@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use crate::gzip::gzip_tag;
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
 use crate::reply::{Result, enveloped};
@@ -42,13 +43,13 @@ impl Precondition {
     ///
     /// A `412` when `If-Match` names another version, or `If-None-Match` this one.
     pub fn check<T: Serialize>(&self, current: &T) -> Result<()> {
-        let tag = entity_tag(&enveloped(current)?);
+        let tags = representations(entity_tag(&enveloped(current)?));
 
-        if self.if_match.as_deref().is_some_and(|header| !names(header, &tag, Comparison::Strong)) {
+        if self.if_match.as_deref().is_some_and(|header| named(header, &tags, Comparison::Strong).is_none()) {
             return Err(failed("If-Match does not name the current version: read the resource again."));
         }
 
-        if self.if_none_match.as_deref().is_some_and(|header| names(header, &tag, Comparison::Weak)) {
+        if self.if_none_match.as_deref().is_some_and(|header| named(header, &tags, Comparison::Weak).is_some()) {
             return Err(failed("If-None-Match names the current version: the resource was not changed."));
         }
 
@@ -92,13 +93,14 @@ pub(crate) async fn answer(request: Request, next: Next) -> Result<Response> {
 async fn tagged(response: Response, length: usize, known: Option<&str>) -> Result<Response> {
     let (mut head, body) = response.into_parts();
     let content = to_bytes(body, length).await.map_err(Problem::internal)?;
-    let tag = entity_tag(&content);
+    let tags = representations(entity_tag(&content));
 
-    if known.is_some_and(|header| names(header, &tag, Comparison::Weak)) {
+    if let Some(tag) = known.and_then(|header| named(header, &tags, Comparison::Weak)) {
         head.headers.remove(CONTENT_TYPE);
         return Ok((StatusCode::NOT_MODIFIED, [(ETAG, tag)], head.headers).into_response());
     }
 
+    let [tag, _] = tags;
     Ok(([(ETAG, tag)], Response::from_parts(head, Body::from(content))).into_response())
 }
 
@@ -119,9 +121,18 @@ impl Comparison {
     }
 }
 
-/// Tells whether a list of tags names `tag`, or is `*`.
-fn names(header: &str, tag: &str, comparison: Comparison) -> bool {
-    header.split(',').map(|listed| comparison.opaque(listed.trim())).any(|listed| ["*", tag].contains(&listed))
+/// The tag of a body, and that of its gzip: the same state in two representations, so a client may name either.
+fn representations(tag: String) -> [String; 2] {
+    let zipped = gzip_tag(&tag);
+
+    [tag, zipped]
+}
+
+/// The first of the tags that a header names. `*` names any.
+fn named<'tag>(header: &str, tags: &'tag [String], comparison: Comparison) -> Option<&'tag String> {
+    let listed: Vec<&str> = header.split(',').map(|listed| comparison.opaque(listed.trim())).collect();
+
+    tags.iter().find(|tag| listed.contains(&"*") || listed.contains(&tag.as_str()))
 }
 
 /// Every line of a header that holds a list, as one list. A byte that is no text stays in it, and matches no tag.

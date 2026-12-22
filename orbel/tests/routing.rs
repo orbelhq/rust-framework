@@ -201,9 +201,12 @@ fn says_what_is_wrong_with_a_route() {
         [RouteError::MalformedPath(route()), RouteError::Duplicate(route()), RouteError::Parameters(route())]
             .map(|error| error.to_string());
 
-    assert_eq!(messages[0], "the path of the route `GET /users` is malformed");
+    assert_eq!(messages[0], "the route `GET /users` has a malformed path");
     assert_eq!(messages[1], "the route `GET /users` answers the same paths, or has the same tool name, as another one");
-    assert_eq!(messages[2], "the handler of `GET /users` does not take each parameter of the path in its `Path`");
+    assert_eq!(
+        messages[2],
+        "the route `GET /users` has a handler that does not take each parameter of the path in its `Path`"
+    );
 }
 
 #[test]
