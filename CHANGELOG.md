@@ -55,5 +55,7 @@ All notable changes to this project are documented in this file. The format foll
 - Strict rules: cyclomatic complexity 3, 8 statements, 20 lines, nesting 1, 2 constructor parameters, no vague
   name, no lint suppression, private modules below the crate root, application layer without HTTP, pinned
   configuration.
+- The workflow "Release", which publishes `orbel`, `orbel-check` and `orbel-console` on crates.io from a GitHub release,
+  without a stored token.
 - `cargo xtask check`: rustfmt, strict rules, clippy, rustdoc, tests with 100 % line coverage, doctests and
   cargo audit; the same command in the git hooks and in CI.

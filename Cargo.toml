@@ -12,8 +12,9 @@ readme = "README.md"
 authors = ["Orbel contributors"]
 
 [workspace.dependencies]
-orbel = { path = "orbel" }
-orbel-check = { path = "orbel-check" }
+# crates.io reads the version, this repository the path: change it with that of the workspace.
+orbel = { version = "0.1.0", path = "orbel" }
+orbel-check = { version = "0.1.0", path = "orbel-check" }
 axum = { version = "0.8.9", default-features = false, features = ["json", "multipart", "tokio"] }
 axum-server = { version = "0.9.2", default-features = false }
 base64 = "0.22.1"

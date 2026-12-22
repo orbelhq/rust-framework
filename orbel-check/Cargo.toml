@@ -1,7 +1,8 @@
 [package]
 name = "orbel-check"
 description = "The strict rules and the verification tasks of the Orbel repositories"
-publish = false
+keywords = ["complexity", "lint", "style"]
+categories = ["development-tools::testing"]
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
