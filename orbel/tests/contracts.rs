@@ -7,7 +7,7 @@ use orbel::testing::Client;
 use orbel::{App, Config, Json, Resource, RouteError, Router, StatusCode, axum};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
 type Test = Result<(), Box<dyn Error>>;
@@ -61,6 +61,15 @@ async fn checks_an_input_as_a_whole() -> Test {
     assert_eq!(reversed.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(reversed.at("/detail")?, "The request is invalid: the end comes before the start.");
     assert_eq!(unknown.at("/errors")?, json!({ "days": ["The days field is unknown."] }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn reports_100_errors_at_most() -> Test {
+    let unknown: Map<String, Value> = (0..500).map(|index| (index.to_string(), json!(1))).collect();
+    let refused = client()?.post("/period", &unknown).await?;
+
+    assert_eq!(refused.at("/errors")?.as_object().map(Map::len), Some(100));
     Ok(())
 }
 

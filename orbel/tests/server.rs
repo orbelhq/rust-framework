@@ -3,10 +3,11 @@
 use std::error::Error;
 use std::io;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::process::{self, Command};
 use std::time::Duration;
 
-use orbel::{App, Config, Json, NoContent, Resource, Result, Router, State};
+use orbel::{App, Config, Json, NoContent, Resource, Result, Router, Sessions, State};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -144,14 +145,24 @@ async fn refuses_a_body_cut_short() -> Test {
     Ok(())
 }
 
-/// Runs the API in this process, then sends the signal to it.
+/// The settings of an API that has an expired session in the folder.
+async fn with_expired_session(folder: &Path) -> std::result::Result<Config, Box<dyn Error>> {
+    let (address, session_lifetime) = ("127.0.0.1:0".parse()?, Duration::ZERO);
+    let config = Config { address, session_path: folder.into(), session_lifetime, ..Config::default() };
+    Sessions::new(&config).start("1", "expired").await?;
+
+    Ok(config)
+}
+
+/// Runs the API in this process, then sends the signal to it. Meanwhile, the API removes the expired session.
 async fn run_until(signal: &str) -> Test {
-    let config = Config { address: "127.0.0.1:0".parse()?, ..Config::default() };
+    let folder = tempfile::tempdir()?;
+    let config = with_expired_session(folder.path()).await?;
     let served = tokio::spawn(app(config, Duration::ZERO).build()?.run());
     sleep(Duration::from_millis(200)).await;
     let sent = Command::new("kill").args([signal, &process::id().to_string()]).status()?;
 
-    assert!(sent.success());
+    assert_eq!((sent.success(), folder.path().read_dir()?.count()), (true, 0));
     Ok(served.await??)
 }
 

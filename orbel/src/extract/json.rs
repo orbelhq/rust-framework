@@ -17,7 +17,8 @@ use crate::reply::Result;
 /// `schemars::JsonSchema`: the last argument of a handler, as Axum asks of what reads the body.
 ///
 /// An unreadable body answers `400`, one that is not JSON `415`, one over 1 MB `413`, one that takes more than 30
-/// seconds `408`, and a wrong field `422` with every error. A request without a body is an empty object. The layer
+/// seconds `408`, and a wrong field `422` with every error, up to 100. A text with a NUL character is
+/// wrong too. A request without a body is an empty object. The layer
 /// [`DefaultBodyLimit`](axum::extract::DefaultBodyLimit) of Axum gives a route another limit than 1 MB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Json<T>(pub T);

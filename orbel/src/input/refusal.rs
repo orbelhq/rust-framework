@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 use super::entries;
 use crate::problem::Problem;
 
+/// The most errors that an answer reports, so that a body of wrong fields cannot make a far larger answer.
+pub(super) const MAX_ERRORS: usize = 100;
+
 /// What the value of a field must be, for each keyword of JSON Schema. `{}` is the value of the keyword,
 /// and `{kind}` the phrase of [`KINDS`] for it.
 const DEMANDS: [(&str, &str); 19] = [
@@ -52,7 +55,9 @@ const KINDS: [(&str, &str); 11] = [
 pub(super) fn of_schema(schema: &Value, errors: &[ValidationError<'_>]) -> Problem {
     let mut messages: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
-    for (name, message) in errors.iter().flat_map(precise).flat_map(|error| sentences(schema, error)) {
+    let sentences = errors.iter().flat_map(precise).flat_map(|error| sentences(schema, error));
+
+    for (name, message) in sentences.take(MAX_ERRORS) {
         messages.entry(name).or_default().push(message);
     }
 
@@ -69,6 +74,14 @@ pub(super) fn of_type(error: &serde_path_to_error::Error<serde_json::Error>) -> 
     }
 
     let message = format!("The {name} field is invalid: {reason}.");
+    invalid(json!({ name: [message] }))
+}
+
+/// The 422 of a text that holds a NUL character, at this place.
+pub(super) fn of_nul(place: &str) -> Problem {
+    let name = field(place);
+    let message = format!("The {name} field must not contain the NUL character.");
+
     invalid(json!({ name: [message] }))
 }
 

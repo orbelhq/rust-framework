@@ -9,7 +9,9 @@ use orbel::axum::extract::{ConnectInfo, Request, State};
 use orbel::axum::middleware::{Next, from_fn, from_fn_with_state};
 use orbel::axum::response::Response;
 use orbel::testing::{Answer, Client};
-use orbel::{Api, App, ClientIp, Config, HeaderValue, Problem, Resource, Router, StatusCode, Throttle, cors};
+use orbel::{
+    Api, App, ClientIp, Config, HeaderValue, NoContent, Problem, Resource, Router, StatusCode, Throttle, cors,
+};
 use tower::ServiceExt;
 use tower_http::cors::{Any, CorsLayer};
 
@@ -94,6 +96,32 @@ async fn limits_the_requests_of_a_client() -> Test {
     assert_eq!((first.status(), second.status()), (StatusCode::OK, StatusCode::TOO_MANY_REQUESTS));
     assert_eq!(second.header("retry-after"), second.header("ratelimit-reset"));
     assert_eq!(second.header("ratelimit-remaining"), Some("0"));
+    Ok(())
+}
+
+fn limits(answer: &Answer) -> Vec<Option<String>> {
+    ["ratelimit-limit", "ratelimit-remaining"].map(|name| answer.header(name).map(str::to_owned)).to_vec()
+}
+
+/// The limit that two answers show, of an API that lets `outer` requests in, and `inner` ones to its route.
+async fn shown(outer: u32, inner: u32) -> Result<[Vec<Option<String>>; 2], Box<dyn Error>> {
+    let window = Duration::from_hours(1_000_000);
+    let routes = Router::new().get("/", async || NoContent).layer(Throttle::new(inner, window));
+    let client = Client::new(app().routes(routes).layer(Throttle::new(outer, window)).build()?);
+
+    let first = client.get("/").await?;
+    let second = client.get("/").await?;
+
+    Ok([limits(&first), limits(&second)])
+}
+
+#[tokio::test]
+async fn shows_the_limit_that_the_client_reaches_first() -> Test {
+    let texts = |limit: &str, remaining: &str| vec![Some(limit.to_owned()), Some(remaining.to_owned())];
+
+    assert_eq!(shown(9, 1).await?, [texts("1", "0"), texts("1", "0")]);
+    assert_eq!(shown(1, 9).await?, [texts("1", "0"), texts("1", "0")]);
+    assert_eq!(shown(9, 3).await?, [texts("3", "2"), texts("3", "1")]);
     Ok(())
 }
 

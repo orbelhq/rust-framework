@@ -28,7 +28,7 @@ fn credentials(sessions: &Sessions, session: &Session<String>) -> WithCookie<Res
 }
 
 async fn sign_in(State(sessions): State<Sessions>) -> Result<WithCookie<Resource<Value>>> {
-    let session = sessions.start(String::from("Ada")).await?;
+    let session = sessions.start("1", String::from("Ada")).await?;
 
     Ok(credentials(&sessions, &session))
 }
@@ -54,9 +54,9 @@ async fn sign_out(State(sessions): State<Sessions>, session: Session<String>) ->
     Ok(([(SET_COOKIE, sessions.expired_cookie())], NoContent))
 }
 
-/// The client of an API that keeps its sessions at `cache_path`.
-fn client(cache_path: &Path, session_cookie: bool) -> std::result::Result<Client, RouteError> {
-    let config = Config { cache_path: cache_path.into(), session_cookie, ..Config::default() };
+/// The client of an API that keeps its sessions at `session_path`.
+fn client(session_path: &Path, session_cookie: bool) -> std::result::Result<Client, RouteError> {
+    let config = Config { session_path: session_path.into(), session_cookie, ..Config::default() };
     let routes = Router::new()
         .post("/sessions", sign_in)
         .put("/sessions", rotate)
@@ -257,7 +257,7 @@ async fn shows_a_private_tool_to_a_signed_in_agent_only() -> Test {
 }
 
 #[tokio::test]
-async fn answers_500_when_the_cache_fails() -> Test {
+async fn answers_500_when_the_sessions_cannot_be_kept() -> Test {
     let file = tempfile::NamedTempFile::new()?;
     let client = client(file.path(), false)?;
     let signed = with_authorization(&client, "Bearer token")?;
@@ -268,7 +268,7 @@ async fn answers_500_when_the_cache_fails() -> Test {
     Ok(())
 }
 
-/// Puts a folder in place of the only file of the cache, so that it cannot be removed.
+/// Puts a folder in place of the only file of the sessions, so that it cannot be removed.
 fn lock(folder: &Path) -> io::Result<()> {
     let entry = folder.read_dir()?.next().ok_or(io::ErrorKind::NotFound)??.path();
     fs::remove_file(&entry)?;
@@ -279,8 +279,8 @@ fn lock(folder: &Path) -> io::Result<()> {
 #[tokio::test]
 async fn leaves_no_new_session_behind_when_the_old_one_cannot_end() -> Test {
     let folder = tempfile::tempdir()?;
-    let sessions = Sessions::new(&Config { cache_path: folder.path().into(), ..Config::default() });
-    let session = sessions.start(String::from("Ada")).await?;
+    let sessions = Sessions::new(&Config { session_path: folder.path().into(), ..Config::default() });
+    let session = sessions.start("1", String::from("Ada")).await?;
     lock(folder.path())?;
 
     assert!(sessions.rotate(session).await.is_err());
@@ -291,8 +291,8 @@ async fn leaves_no_new_session_behind_when_the_old_one_cannot_end() -> Test {
 #[tokio::test]
 async fn hides_the_token_in_a_log() -> Test {
     let folder = tempfile::tempdir()?;
-    let sessions = Sessions::new(&Config { cache_path: folder.path().into(), ..Config::default() });
-    let session = sessions.start(7).await?;
+    let sessions = Sessions::new(&Config { session_path: folder.path().into(), ..Config::default() });
+    let session = sessions.start("1", 7).await?;
 
     assert_eq!(format!("{session:?}"), "Session { values: 7, .. }");
     Ok(())

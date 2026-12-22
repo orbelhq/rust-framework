@@ -1,8 +1,9 @@
-//! The sessions of the clients: a token that only the client knows, and the values kept for it in the cache.
+//! The sessions of the clients: a token that only the client knows, and the values kept for it.
 
 mod cached;
 mod claim;
 mod guard;
+mod owner;
 mod store;
 
 use std::fmt;
@@ -19,6 +20,8 @@ use crate::openapi::Describe;
 use crate::problem::Problem;
 use crate::reply::Result;
 use crate::token::hexadecimal;
+
+use owner::Owner;
 
 pub(crate) use guard::{SessionGuard, require};
 pub use store::Sessions;
@@ -46,6 +49,7 @@ pub use store::Sessions;
 #[derive(Clone)]
 pub struct Session<T> {
     token: String,
+    owner: Owner,
     /// What the API knows of the client.
     pub values: T,
 }
@@ -74,10 +78,10 @@ impl<T: DeserializeOwned, S: Sync> FromRequestParts<S> for Session<T> {
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
         let found = parts.extensions.get::<Session<Value>>().cloned();
-        let Session { token, values } = found
+        let Session { token, owner, values } = found
             .ok_or_else(|| Problem::internal("a route whose handler takes a `Session` needs `.require_session()`"))?;
 
-        Ok(Self { token, values: serde_json::from_value(values).map_err(Problem::internal)? })
+        Ok(Self { token, owner, values: serde_json::from_value(values).map_err(Problem::internal)? })
     }
 }
 
@@ -91,11 +95,12 @@ impl<T: fmt::Debug> fmt::Debug for Session<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::Session;
+    use super::{Owner, Session};
 
     #[test]
     fn has_the_csrf_token_of_every_orbel_framework() {
-        let session = Session { token: "0123456789abcdef".repeat(4), values: () };
+        let owner = Owner { account: String::from("1"), mark: None };
+        let session = Session { token: "0123456789abcdef".repeat(4), owner, values: () };
 
         assert_eq!(session.csrf_token(), "e75c9ea4e99b13623945756792bbd6326b72a89760d2a9868f6175e820cd2eff");
     }

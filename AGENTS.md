@@ -122,7 +122,7 @@ says where each one keeps each concept.
 | `file.rs` | The files that the cache, the tables and the uploads write, each replaced whole |
 | `upload.rs` | `Upload` and `Image`, the files of a form; `Uploads`, the folder that keeps them |
 | `cache.rs` | `Cache`: one file for each key, written apart then renamed |
-| `session.rs`, `token.rs` | `Sessions` in the cache or in a `SessionStore` of tower-sessions that several servers share, `Session<T>` as an argument of a handler, the guard of `Router::require_session`; the application keeps its own users and passwords |
+| `session.rs`, `token.rs` | `Sessions` in files of their own or in a `SessionStore` of tower-sessions that several servers share, `Session<T>` as an argument of a handler, the guard of `Router::require_session`; the application keeps its own users and passwords |
 | `database.rs` | `Database`: the pool of sqlx that `DATABASE_URL` names, its migrations, and the answer to its errors |
 | `testing.rs` | `Client`: requests without a server |
 
@@ -144,7 +144,8 @@ the router of Axum, the layers of the route, its extractors in order, the handle
 - What an extractor reads or an answer holds, its `describe` says in the OpenAPI document: change both together.
 - An input derives `Deserialize` and `JsonSchema`, never a trait of Orbel. Its rules are attributes of `schemars`, so that
   the check and the OpenAPI document cannot differ; a rule that JSON Schema cannot write is a type that checks itself, with
-  `#[serde(try_from = "...")]`.
+  `#[serde(try_from = "...")]`. One rule holds for every text and is in no schema: no NUL character, which `PostgreSQL`
+  cannot keep.
 - A line that only an integration test runs in part, and a unit test in part, counts as missed: cover the whole function
   in one of them.
 
