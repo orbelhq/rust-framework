@@ -5,13 +5,17 @@ use std::io;
 
 use orbel::axum::body::{Body, Bytes, HttpBody};
 use orbel::axum::extract::{DefaultBodyLimit, Request};
-use orbel::axum::response::Response;
+use orbel::axum::response::{IntoResponse, Response};
+use orbel::header::ETAG;
 use orbel::testing::Client;
-use orbel::{App, ClientIp, Config, HeaderMap, Json, Path, Resource, RouteError, Router, State, StatusCode};
+use orbel::{
+    App, ClientIp, Config, HeaderMap, HeaderName, Json, Method, Path, Resource, RouteError, Router, State, StatusCode,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tower::ServiceExt;
+use tower_http::services::ServeFile;
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -59,12 +63,28 @@ async fn client_ip(ClientIp(client): ClientIp) -> Resource<String> {
     Resource(client.to_string())
 }
 
+/// A file, which `tower-http` sends with its own tag.
+async fn file(request: Request) -> Response {
+    ServeFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).oneshot(request).await.into_response()
+}
+
+/// An answer with a tag of its own, which is weak.
+async fn weakly_tagged() -> Response {
+    ([(ETAG, "W/\"1\"")], "text").into_response()
+}
+
+/// An answer that is empty for a `HEAD` only.
+async fn empty_for_head(request: Request) -> Response {
+    if request.method() == Method::HEAD { "" } else { "text" }.into_response()
+}
+
 fn client() -> Result<Client, RouteError> {
     let four = Router::new().post("/words/{id}", write).with_state("state");
     let short = Router::new().post("/short", word).layer(DefaultBodyLimit::max(20));
     let bodies = Router::new().post("/length", length).get("/client", client_ip).get("/stream", stream).merge(short);
+    let files = Router::new().get("/file", file).get("/text", empty_for_head).get("/weak", weakly_tagged);
 
-    App::new(Config::default()).routes(four.merge(bodies)).build().map(Client::new)
+    App::new(Config::default()).routes(four.merge(bodies).merge(files)).build().map(Client::new)
 }
 
 #[tokio::test]
@@ -113,5 +133,44 @@ async fn sends_a_stream_without_an_etag() -> Test {
     let streamed = client()?.get("/stream").await?;
 
     assert_eq!((streamed.body(), streamed.header("etag")), (&b"ab"[..], None));
+    Ok(())
+}
+
+fn head(path: &str) -> Result<Request<Bytes>, Box<dyn Error>> {
+    Ok(Request::head(path).body(Bytes::new())?)
+}
+
+/// What a client that has this version receives: the status and the tag.
+async fn known(path: &str, tag: &str) -> Result<(StatusCode, Option<String>), Box<dyn Error>> {
+    let client = client()?.with_header(HeaderName::from_static("if-none-match"), tag.parse()?);
+    let answer = client.get(path).await?;
+
+    Ok((answer.status(), answer.header("etag").map(str::to_owned)))
+}
+
+#[tokio::test]
+async fn keeps_the_tag_of_a_file() -> Test {
+    let sent = client()?.get("/file").await?;
+    let tag = sent.header("etag").ok_or("no tag")?;
+    let zipped = format!("{}-gzip\"", tag.trim_end_matches('"'));
+
+    assert_eq!(client()?.send(head("/file")?).await?.header("etag"), Some(tag));
+    assert_eq!(known("/file", &zipped).await?, (StatusCode::NOT_MODIFIED, Some(zipped)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn compares_the_tag_of_a_handler() -> Test {
+    let weak = || Some(String::from("W/\"1\""));
+
+    assert_eq!(known("/weak", "\"1\"").await?, (StatusCode::NOT_MODIFIED, weak()));
+    assert_eq!(known("/weak", "\"2\"").await?, (StatusCode::OK, weak()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn gives_no_tag_to_the_empty_body_of_a_head() -> Test {
+    assert!(client()?.get("/text").await?.header("etag").is_some());
+    assert_eq!(client()?.send(head("/text")?).await?.header("etag"), None);
     Ok(())
 }

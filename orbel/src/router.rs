@@ -68,7 +68,7 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
         Self { routes: Vec::new() }
     }
 
-    /// Answers `GET path`, and `HEAD path` without the body. A `200` gets an `ETag`.
+    /// Answers `GET path`, and `HEAD path` without the body. A `200` gets an `ETag`, unless it has one.
     #[must_use]
     pub fn get<T: 'static, D, H: Handler<T, S> + DescribeHandler<D>>(self, path: &str, handler: H) -> Self {
         let service = routing::get(handler).route_layer(from_fn(conditional::answer));

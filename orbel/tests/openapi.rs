@@ -104,7 +104,7 @@ async fn show(Path(id): Path<u64>) -> Result<Resource<TicketResponse>> {
     Ok(Resource(ticket(id)))
 }
 
-async fn remove(Path(_): Path<u64>, _: Precondition) -> Result<NoContent> {
+async fn remove((Path(_), _): (Path<u64>, Precondition)) -> Result<NoContent> {
     Ok(NoContent)
 }
 

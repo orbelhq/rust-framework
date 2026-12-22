@@ -4,9 +4,9 @@ use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::{FromRequestParts, Request};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use http::StatusCode;
-use http::header::{CONTENT_TYPE, ETAG, HeaderMap, HeaderName, IF_MATCH, IF_NONE_MATCH};
+use http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, IF_MATCH, IF_NONE_MATCH};
 use http::request::Parts;
+use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -77,31 +77,65 @@ impl Describe for Precondition {
     }
 }
 
-/// Adds its `ETag` to the `200` of a read, or answers `304` without a body when the client has this version. A body
-/// that is not whole in memory, such as a stream, has none.
+/// Adds its `ETag` to the `200` of a read, or answers `304` without a body when the client has this version.
+///
+/// A handler that sets an `ETag` keeps it, such as that of a file that the disk gives. A body that is not whole in
+/// memory, such as a stream, has none.
 pub(crate) async fn answer(request: Request, next: Next) -> Result<Response> {
     let known = list(request.headers(), &IF_NONE_MATCH);
+    let is_head = request.method() == Method::HEAD;
     let response = next.run(request).await;
-    let whole = response.body().size_hint().exact().and_then(|length| usize::try_from(length).ok());
 
-    match whole.filter(|_| response.status() == StatusCode::OK) {
-        Some(length) => tagged(response, length, known.as_deref()).await,
+    if response.status() != StatusCode::OK {
+        return Ok(response);
+    }
+
+    let response = tagged(response, is_head).await?;
+
+    match known.and_then(|known| known_tag(&response, &known)) {
+        Some(tag) => Ok(not_modified(response, &tag)),
         None => Ok(response),
     }
 }
 
-async fn tagged(response: Response, length: usize, known: Option<&str>) -> Result<Response> {
-    let (mut head, body) = response.into_parts();
-    let content = to_bytes(body, length).await.map_err(Problem::internal)?;
-    let tags = representations(entity_tag(&content));
-
-    if let Some(tag) = known.and_then(|header| named(header, &tags, Comparison::Weak)) {
-        head.headers.remove(CONTENT_TYPE);
-        return Ok((StatusCode::NOT_MODIFIED, [(ETAG, tag)], head.headers).into_response());
+/// Gives a response the tag of its body, unless it has one.
+async fn tagged(response: Response, is_head: bool) -> Result<Response> {
+    if response.headers().contains_key(ETAG) {
+        return Ok(response);
     }
 
-    let [tag, _] = tags;
-    Ok(([(ETAG, tag)], Response::from_parts(head, Body::from(content))).into_response())
+    let Some(length) = whole(response.body(), is_head) else {
+        return Ok(response);
+    };
+
+    let (head, body) = response.into_parts();
+    let content = to_bytes(body, length).await.map_err(Problem::internal)?;
+    let tag = [(ETAG, entity_tag(&content))];
+
+    Ok((tag, Response::from_parts(head, Body::from(content))).into_response())
+}
+
+/// The length of a body that is whole in memory. The empty one of a `HEAD` is not: that of the `GET` may be another.
+fn whole(body: &Body, is_head: bool) -> Option<usize> {
+    let length = body.size_hint().exact().and_then(|length| usize::try_from(length).ok())?;
+
+    if is_head && length == 0 { None } else { Some(length) }
+}
+
+/// The tag of the response, when the header names it.
+fn known_tag(response: &Response, known: &str) -> Option<String> {
+    let tag = response.headers().get(ETAG)?.to_str().ok()?;
+    let tags = representations(tag.to_owned());
+
+    named(known, &tags, Comparison::Weak).cloned()
+}
+
+fn not_modified(response: Response, tag: &str) -> Response {
+    let mut headers = response.into_parts().0.headers;
+    headers.remove(CONTENT_TYPE);
+    headers.remove(CONTENT_LENGTH);
+
+    (StatusCode::NOT_MODIFIED, headers, [(ETAG, tag)], ()).into_response()
 }
 
 /// How two tags compare (RFC 9110 §8.8.3.2): a strong comparison never matches a weak tag.
@@ -132,7 +166,7 @@ fn representations(tag: String) -> [String; 2] {
 fn named<'tag>(header: &str, tags: &'tag [String], comparison: Comparison) -> Option<&'tag String> {
     let listed: Vec<&str> = header.split(',').map(|listed| comparison.opaque(listed.trim())).collect();
 
-    tags.iter().find(|tag| listed.contains(&"*") || listed.contains(&tag.as_str()))
+    tags.iter().find(|tag| listed.contains(&"*") || listed.contains(&comparison.opaque(tag)))
 }
 
 /// Every line of a header that holds a list, as one list. A byte that is no text stays in it, and matches no tag.

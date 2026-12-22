@@ -122,7 +122,7 @@ impl Storage {
         }
     }
 
-    /// The tables of this folder, which is created when it is missing.
+    /// The tables of this folder, which the first change or [`Self::ping`] creates.
     #[must_use]
     pub fn json(folder: impl Into<PathBuf>) -> Self {
         Self::Json(folder.into().into())
