@@ -3,7 +3,7 @@
 The single source of rules for every agent and every human. `CLAUDE.md`, `.github/copilot-instructions.md` and
 `.cursor/rules/project.mdc` only point here: never copy a rule into them.
 
-This is the core of the Orbel framework for Rust: the library crate `orbel`, its derive macros `orbel-macros` and the
+This is the core of the Orbel framework for Rust: the library crate `orbel` and the
 checker `orbel-check`.
 Application code never lives here: it lives in a project started from the skeleton `orbelhq/rust`, whose
 `cargo xtask check` runs the same `orbel-check`.
@@ -98,7 +98,7 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 | `server.rs` | `Api::run` and `Api::serve`: `axum-server` with the timeouts that `axum::serve` cannot set, and a graceful stop |
 | `router.rs`, `router/paths.rs`, `version.rs` | `Router<S>`: the routes of Axum with what describes them, the check of their paths, `Accept-Version` |
 | `handler.rs`, `extract.rs` | What describes a handler of Axum of up to four extractors; `Path`, `Query`, `Json`, `Paging`, `Target`, whose rejections are a `Problem` |
-| `input.rs` | `Input`, its types of fields (`Field`), their rules (`Rule`) and presence (`T`, `Option<T>`, `Patch<T>`) |
+| `input.rs` | The contract of an input: its JSON Schema, compiled at start, the text of a query string as JSON, the messages of the `422`; `Patch<T>` |
 | `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |
 | `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the layers of tower-http around every request: id, log, headers |
 | `middleware.rs` | `cors` on tower-http, `Throttle`, localhost only in debug |
@@ -118,8 +118,9 @@ the router of Axum, the layers of the route, its extractors in order, the handle
 
 - A mistake in the declaration of a route is a `RouteError` of `App::build`, at start, never an error of a request.
 - What an extractor reads or an answer holds, its `describe` says in the OpenAPI document: change both together.
-- A type of field that Orbel does not bring is an implementation of `Field`; `orbel-macros` only writes calls to the
-  public API of `orbel::input`, so that everything it derives can be written by hand.
+- An input derives `Deserialize` and `JsonSchema`, never a trait of Orbel. Its rules are attributes of `schemars`, so that
+  the check and the OpenAPI document cannot differ; a rule that JSON Schema cannot write is a type that checks itself, with
+  `#[serde(try_from = "...")]`.
 - A line that only an integration test runs in part, and a unit test in part, counts as missed: cover the whole function
   in one of them.
 

@@ -9,57 +9,55 @@ use orbel::axum::response::{IntoResponse, Response};
 use orbel::openapi::{Describe, Operation};
 use orbel::testing::Client;
 use orbel::{
-    Api, App, Choice, Config, Created, Input, Json, NoContent, Page, Paging, Patch, Path, Precondition, Query,
-    Resource, Result, Router, StatusCode, Target,
+    Api, App, Config, Created, Json, NoContent, Page, Paging, Patch, Path, Precondition, Query, Resource, Result,
+    Router, StatusCode, Target,
 };
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 type Test = std::result::Result<(), Box<dyn Error>>;
 
-#[derive(Debug, Choice)]
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 enum Sort {
     Name,
-    #[choice("-id")]
+    #[serde(rename = "-id")]
     NewestFirst,
 }
 
-#[derive(Debug, Input)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct ListTickets {
-    #[input(max = 80)]
+    #[schemars(length(max = 80))]
     name: Option<String>,
     sort: Sort,
 }
 
-#[derive(Debug, Input)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct WriteTicket {
-    #[input(email)]
+    #[schemars(email)]
     email: String,
-    #[input(url)]
+    #[serde(default)]
+    #[schemars(url)]
     site: Patch<String>,
-    #[input(min = 1, max = 9)]
+    #[schemars(range(min = 1, max = 9))]
     seats: Option<u32>,
-    #[input(name = "type", max = 3)]
-    kinds: Option<Vec<Kind>>,
-    rate: Option<f64>,
-    paid: Option<bool>,
-    row: Option<i32>,
-    number: Option<i64>,
-    weight: Option<u64>,
-    extra: Option<Value>,
+    #[serde(rename = "type", default)]
+    #[schemars(length(max = 3))]
+    kinds: Vec<Kind>,
+    /// The ticket that this one replaces.
+    replaces: Option<Box<Replaced>>,
 }
 
-/// A type of field that the application brings.
-#[derive(Debug)]
-struct Kind;
+/// A type with a schema of its own.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Kind(String);
 
-impl orbel::input::Field for Kind {
-    const EXPECTED: &'static str = "must be a kind of ticket";
-
-    fn from_text(_: &str) -> Option<Self> {
-        Some(Self)
-    }
+/// A type that contains itself.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Replaced {
+    id: u64,
+    replaces: Option<Box<Self>>,
 }
 
 /// The public JSON of a ticket.
@@ -95,10 +93,11 @@ async fn list(Query(query): Query<ListTickets>, paging: Paging, _: Shop) -> Resu
 }
 
 async fn create(target: Target, Json(input): Json<WriteTicket>) -> Result<Created<Value>> {
-    let numbers = (input.seats, input.rate, input.row, input.number, input.weight);
-    let read = format!("{:?}", (input.email, input.site, input.kinds, input.paid, input.extra, numbers));
+    let kinds: Vec<String> = input.kinds.into_iter().map(|Kind(kind)| kind).collect();
+    let replaced = input.replaces.map(|ticket| (ticket.id, ticket.replaces.is_some()));
+    let read = json!([input.email, input.site == Patch::Keep, input.seats, kinds, replaced]);
 
-    Ok(Created::new(target.member(1), read.into()))
+    Ok(Created::new(target.member(1), read))
 }
 
 async fn show(Path(id): Path<u64>) -> Result<Resource<TicketResponse>> {
@@ -141,30 +140,39 @@ fn names_the_api_and_its_operations() -> Test {
 #[test]
 fn describes_the_body() -> Test {
     let schema = "/paths/~1v1~1tickets/post/requestBody/content/application~1json/schema";
+    let kind = json!({ "type": "string", "description": "A type with a schema of its own." });
     let properties = json!({
-        "email": { "type": "string", "minLength": 1, "format": "email" },
-        "site": { "anyOf": [{ "type": "string", "minLength": 1, "format": "uri" }, { "type": "null" }] },
-        "seats": { "type": "integer", "format": "uint32", "minimum": 1, "maximum": 9 },
-        "type": {
-            "type": "array", "items": { "type": "string", "description": "must be a kind of ticket" }, "maxItems": 3
-        },
-        "rate": { "type": "number" },
-        "paid": { "type": "boolean" },
-        "row": { "type": "integer", "format": "int32" },
-        "number": { "type": "integer", "format": "int64" },
-        "weight": { "type": "integer", "format": "uint64", "minimum": 0 },
-        "extra": {}
+        "email": { "type": "string", "format": "email" },
+        "site": { "type": ["string", "null"], "format": "uri" },
+        "seats": { "type": ["integer", "null"], "format": "uint32", "minimum": 1, "maximum": 9 },
+        "type": { "type": "array", "items": kind, "maxItems": 3 },
     });
 
-    assert_eq!(part(schema)?, json!({ "type": "object", "properties": properties, "required": ["email"] }));
+    for (name, field) in properties.as_object().into_iter().flatten() {
+        assert_eq!(part(&format!("{schema}/properties/{name}"))?, *field);
+    }
+
+    assert_eq!(part(&format!("{schema}/required"))?, json!(["email"]));
     assert_eq!(part("/paths/~1v1~1tickets/post/requestBody/required")?, true);
+    Ok(())
+}
+
+#[test]
+fn describes_an_input_that_contains_itself() -> Test {
+    let again = json!({ "anyOf": [{ "$ref": "#/components/schemas/Replaced" }, { "type": "null" }] });
+
+    let body = part("/paths/~1v1~1tickets/post/requestBody/content/application~1json/schema")?;
+
+    assert_eq!(part("/components/schemas/Replaced/properties/replaces")?, again);
+    assert_eq!(body.pointer("/properties/replaces/description"), Some(&json!("The ticket that this one replaces.")));
+    assert_eq!(body.get("components"), None);
     Ok(())
 }
 
 #[test]
 fn describes_the_parameters() -> Test {
     let sort = json!({ "type": "string", "enum": ["name", "-id"] });
-    let name = json!({ "type": "string", "minLength": 1, "maxLength": 80 });
+    let name = json!({ "type": ["string", "null"], "maxLength": 80 });
     let size = json!({ "type": "integer", "minimum": 1, "maximum": 100, "default": 20 });
     let expected = json!([
         { "name": "name", "in": "query", "required": false, "schema": name },

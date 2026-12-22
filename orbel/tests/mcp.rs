@@ -8,8 +8,8 @@ use orbel::axum::middleware::{Next, from_fn};
 use orbel::axum::response::Response;
 use orbel::testing::{Answer, Client};
 use orbel::{
-    App, Config, Created, Input, Json, NoContent, Page, Paging, Path, Problem, Query, Resource, Result, Router,
-    StatusCode, Target,
+    App, Config, Created, Json, NoContent, Page, Paging, Path, Problem, Query, Resource, Result, Router, StatusCode,
+    Target,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -22,15 +22,23 @@ const CURRENT: &str = "2026-07-28";
 /// What the schema of a key says of it.
 const KEY: &str = "A key with a schema of its own, which the document keeps in its components.";
 
-#[derive(Debug, Input)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct ListNotes {
     tag: Option<Vec<String>>,
 }
 
-#[derive(Debug, Input)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct WriteNote {
-    #[input(max = 20)]
+    #[schemars(length(max = 20))]
     text: String,
+    #[serde(default)]
+    replies: Vec<Reply>,
+}
+
+/// An answer to a note, which has answers too.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Reply {
+    replies: Vec<Self>,
 }
 
 /// A key with a schema of its own, which the document keeps in its components.
@@ -42,7 +50,9 @@ async fn list(Query(query): Query<ListNotes>, paging: Paging) -> Result<Page<Str
 }
 
 async fn create(target: Target, Json(input): Json<WriteNote>) -> Result<Created<String>> {
-    Ok(Created::new(target.member(1), input.text))
+    let replies = input.replies.iter().map(|reply| reply.replies.len()).sum::<usize>();
+
+    Ok(Created::new(target.member(1), input.text.repeat(replies + 1)))
 }
 
 async fn show(Path(Key(key)): Path<Key>) -> Result<Resource<String>> {
@@ -157,9 +167,18 @@ async fn describes_the_arguments_of_a_body_and_a_query_string() -> Test {
     let list: Value = listed.at("/result/tools/0/inputSchema")?;
 
     assert_eq!(listed.at("/result/tools/1/inputSchema/required")?, json!(["text"]));
-    assert_eq!(list.pointer("/properties/tag/type"), Some(&json!("array")));
+    assert_eq!(list.pointer("/properties/tag/type"), Some(&json!(["array", "null"])));
     assert_eq!(list.pointer("/properties/per_page/maximum"), Some(&json!(100)));
     assert_eq!(list.get("required"), Some(&json!([])));
+    Ok(())
+}
+
+#[tokio::test]
+async fn gives_a_schema_that_refers_to_another_one_with_it() -> Test {
+    let listed = send("tools/list", json!({})).await?;
+
+    assert_eq!(listed.at("/result/tools/1/inputSchema/components/schemas/Reply/required")?, json!(["replies"]));
+    assert_eq!(listed.at("/result/tools/0/inputSchema/components")?, Value::Null);
     Ok(())
 }
 

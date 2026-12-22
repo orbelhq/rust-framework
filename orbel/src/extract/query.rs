@@ -3,29 +3,34 @@ use std::str::FromStr;
 use axum::extract::FromRequestParts;
 use http::StatusCode;
 use http::request::Parts;
+use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::input::{Fields, Input, Shape};
+use crate::input::Contracts;
 use crate::openapi::{Describe, Operation};
 use crate::page::Paging;
 use crate::problem::Problem;
 use crate::reply::Result;
 
-/// The validated query string. A wrong field answers `422` with every error.
+/// The validated query string, of a type that derives `serde::Deserialize` and
+/// `schemars::JsonSchema`. A wrong field answers `422` with every error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Query<T>(pub T);
 
-impl<T: Input, S: Sync> FromRequestParts<S> for Query<T> {
+impl<T: DeserializeOwned + JsonSchema + 'static, S: Sync> FromRequestParts<S> for Query<T> {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
-        Fields::from_query(parts.uri.query().unwrap_or_default()).read().map(Self)
+        let contract = Contracts::find::<T>(&parts.extensions)?;
+
+        contract.read_query(parts.uri.query().unwrap_or_default()).map(Self)
     }
 }
 
-impl<T: Input> Describe for Query<T> {
+impl<T: JsonSchema + 'static> Describe for Query<T> {
     fn describe(operation: &mut Operation<'_>) {
-        Shape::of::<T>().into_query().for_each(|parameter| operation.parameter(parameter));
+        operation.query::<T>();
         operation.refusal(StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

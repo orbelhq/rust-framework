@@ -12,8 +12,9 @@ All notable changes to this project are documented in this file. The format foll
   `404`, `405` with `Allow`, `HEAD`, `OPTIONS`, `GET /health`. A route that can never answer is a `RouteError` at start.
 - Handlers of Axum, of up to four extractors: `State`, `Path`, `Query`, `Json`, `Paging`, `Target`, `Precondition`,
   `ClientIp`, or your own, which implements `openapi::Describe` too.
-- `#[derive(Input)]` and `#[derive(Choice)]`: typed fields with the rules `email`, `url`, `min`, `max`, `Patch<T>` for a
-  field that a client may clear, and a `422` with every wrong field.
+- Inputs that serde reads, checked against the JSON Schema that `schemars` derives, by the crate `jsonschema`: a `422` with
+  every wrong field, by its name on the wire, and the same rules in the OpenAPI document. `Patch<T>` for a field that a
+  client may clear.
 - `Resource`, `Created`, `Page` (`Page::cut` cuts it out of a list in memory), `NoContent`, and errors as RFC 9457
   problem details with `Problem`.
 - `ETag`, `304` and `412`, a request id, safe default headers.

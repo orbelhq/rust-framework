@@ -7,11 +7,13 @@
 //!
 //! ```
 //! use orbel::testing::Client;
-//! use orbel::{App, Config, Created, Input, Json, Router, Target};
+//! use orbel::{App, Config, Created, Json, Router, Target};
+//! use schemars::JsonSchema;
+//! use serde::Deserialize;
 //!
-//! #[derive(Debug, Input)]
+//! #[derive(Debug, Deserialize, JsonSchema)]
 //! struct CreateGreeting {
-//!     #[input(max = 80)]
+//!     #[schemars(length(min = 1, max = 80))]
 //!     name: String,
 //! }
 //!
@@ -40,7 +42,7 @@ mod config;
 mod database;
 mod extract;
 mod handler;
-pub mod input;
+mod input;
 mod mcp;
 mod middleware;
 pub mod openapi;
@@ -66,9 +68,8 @@ pub use config::{Config, ConfigError, Secret};
 pub use extract::{Json, Path, Query, Target};
 pub use handler::DescribeHandler;
 pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
-pub use input::{Input, Patch};
+pub use input::Patch;
 pub use middleware::{Throttle, cors};
-pub use orbel_macros::{Choice, Input};
 pub use page::{Meta, Page, Paging};
 pub use problem::Problem;
 pub use reply::{Created, NoContent, Resource, Result};

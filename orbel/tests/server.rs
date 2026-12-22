@@ -6,7 +6,9 @@ use std::net::SocketAddr;
 use std::process::{self, Command};
 use std::time::Duration;
 
-use orbel::{App, Config, Input, Json, NoContent, Resource, Result, Router, State};
+use orbel::{App, Config, Json, NoContent, Resource, Result, Router, State};
+use schemars::JsonSchema;
+use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
@@ -18,7 +20,7 @@ type Test = std::result::Result<(), Box<dyn Error>>;
 /// The bytes that the headers of a request may take.
 const HEADERS_LIMIT: usize = 64 * 1024;
 
-#[derive(Debug, Input)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct Nothing {}
 
 async fn slow(State(pause): State<Duration>) -> Result<Resource<&'static str>> {

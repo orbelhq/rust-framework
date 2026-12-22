@@ -1,41 +1,61 @@
-//! The validated input of a request: each type of field says how it is read, and the rules what it accepts.
-//!
-//! `#[derive(Input)]` writes all of this for a struct; use this module to accept a type of your own as a field.
+//! The input of a request: serde reads it, and its JSON Schema, the one that the `OpenAPI` document shows, says which
+//! fields are wrong.
 
-mod field;
-mod fields;
-mod number;
-mod rule;
-mod shape;
-mod slot;
+mod contract;
+mod patch;
+mod query;
+mod refusal;
 
-pub use field::{Field, Measured, Schema, Textual, choices};
-pub use fields::{Fields, Sent};
-pub use rule::Rule;
-pub use shape::Shape;
-pub use slot::{Patch, Slot};
+use std::any::TypeId;
+use std::collections::HashMap;
+use std::slice;
+use std::sync::Arc;
 
-/// The input of an endpoint, read from the JSON body by [`Json`](crate::Json) or from the query string by
-/// [`Query`](crate::Query). Every wrong field is reported at once, in a `422`.
-///
-/// The type of a field says whether it must be sent: `T` is required, [`Option<T>`] may be missing, and
-/// [`Patch<T>`] also accepts `null`.
-///
-/// ```
-/// use orbel::Input;
-///
-/// #[derive(Debug, Input)]
-/// struct CreateUser {
-///     #[input(email, max = 254)]
-///     email: String,
-///     #[input(min = 13)]
-///     age: Option<u32>,
-/// }
-/// ```
-pub trait Input: Sized {
-    /// Takes each field; `None` when one is wrong, which `fields` remembers.
-    fn read(fields: &mut Fields) -> Option<Self>;
+use http::Extensions;
+use jsonschema::ValidationError;
+use schemars::JsonSchema;
+use serde_json::Value;
 
-    /// Describes each field for the `OpenAPI` document, with the names and the rules that [`read`](Self::read) uses.
-    fn describe(shape: &mut Shape);
+use crate::problem::Problem;
+use crate::reply::Result;
+pub(crate) use contract::Contract;
+pub use patch::Patch;
+
+/// The entries of a list, or the value alone: a keyword of JSON Schema such as `type` takes both.
+fn entries(value: &Value) -> &[Value] {
+    value.as_array().map_or_else(|| slice::from_ref(value), Vec::as_slice)
+}
+
+/// The contracts of the inputs of an API, compiled once at start. Each request carries them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Contracts(HashMap<TypeId, Arc<Contract>>);
+
+impl Contracts {
+    /// The contract of `T`, compiled when it is the first time.
+    ///
+    /// # Errors
+    ///
+    /// The schema of `T` is not a valid one, for example because of the pattern of a field.
+    pub(crate) fn declare<T: JsonSchema + 'static>(
+        &mut self,
+    ) -> std::result::Result<Arc<Contract>, ValidationError<'static>> {
+        let known = self.0.get(&TypeId::of::<T>()).cloned();
+        let contract = known.map_or_else(Contract::of::<T>, Ok)?;
+        self.0.insert(TypeId::of::<T>(), Arc::clone(&contract));
+
+        Ok(contract)
+    }
+
+    /// The schemas of the types that contain themselves, by name: every other one is written where it is used.
+    pub(crate) fn definitions(&self) -> impl Iterator<Item = (String, Value)> {
+        self.0.values().flat_map(|contract| contract.definitions())
+    }
+
+    /// The contract of `T` for a request: compiled there when no route of the API describes `T`, such as in a router of
+    /// Axum alone.
+    pub(crate) fn find<T: JsonSchema + 'static>(extensions: &Extensions) -> Result<Arc<Contract>> {
+        let known = extensions.get::<Arc<Self>>().and_then(|contracts| contracts.0.get(&TypeId::of::<T>()));
+
+        known.map_or_else(Contract::of::<T>, |contract| Ok(Arc::clone(contract))).map_err(Problem::internal)
+    }
 }

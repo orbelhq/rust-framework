@@ -23,12 +23,13 @@ getrandom.workspace = true
 hmac.workspace = true
 http.workspace = true
 ipnet.workspace = true
+jsonschema.workspace = true
 matchit.workspace = true
-orbel-macros.workspace = true
 percent-encoding.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_path_to_error.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, optional = true }
 tempfile.workspace = true

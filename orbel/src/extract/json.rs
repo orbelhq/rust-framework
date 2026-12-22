@@ -5,10 +5,12 @@ use axum::extract::rejection::BytesRejection;
 use axum::extract::{FromRequest, Request};
 use http::StatusCode;
 use http::header::CONTENT_TYPE;
+use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use tokio::time::timeout;
 
-use crate::input::{Fields, Input, Shape};
+use crate::input::Contracts;
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
 use crate::reply::Result;
@@ -16,7 +18,8 @@ use crate::reply::Result;
 /// How long a client may take to send its body.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The validated JSON body: the last argument of a handler, as Axum asks of what reads the body.
+/// The validated JSON body, of a type that derives `serde::Deserialize` and
+/// `schemars::JsonSchema`: the last argument of a handler, as Axum asks of what reads the body.
 ///
 /// An unreadable body answers `400`, one that is not JSON `415`, one over 1 MB `413`, one that takes more than 30
 /// seconds `408`, and a wrong field `422` with every error. A request without a body is an empty object. The layer
@@ -24,17 +27,19 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Json<T>(pub T);
 
-impl<T: Input, S: Send + Sync> FromRequest<S> for Json<T> {
+impl<T: DeserializeOwned + JsonSchema + 'static, S: Send + Sync> FromRequest<S> for Json<T> {
     type Rejection = Problem;
 
     async fn from_request(request: Request, _: &S) -> Result<Self> {
-        Fields::from_json(read_object(request).await?).read().map(Self)
+        let contract = Contracts::find::<T>(request.extensions())?;
+
+        contract.read(read_object(request).await?).map(Self)
     }
 }
 
-impl<T: Input> Describe for Json<T> {
+impl<T: JsonSchema + 'static> Describe for Json<T> {
     fn describe(operation: &mut Operation<'_>) {
-        operation.body(&Shape::of::<T>().into_body());
+        operation.body::<T>();
         operation.refusal(StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
