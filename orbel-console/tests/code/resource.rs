@@ -13,8 +13,10 @@ async fn make(project: &TempDir, arguments: &[&str]) -> Result<Outcome, Box<dyn 
 #[tokio::test]
 async fn lists_the_files_that_it_writes() -> Test {
     let made = make(&project()?, &["Category", "name:string", "--json"]).await?;
-    let files = ["src/categories.rs", "src/categories/application.rs", "src/categories/interface.rs"];
-    let files = [files.as_slice(), &["src/routes/categories.rs", "tests/categories.rs"]].concat();
+    let layers = ["interface", "application", "domain", "infrastructure"];
+    let layers = layers.map(|layer| format!("src/categories/{layer}.rs"));
+    let files =
+        [&[String::from("src/categories.rs")], layers.as_slice(), &[String::from("tests/categories.rs")]].concat();
     let expected = json!({ "files": files, "routes": "/v1/categories" });
 
     assert_eq!(serde_json::from_str::<Value>(&made.output)?, expected);
@@ -27,10 +29,14 @@ async fn adds_each_domain_to_the_version() -> Test {
     make(&project, &["Category", "name:string"]).await?;
     make(&project, &["Address", "lines:array"]).await?;
     let version: String = read(&project, "src/routes/v1.rs")?.split_whitespace().collect();
+    let written = [
+        "useorbel::{Router,Storage};usecrate::addresses;usecrate::categories;pub(super)fnroutes(",
+        ".merge(categories(storage)).merge(addresses(storage))}",
+        "fncategories(storage:&Storage)->Router{Router::new()",
+    ];
 
     assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod categories;\nmod routes;\n"));
-    assert!(read(&project, "src/routes.rs")?.starts_with("mod addresses;\nmod categories;\nmod v1;\n"));
-    assert!(version.contains(".merge(super::categories::routes(storage)).merge(super::addresses::routes(storage))}"));
+    assert!(written.iter().all(|code| version.contains(code)), "{version}");
     Ok(())
 }
 

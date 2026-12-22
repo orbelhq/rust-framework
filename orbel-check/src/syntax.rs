@@ -15,11 +15,6 @@ pub(crate) fn is_crate_root(file: &Path) -> bool {
     !inside_src || root_file || file.parent().is_some_and(|folder| folder.ends_with("src/bin"))
 }
 
-/// A file of the application layer of a domain: `application.rs` or a file under `application/`.
-pub(crate) fn is_application_layer(file: &Path) -> bool {
-    file.components().any(|part| part.as_os_str() == "application" || part.as_os_str() == "application.rs")
-}
-
 /// An associated function without `self` that returns `Self`, alone or inside another type.
 pub(crate) fn is_constructor(signature: &Signature) -> bool {
     let mut finder = SelfFinder::default();
@@ -68,7 +63,7 @@ fn word(token: TokenTree) -> Option<String> {
 mod tests {
     use std::path::Path;
 
-    use super::{is_application_layer, is_crate_root};
+    use super::is_crate_root;
 
     #[test]
     fn knows_the_files_that_start_a_crate() {
@@ -78,12 +73,5 @@ mod tests {
 
         assert!(!is_crate_root(Path::new("src/users.rs")));
         assert!(!is_crate_root(Path::new("orbel/src/http/router.rs")));
-    }
-
-    #[test]
-    fn knows_the_files_of_the_application_layer() {
-        assert!(is_application_layer(Path::new("src/users/application.rs")));
-        assert!(is_application_layer(Path::new("src/users/application/service.rs")));
-        assert!(!is_application_layer(Path::new("src/users/interface.rs")));
     }
 }

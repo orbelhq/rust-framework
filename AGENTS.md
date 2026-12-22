@@ -96,9 +96,10 @@ says where each one keeps each concept.
   root (`lib.rs`, `main.rs`) declares a `pub mod`; a public glob re-export (`pub use x::*`) is refused.
 - A module uses another only through that façade. rustc enforces it: a private submodule cannot be named from
   outside its parent.
-- A domain of an application has two layers: `interface` (HTTP: routes, requests, responses) calls `application`
-  (models, use cases), never the reverse. Files under `application` cannot name `interface`, `http`, `hyper`,
-  `axum` or `tower`.
+- A domain of an application has a façade and four layers: `interface` (HTTP: handlers, responses) calls `application`
+  (use cases, inputs), which calls `infrastructure` (the access to its table); each may use `domain` (the model), which
+  uses none. A layer cannot name one that it does not call, and only `interface` names `http`, `hyper`, `axum` or
+  `tower`: `orbel-check` refuses it. The façade joins them.
 - Files use `name.rs` next to `name/`, never `mod.rs` (clippy `mod_module_files`).
 - Dependencies are explicit: a function receives what it uses. No global mutable state.
 
