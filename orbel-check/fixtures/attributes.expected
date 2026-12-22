@@ -6,3 +6,13 @@
 14: the attribute `ignore` is refused: fix the cause instead
 17: `macro_rules!` is refused: the strict rules cannot read what it holds
 21: `include!` is refused: the strict rules cannot read what it holds
+23: the attribute `skip` is refused: fix the cause instead
+26: the attribute `skip` is refused: fix the cause instead
+27: the attribute `coverage` is refused: fix the cause instead
+30: a condition that can hide code from the check is refused
+33: a condition that can hide code from the check is refused
+36: a condition that can hide code from the check is refused
+39: a condition that can hide code from the check is refused
+42: the attribute `skip` is refused: fix the cause instead
+43: a condition that can hide code from the check is refused
+44: a condition that can hide code from the check is refused

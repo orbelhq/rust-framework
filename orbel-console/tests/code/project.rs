@@ -12,11 +12,12 @@ pub(crate) type Test = Result<(), Box<dyn Error>>;
 /// The lints of every project, which `orbel-check` pins with the first files.
 const LINTS: &str = include_str!("../../../orbel-check/config/lints.toml");
 
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 8] = [
     ("clippy.toml", include_str!("../../../orbel-check/config/clippy.toml")),
     ("rustfmt.toml", include_str!("../../../orbel-check/config/rustfmt.toml")),
     ("rust-toolchain.toml", include_str!("../../../orbel-check/config/rust-toolchain.toml")),
     (".cargo/config.toml", include_str!("../../../orbel-check/config/cargo-config.toml")),
+    ("xtask/src/main.rs", include_str!("../../../orbel-check/config/xtask.rs")),
     ("src/lib.rs", LIBRARY),
     ("src/routes.rs", API),
     ("src/routes/v1.rs", VERSION),
@@ -57,7 +58,8 @@ async fn api(config: Config) -> Result<Api, Box<dyn Error>> {
 pub(crate) fn project() -> Result<TempDir, Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../orbel");
-    let manifest = include_str!("Cargo.toml.txt").replace("CORE", &core.display().to_string());
+    let manifest = include_str!("Cargo.toml.txt").replace("=VERSION", concat!("=", env!("CARGO_PKG_VERSION")));
+    let manifest = manifest.replace("CORE", &core.display().to_string());
     write(&folder, "Cargo.toml", &(manifest + &LINTS.replace("\n[", "\n[workspace.lints.")))?;
     FILES.into_iter().try_for_each(|(path, code)| write(&folder, path, code))?;
 

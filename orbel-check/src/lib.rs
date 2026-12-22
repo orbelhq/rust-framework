@@ -6,6 +6,7 @@
 //! lint or skip a test, public modules below a crate root, the layers of a domain, and the pinned configuration.
 
 mod command;
+mod condition;
 mod files;
 mod layer;
 mod meter;
@@ -17,6 +18,7 @@ mod source;
 mod strict;
 mod syntax;
 mod task;
+mod versions;
 mod violation;
 
 pub use names::vague_word;

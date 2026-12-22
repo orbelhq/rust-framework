@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-orbel = { path = "CORE" }
+orbel = { version = "=VERSION", path = "CORE" }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

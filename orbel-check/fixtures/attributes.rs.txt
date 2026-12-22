@@ -19,3 +19,27 @@ macro_rules! opaque {
 }
 
 const TEXT: &str = include!("text.rs");
+
+#[rustfmt::skip]
+fn unformatted() {}
+
+#[cfg_attr(test, rustfmt::skip)]
+#[coverage(off)]
+fn uncovered() {}
+
+#[cfg(not(coverage))]
+fn unmeasured() {}
+
+#[cfg(any())]
+fn never_built() {}
+
+#[cfg(all(test, not(any(unix, false))))]
+fn never_built_either() {}
+
+#[cfg_attr(nightly, derive(Debug))]
+struct Conditional;
+
+#[rustfmt::skip::macros(html)]
+#[cfg_attr(test, cfg(any()))]
+#[cfg_attr(test, cfg_attr(test, allow(unused)))]
+fn doubly_hidden() {}

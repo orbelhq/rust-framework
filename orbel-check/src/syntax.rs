@@ -35,15 +35,17 @@ impl<'ast> Visit<'ast> for SelfFinder {
     }
 }
 
-/// The name of an attribute, followed by the words of a `cfg_attr`, which may hold a hidden `allow`.
+/// The names in the path of an attribute, followed by the words of a `cfg_attr`, which may hold a hidden `allow`.
 pub(crate) fn attribute_words(meta: &Meta) -> Vec<String> {
-    let name = last_name(meta.path());
+    let names = meta.path().segments.iter().map(|segment| segment.ident.to_string());
     let hidden = match meta {
-        Meta::List(list) if name == "cfg_attr" => list.tokens.clone().into_iter().filter_map(word).collect(),
+        Meta::List(list) if meta.path().is_ident("cfg_attr") => {
+            list.tokens.clone().into_iter().filter_map(word).collect()
+        }
         _ => Vec::new(),
     };
 
-    std::iter::once(name).chain(hidden).collect()
+    names.chain(hidden).collect()
 }
 
 /// The last name of a path: `allow` for `clippy::allow`.
