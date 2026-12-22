@@ -32,7 +32,8 @@ const MAX_ID_LENGTH: usize = 64;
 
 /// Gives each request an id and a span in the log, and each answer its default headers, unless a handler set others.
 pub(crate) fn finished(routes: axum::Router) -> ApiService {
-    let trace = TraceLayer::new_for_http().make_span_with(span).on_request(()).on_failure(()).on_response(log);
+    let trace =
+        TraceLayer::new_for_http().make_span_with(span).on_request(()).on_failure(()).on_response(log).on_eos(());
     let service = ServiceBuilder::new()
         .map_request(without_unsafe_id)
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
