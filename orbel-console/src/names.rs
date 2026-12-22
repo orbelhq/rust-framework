@@ -7,7 +7,7 @@ use serde::Serialize;
 use syn::Ident;
 
 /// The names that the code of a domain already holds.
-const TAKEN: [&str; 31] = [
+const TAKEN: [&str; 32] = [
     "Created",
     "Deserialize",
     "FnOnce",
@@ -21,6 +21,7 @@ const TAKEN: [&str; 31] = [
     "Option",
     "Page",
     "Paging",
+    "Patch",
     "Path",
     "Precondition",
     "Problem",

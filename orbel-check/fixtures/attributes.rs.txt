@@ -43,3 +43,39 @@ struct Conditional;
 #[cfg_attr(test, cfg(any()))]
 #[cfg_attr(test, cfg_attr(test, allow(unused)))]
 fn doubly_hidden() {}
+
+#[r#allow(unused)]
+#[r#cfg_attr(test, r#ignore)]
+fn raw() {}
+
+use std::include as embed;
+
+#[cfg(not(feature = "json"))]
+fn without_a_feature() {}
+
+#[cfg(not(any(unix, test)))]
+fn untested() {}
+
+/// ```rust,ignore
+/// example();
+/// ```
+fn skipped_example() {}
+
+fn in_a_macro() {
+    matches!({ #[allow(unused)] let first = 1; first }, 1 if true);
+}
+
+thread_local! { #[allow(dead_code)] static COUNT: u8 = 1; }
+
+#[cfg(version(unix))]
+#[doc = concat!("a", "b")]
+fn at_a_version() {}
+
+/// ~~~rust ignore
+/// ~~~
+fn skipped_example_again() {}
+
+/**
+ * ````ignore
+ */
+fn skipped_example_too() {}

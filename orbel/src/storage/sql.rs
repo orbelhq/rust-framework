@@ -8,6 +8,7 @@ use sqlx::{
     query_with,
 };
 
+use super::columns::columns;
 use super::connection::Source;
 use super::engine::Engine;
 use super::records::{Answer, Change, Check, Query, Records, Result};
@@ -54,7 +55,7 @@ where
 
     async fn insert<T: Row<E>>(&self, model: T) -> Result<T> {
         let mut connected = self.0.to_write().await?;
-        write(connected.connection(), &insert(&model)).await?;
+        write(connected.connection(), &insert::<T>(columns(&model)?)).await?;
         let created = rows(connected.connection(), &select_one::<T>(E::last_id(T::TABLE))).await?.pop();
         let created = created.ok_or(sqlx::Error::RowNotFound)?;
 
@@ -69,7 +70,7 @@ where
             return Ok(None);
         };
         change(&mut model);
-        write(connected.connection(), &update(id, &model)).await?;
+        write(connected.connection(), &update::<T>(id, columns(&model)?)).await?;
         let stored = rows(connected.connection(), &select_one::<T>(id)).await?.pop();
 
         connected.finish().await.map(|()| stored)

@@ -62,10 +62,10 @@ async fn lists_the_routes() -> Test {
     assert_eq!(
         text.output,
         "METHOD  PATH       SESSION   SUMMARY\n\
-         DELETE  /v1/users  required\n\
-         GET     /v1/users            List the users\n"
+         GET     /v1/users            List the users\n\
+         DELETE  /v1/users  required\n"
     );
-    assert_eq!(object.pointer("/routes/1"), Some(&first));
+    assert_eq!(object.pointer("/routes/0"), Some(&first));
     Ok(())
 }
 

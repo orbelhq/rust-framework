@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use tempfile::TempDir;
 
-use crate::project::{Test, cargo, git, orbel, project};
+use crate::project::{Test, cargo, git, orbel, project, write};
 
 /// The longest name that a model can have.
 const LONGEST: &str = "InternationalShippingContainer";
@@ -33,8 +33,7 @@ fn fields() -> Vec<String> {
 
 /// A project in git with domains of every kind, one of them as large as it can be.
 async fn filled() -> Result<TempDir, Box<dyn Error>> {
-    let project = project()?;
-    let fields = fields();
+    let (project, fields) = (project()?, fields());
     let largest = [vec!["make", "resource", LONGEST], fields.iter().map(String::as_str).collect()].concat();
 
     for line in LINES.iter().chain([&largest.as_slice()]) {
@@ -43,6 +42,7 @@ async fn filled() -> Result<TempDir, Box<dyn Error>> {
         assert_eq!((made.code, made.errors.as_str()), (0, ""));
     }
 
+    write(&project, "tests/document.rs", include_str!("authors.rs.txt"))?;
     git(&project, &["init", "--quiet"])?;
     Ok(project)
 }
@@ -54,8 +54,8 @@ async fn writes_code_that_passes_the_checks_of_the_project() -> Test {
     let (clean, linted) = cargo(&project, &["clippy", "--offline", "--all-targets", "--", "-D", "warnings"])?;
 
     assert!(passed, "{tested}");
-    // Five tests for each of the five domains.
-    assert!(tested.contains("25 passed"), "{tested}");
+    // Five tests for each of the six domains, and for the document.
+    assert!(tested.contains("ok. 30 passed") && tested.contains("ok. 5 passed"), "{tested}");
     assert!(clean, "{linted}");
     assert_eq!(orbel_check::run(project.path(), Some("strict")), ExitCode::SUCCESS);
     Ok(())

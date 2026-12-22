@@ -3,7 +3,7 @@ use std::error::Error;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::project::{Test, orbel, project, write};
+use crate::project::{Test, orbel, project, read, write};
 
 /// What `make api` says of a document with these paths, in a new project.
 async fn made(paths: Value) -> Result<Value, Box<dyn Error>> {
@@ -44,17 +44,19 @@ async fn tells_what_became_of_each_collection() -> Test {
     let empty = post(&json!({ "properties": { "id": { "type": "integer" } } }));
     let paths = json!({
         "/v1/dogs": named, "/v1/dogs/{id}": named, "/v7/cats": named, "/v1/cow": named, "/v1/Cows": named,
-        "/v1/pigs": empty, "/v1/hens": { "post": {} }, "/v1/ducks": { "get": {} }, "/login": named,
+        "/v1/pigs": empty, "/v1/ducks": { "get": {} }, "/login": named,
+        "/v1/hens": { "post": { "requestBody": { "content": { "image/png": {} } } } },
     });
     let expected = json!({ "created": ["/v1/dogs"], "skipped": [], "refused": [
-        { "path": "/v1/Cows", "reason": "its path is not the plural of a model, such as product-lines" },
-        { "path": "/v1/cow", "reason": "its path is not the plural of a model, such as product-lines" },
-        { "path": "/v1/hens", "reason": "its POST has no JSON body" },
-        { "path": "/v1/pigs", "reason": "the body of its POST has no field" },
         { "path": "/v7/cats", "reason": "src/routes/api.rs has no list `V7`: start this version first." },
-    ], "missing": ["POST /login", "POST /v1/Cows", "POST /v1/cow", "POST /v1/dogs/{id}", "GET /v1/ducks",
-        "POST /v1/hens", "POST /v1/pigs", "POST /v7/cats"],
-       "added": ["GET /v1/dogs", "GET /v1/dogs/{id}", "PATCH /v1/dogs/{id}", "DELETE /v1/dogs/{id}"] });
+        { "path": "/v1/cow", "reason": "its path is not the plural of a model, such as product-lines" },
+        { "path": "/v1/Cows", "reason": "its path is not the plural of a model, such as product-lines" },
+        { "path": "/v1/pigs", "reason": "the body of its POST has no field" },
+        { "path": "/v1/hens", "reason": "its POST has no JSON body" },
+    ], "missing": ["POST /v1/dogs/{id}", "POST /v7/cats", "POST /v1/cow", "POST /v1/Cows", "POST /v1/pigs",
+        "GET /v1/ducks", "POST /login", "POST /v1/hens"],
+       "added": ["GET /v1/dogs", "GET /v1/dogs/{id}", "PATCH /v1/dogs/{id}", "DELETE /v1/dogs/{id}"],
+       "error": "A domain was refused." });
 
     assert_eq!(made(paths).await?, expected);
     Ok(())
@@ -82,6 +84,38 @@ async fn refuses_a_field_that_no_code_can_hold() -> Test {
 }
 
 #[tokio::test]
+async fn refuses_a_body_that_contains_itself() -> Test {
+    let itself = "#/paths/~1v1~1trees/post/requestBody/content/application~1json/schema";
+    let tree = json!({ "properties": { "parent": { "$ref": itself } } });
+    let made = made(json!({ "/v1/trees": post(&tree) })).await?;
+    let reason = format!("{itself} is not in the document, or refers to itself");
+
+    assert_eq!(made.pointer("/refused/0/reason"), Some(&json!(reason)));
+    assert_eq!(made.get("error"), Some(&json!("A domain was refused.")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_default_that_no_code_can_hold() -> Test {
+    let too_long = "name: its `default` is too long: a text takes 500 characters, a list or an object 50";
+    let texts = json!({ "type": "array", "items": { "type": "string" }, "default": ["a".repeat(30), "b".repeat(30)] });
+    let options = json!({ "type": "object", "default": { "a".repeat(30): 1, "b".repeat(30): 2 } });
+    let schemas = [
+        (json!({ "type": "integer", "maximum": 5, "default": 6 }), "name: its `default` breaks its own rules"),
+        (json!({ "type": "integer", "default": 2.0 }), "name: its `default` is not written as a value of its type"),
+        (json!({ "type": "string", "default": "a".repeat(501) }), too_long),
+        (texts, too_long),
+        (options, too_long),
+    ];
+
+    for (schema, reason) in schemas {
+        assert_eq!(refusal(schema).await?, reason);
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn tries_the_values_that_the_document_gives() -> Test {
     let pattern = json!({ "type": "string", "pattern": "^[0-9]{4}$" });
 
@@ -102,8 +136,33 @@ async fn leaves_a_domain_that_exists() -> Test {
     let document = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/code/openapi.json");
     let made = orbel(&project, &["make", "api", document]).await?;
 
-    assert!(made.output.starts_with("Created: /v1/gauges\nAlready there: /v1/people\nNot created: /v1/product, "));
+    assert!(made.output.starts_with("Created: /v1/gauges, /v1/authors\nAlready there: /v1/people\nTo write"));
     assert!(made.output.contains("\nTo write by hand: GET /health\n"), "{}", made.output);
+    Ok(())
+}
+
+#[tokio::test]
+async fn adds_a_domain_to_its_version_alone() -> Test {
+    let project = project()?;
+    let versions = "const V1: &[Domain] = &[];\nconst V2: &[Domain] = &[crate::cats::routes];\n";
+    write(&project, "src/routes/api.rs", versions)?;
+    made_in(&project, &json!({ "/v1/dogs": named(), "/v2/pigs": named() })).await?;
+    let expected = versions.replace("cats::routes", "cats::routes, crate::pigs::routes");
+
+    assert_eq!(read(&project, "src/routes/api.rs")?, expected.replace("[]", "[crate::dogs::routes]"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn fails_when_it_refuses_a_domain_and_writes_the_others() -> Test {
+    let project = project()?;
+    write(&project, "openapi.json", &json!({ "paths": { "/v1/dogs": named(), "/v1/cow": named() } }).to_string())?;
+    let document = project.path().join("openapi.json");
+    let made = orbel(&project, &["make", "api", document.to_str().ok_or("not a text")?]).await?;
+
+    assert_eq!((made.code, made.output.as_str()), (1, ""));
+    assert!(made.errors.starts_with("Created: /v1/dogs\nNot created: /v1/cow, its path"), "{}", made.errors);
+    assert!(project.path().join("src/dogs.rs").exists());
     Ok(())
 }
 

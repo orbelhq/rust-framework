@@ -28,13 +28,10 @@ fn lines(found: &[Violation]) -> String {
 }
 
 fn violations(root: &Path) -> io::Result<Vec<Violation>> {
-    let mut found = pins::violations(root);
+    let files = files::checked_files(root)?;
+    let code = files.iter().filter(|path| files::is_code(path));
 
-    for path in files::rust_files(root)? {
-        found.extend(source::violations(root, &path));
-    }
-
-    Ok(found)
+    Ok(pins::violations(root, &files).into_iter().chain(code.flat_map(|path| source::violations(root, path))).collect())
 }
 
 #[cfg(test)]

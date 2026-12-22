@@ -13,6 +13,9 @@ use serde_json::{Map, Value};
 const TITLES: [(StatusCode, &str); 2] =
     [(StatusCode::PAYLOAD_TOO_LARGE, "Content Too Large"), (StatusCode::UNPROCESSABLE_ENTITY, "Unprocessable Content")];
 
+/// The members of RFC 9457 that an extension cannot replace.
+const STANDARD: [&str; 4] = ["type", "title", "status", "detail"];
+
 /// An error that answers the client with a status, as RFC 9457 problem details.
 ///
 /// ```
@@ -118,13 +121,16 @@ impl Problem {
     }
 
     fn document(&self, debug: bool) -> Map<String, Value> {
-        let mut document = self.0.extensions.clone();
-        document.insert(String::from("type"), Value::from("about:blank"));
-        document.insert(String::from("title"), Value::from(title(self.0.status)));
-        document.insert(String::from("status"), Value::from(self.0.status.as_u16()));
-        document.remove("detail");
-        document.extend(self.shown_detail(debug).map(|detail| (String::from("detail"), Value::from(detail))));
-        document
+        let detail = self.shown_detail(debug).map(|detail| ("detail", Value::from(detail)));
+        let standard = [
+            ("type", Value::from("about:blank")),
+            ("title", Value::from(title(self.0.status))),
+            ("status", Value::from(self.0.status.as_u16())),
+        ];
+        let standard = standard.into_iter().chain(detail).map(|(name, value)| (name.to_owned(), value));
+        let others = self.0.extensions.clone().into_iter().filter(|(name, _)| !STANDARD.contains(&name.as_str()));
+
+        standard.chain(others).collect()
     }
 
     fn shown_detail(&self, debug: bool) -> Option<String> {

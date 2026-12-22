@@ -13,9 +13,9 @@ pub(crate) type Test = Result<(), Box<dyn Error>>;
 const LINTS: &str = include_str!("../../../orbel-check/config/lints.toml");
 
 const FILES: [(&str, &str); 8] = [
-    ("clippy.toml", include_str!("../../../orbel-check/config/clippy.toml")),
-    ("rustfmt.toml", include_str!("../../../orbel-check/config/rustfmt.toml")),
-    ("rust-toolchain.toml", include_str!("../../../orbel-check/config/rust-toolchain.toml")),
+    ("clippy.toml", include_str!("../../../orbel-check/config/clippy-config.toml")),
+    ("rustfmt.toml", include_str!("../../../orbel-check/config/rustfmt-config.toml")),
+    ("rust-toolchain.toml", include_str!("../../../orbel-check/config/toolchain.toml")),
     (".cargo/config.toml", include_str!("../../../orbel-check/config/cargo-config.toml")),
     ("xtask/src/main.rs", include_str!("../../../orbel-check/config/xtask.rs")),
     ("src/lib.rs", LIBRARY),

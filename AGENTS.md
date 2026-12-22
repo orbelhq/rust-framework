@@ -39,33 +39,36 @@ not run is reported as not run, with its cause, never as passed.
 | Nesting of blocks, closures included | 1 | strict rules |
 | Parameters of a constructor (an associated function without `self` that returns `Self`) | 2 | strict rules |
 | Parameters of any function, `self` included | 4 | clippy `too_many_arguments` |
-| Vague names (`data`, `item(s)`, `temp`, `tmp`, `helper(s)`, `manager(s)`, `util(s)`, `foo`, `bar`, `baz`), as a whole name or a word of one | 0 | strict rules, clippy `disallowed_names` |
+| Vague names (`data`, `item(s)`, `temp`, `tmp`, `helper(s)`, `manager(s)`, `util(s)`, `foo`, `bar`, `baz`), as a whole name or a word of one, `data2` too | 0 | strict rules, clippy `disallowed_names` |
 | Lines of a file / characters of a line | 300 / 120 | strict rules, rustfmt |
-| `#[allow]`, `#[expect]`, `#[warn]`, `#[ignore]`, `#[path]`, `#[rustfmt::skip]`, `#[coverage]`, also inside `cfg_attr` | 0 | strict rules |
-| A `cfg` on anything but `test`, `feature`, `unix`, `windows` and `target_os`, or an empty `any()`, `all()` | 0 | strict rules |
-| `macro_rules!`, `include!` (the rules cannot read inside them) | 0 | strict rules |
+| `#[allow]`, `#[expect]`, `#[warn]`, `#[ignore]`, `#[path]`, `#[rustfmt::skip]`, `#[coverage]`, also inside `cfg_attr` or written `r#allow`; an example marked `ignore` | 0 | strict rules |
+| A `cfg` on anything but `test`, `feature`, `unix`, `windows` and `target_os`; `not(test)`, `not(feature = "...")`, an empty `any()` or `all()` | 0 | strict rules |
+| `macro_rules!`, `include!`, also imported under another name (the rules cannot read inside them) | 0 | strict rules |
 | `unsafe` | 0 | rustc `unsafe_code = "forbid"` |
-| `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, `unreachable!`, `dbg!`, `print!`, indexing that can panic | 0 | clippy |
+| `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, `unreachable!`, `dbg!`, `print!`, an index or a slice that can panic | 0 | clippy |
 
 - Complexity: 1, plus 1 for each `if`, `else if`, `while`, `for`, `loop`, `let ... else`, `&&`, `||` and match
-  guard, plus the arms of a `match` minus one. `?` does not count. A closure counts in its function.
+  guard, plus the arms of a `match` minus one. `?` does not count. A closure counts in its function,
+  the arguments and the blocks of a macro call too. Each closure of a constant is measured on its own.
 - Nesting: `if`, `match`, loops, closures and bare, `async`, `const` and `unsafe` blocks each open a level. An
   `else if` continues its `if`; the braces of a closure or of a match arm do not open a second level.
 - A function nested in another is measured on its own. Names that a trait imposes (`type Item`, `fn next`) are
   not checked.
 - The limits hold for tests too. Tests return `Result` and use `?`; they never `unwrap`.
-- The pinned files are part of the rules: `clippy.toml`, `rustfmt.toml`, `rust-toolchain.toml`,
-  `.cargo/config.toml`, `xtask/src/main.rs` and the `[workspace.lints]` table must equal their copy in
-  `orbel-check/config/`, and every package sets `[lints] workspace = true` and nothing else. The `orbel` crates have an
-  exact version, and no `[patch]` or `[replace]` takes their place. No `.clippy.toml`, `.rustfmt.toml`, `rust-toolchain`
-  or `.cargo/config` stands beside them, since a tool would read it first.
+- The pinned files are part of the rules: `clippy.toml`, `rustfmt.toml`, `rust-toolchain.toml`, `.cargo/config.toml`,
+  `xtask/src/main.rs` and the `[workspace.lints]` table must equal their copy in `orbel-check/config/`, and every
+  package of the repository is in the workspace, sets `[lints] workspace = true` and nothing else, builds `.rs` files
+  only, and skips no test: a template or a fixture of a manifest has another name, such as `Cargo.toml.jinja`. The
+  `orbel` crates have the version of `orbel-check`, and no `[patch]` or `[replace]` takes their place. No other file of
+  settings of these tools is in the repository, at any depth, nor a `.cargo/audit.toml`, which quiets an advisory.
 - Who can change `Cargo.toml`, the xtask or a workflow can turn the check off: `CODEOWNERS` and the protection of the
-  branch keep these changes for the owner. The check runs on one platform, which the code of another one does not reach.
+  branch keep these changes for the owner. The check runs on one platform: it neither lints nor tests the code of
+  another one.
 
 ## Never (blocking: `cargo xtask check`)
 
 - Quiet a lint, skip a test or loosen a pinned file, whatever the justification: fix the cause.
-- Keep an unused item, import or dependency (rustc `unused`, `unreachable_pub`).
+- Keep an unused item, import or dependency (rustc `unused`, `unreachable_pub`), or hide it as `_legacy`.
 
 ## Never (review)
 
@@ -80,8 +83,11 @@ These cannot be checked by a tool; the reviewer refuses the pull request.
 - Write code whose only purpose is to quiet a rule (a branch moved into a combinator to hide it, a helper that
   only splits a function in two).
 
-Known blind spots of the tools, left to review: the content of macro calls (`vec![...]`, `assert!(...)`),
-doctests, and branches inside combinators (`map_or`, `and_then`).
+Known blind spots of the tools, left to review: what a macro call holds that is neither an expression nor a block, the
+limits in doctests, branches inside combinators (`map_or`, `and_then`), a branch on the line of another one, which the
+coverage counts as covered, a test that asserts nothing, a `let _outcome` that drops an error, an index of a map,
+another name for a thing of an outer layer, the code of a git submodule, a condition that no platform meets, and what a
+module of a domain beside its four layers uses.
 
 ## Parity
 
@@ -104,8 +110,8 @@ says where each one keeps each concept.
   outside its parent.
 - A domain of an application has a façade and four layers: `interface` (HTTP: handlers, responses) calls `application`
   (use cases, inputs), which calls `infrastructure` (the access to its table); each may use `domain` (the model), which
-  uses none. A layer cannot name one that it does not call, and only `interface` names `http`, `hyper`, `axum` or
-  `tower`: `orbel-check` refuses it. The façade joins them.
+  uses none and holds what several share. A layer cannot name one that it does not call, nor the façade, and only
+  `interface` names `http`, `hyper`, `axum` or `tower`: `orbel-check` refuses it. The façade joins them.
 - Files use `name.rs` next to `name/`, never `mod.rs` (clippy `mod_module_files`).
 - Dependencies are explicit: a function receives what it uses. No global mutable state.
 
@@ -125,7 +131,7 @@ says where each one keeps each concept.
 | `config.rs`, `client.rs` | `Config` from `.env` and the environment, whose `Variables` hold the settings of the project; `ClientIp`, behind the trusted proxies |
 | `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes |
 | `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
-| `storage.rs` | `Storage`: JSON files or a `Database`, by `STORAGE_DRIVER`; `Table<T>`, `Model` and `Selection`, the same on both. `Records` is what each kind of storage does: `json.rs` in memory, `sql.rs` with the statements of sea-query; `Engine` is what differs between the databases. `Transaction` puts what its tables work on in a `Slot`, where a call that succeeds puts it back: `folder.rs` keeps the changes of JSON files until the commit, `connection.rs` shares the transaction of a database |
+| `storage.rs` | `Storage`: JSON files or a `Database`, by `STORAGE_DRIVER`; `Table<T>`, `Model` and `Selection`, the same on both. `Records` is what each kind of storage does: `json.rs` in memory, `sql.rs` with the statements of sea-query; `Engine` is what differs between the databases; `columns.rs` refuses a field that has no column. `Transaction` puts what its tables work on in a `Slot`, where a call that succeeds puts it back: `folder.rs` keeps the changes of JSON files until the commit, `connection.rs` shares the transaction of a database |
 | `file.rs` | The files that the cache, the tables and the uploads write, each replaced whole |
 | `upload.rs` | `Upload` and `Image`, the files of a form; `Uploads`, the folder that keeps them |
 | `cache.rs` | `Cache`: one file for each key, written apart then renamed |
@@ -133,27 +139,28 @@ says where each one keeps each concept.
 | `database.rs` | `Database`: the pool of sqlx that `DATABASE_URL` names, its migrations, and the answer to its errors |
 | `testing.rs` | `Client`: requests without a server |
 
-`orbel-console` is the `orbel` command of a project: `command.rs` declares the lines that clap reads, `console.rs`
-runs them, and `output.rs` prints each result as a text or as JSON. `resource.rs` fills `templates/` to write a
-domain, whose names come from `names.rs` and `field.rs`, and `edit.rs` declares it in the project; `version.rs` starts
-and ends the versions. `api.rs` reads the domains of an OpenAPI document: `document.rs` finds them, `schema.rs` gives
-the code of a field, `samples.rs` its examples, `literal.rs` writes a value of the document as Rust code, and
-`operations.rs` compares its operations with those of the domains. `mcp.rs` serves the commands that describe the API
-to an agent, with the official SDK `rmcp`; `ai.rs` installs the skills of the project. It uses only what `orbel` makes
-public. A template follows the skeleton: its code must pass `cargo xtask check` there.
+`orbel-console` is the `orbel` command of a project: `command.rs` declares the lines that clap reads, `console.rs` runs
+them, and `output.rs` prints each result as a text or as JSON. `resource.rs` fills `templates/` to write a domain, whose
+names come from `names.rs` and `field.rs`, and `edit.rs` declares it in the project; `version.rs` starts and ends the
+versions. `api.rs` reads the domains of an OpenAPI document: `document.rs` finds them, `schema.rs` gives the code of a
+field, `samples.rs` its examples, `default.rs` its default, `literal.rs` writes a value of the document as Rust code,
+and `operations.rs` compares its operations with those of the domains. `mcp.rs` serves the commands that describe the
+API to an agent, with the official SDK `rmcp`; `ai.rs` installs the skills of the project. It uses only what `orbel`
+makes public. A template follows the skeleton: its code must pass `cargo xtask check` there.
 
-A request goes through: request id and log span, `GET /health` and `GET /ready`, the client address, the version, the layers of the app,
-the router of Axum, the layers of the route, its extractors in order, the handler, the `ETag`, the default headers.
+A request goes through: request id and log span, `GET /health` and `GET /ready`, the client address, the version, the
+layers of the app, the router of Axum, the layers of the route, its extractors in order, the handler, the `ETag`, the
+default headers.
 
 - HTTP belongs to Axum, tower and tower-http: use what they bring before you write a part of it, and never a trait of
   Orbel where they have one.
 
 - A mistake in the declaration of a route is a `RouteError` of `App::build`, at start, never an error of a request.
 - What an extractor reads or an answer holds, its `describe` says in the OpenAPI document: change both together.
-- An input derives `Deserialize` and `JsonSchema`, never a trait of Orbel. Its rules are attributes of `schemars`, so that
-  the check and the OpenAPI document cannot differ; a rule that JSON Schema cannot write is a type that checks itself, with
-  `#[serde(try_from = "...")]`. One rule holds for every text and is in no schema: no NUL character, which `PostgreSQL`
-  cannot keep.
+- An input derives `Deserialize` and `JsonSchema`, never a trait of Orbel. Its rules are attributes of `schemars`, so
+  that the check and the OpenAPI document cannot differ; a rule that JSON Schema cannot write is a type that checks
+  itself, with `#[serde(try_from = "...")]`. One rule holds for every text and is in no schema: no NUL character, which
+  `PostgreSQL` cannot keep.
 - A line that only an integration test runs in part, and a unit test in part, counts as missed: cover the whole function
   in one of them.
 

@@ -8,7 +8,8 @@ const VAGUE_WORDS: [&str; 14] = [
 #[must_use]
 pub fn vague_word(name: &str) -> Option<&'static str> {
     let snake = snake_case(name.trim_start_matches("r#"));
-    let words: Vec<&str> = snake.split('_').collect();
+    // A number after a vague word, as in `data2`, says no more.
+    let words: Vec<&str> = snake.split('_').map(|word| word.trim_end_matches(char::is_numeric)).collect();
 
     VAGUE_WORDS.into_iter().find(|vague| words.contains(vague))
 }
@@ -38,6 +39,7 @@ mod tests {
         assert_eq!(vague_word("SessionManager"), Some("manager"));
         assert_eq!(vague_word("MAX_TEMP"), Some("temp"));
         assert_eq!(vague_word("r#foo"), Some("foo"));
+        assert_eq!(vague_word("data2"), Some("data"));
     }
 
     #[test]

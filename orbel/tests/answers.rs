@@ -127,7 +127,7 @@ async fn sets_safe_headers_on_every_answer() -> Test {
         assert_eq!(answer.header("x-content-type-options"), Some("nosniff"));
         assert_eq!(answer.header("content-security-policy"), Some("default-src 'none'; frame-ancestors 'none'"));
         assert_eq!(answer.header("referrer-policy"), Some("no-referrer"));
-        assert!(answer.header("x-request-id").is_some_and(|id| id.len() == 36));
+        assert_eq!(answer.header("x-request-id").map(str::len), Some(36));
     }
 
     Ok(())

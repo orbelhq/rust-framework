@@ -107,8 +107,13 @@ mod tests {
     }
 
     #[test]
-    fn runs_the_steps_of_a_task() {
-        assert_eq!(run(Path::new("."), Some("hooks")), ExitCode::SUCCESS);
+    fn runs_the_steps_of_a_task() -> Result<(), Box<dyn Error>> {
+        // Not in this repository: the task changes its configuration.
+        let folder = scratch::folder("task-hooks")?;
+        let created = Step::Run("git", &["init", "--quiet"]).passes(&folder);
+
+        assert_eq!((created, run(&folder, Some("hooks"))), (true, ExitCode::SUCCESS));
+        Ok(())
     }
 
     #[test]

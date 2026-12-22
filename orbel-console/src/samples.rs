@@ -1,3 +1,4 @@
+use jsonschema::Validator;
 use serde_json::{Map, Value, json};
 
 use crate::literal::literal;
@@ -35,8 +36,7 @@ pub(crate) fn samples(schema: &Value) -> Result<[String; 2], String> {
 }
 
 fn accepted(schema: &Value) -> Result<[Value; 2], String> {
-    let options = jsonschema::options().should_validate_formats(true);
-    let validator = options.build(schema).map_err(|error| error.to_string())?;
+    let validator = validator(schema)?;
     let mut valid = given(schema)
         .cloned()
         .chain(candidates(schema)?)
@@ -51,8 +51,14 @@ fn accepted(schema: &Value) -> Result<[Value; 2], String> {
     Ok([first.clone(), second.unwrap_or(first)])
 }
 
+pub(crate) fn validator(schema: &Value) -> Result<Validator, String> {
+    let options = jsonschema::options().should_validate_formats(true);
+
+    options.build(schema).map_err(|error| error.to_string())
+}
+
 /// The value as the type of the field gives it back: `2.0` for the `2` of a number, none for the `2.0` of an integer.
-fn read(schema: &Value, value: Value) -> Option<Value> {
+pub(crate) fn read(schema: &Value, value: Value) -> Option<Value> {
     let (kind, _) = kind(schema).ok()?;
 
     if kind == "array" { elements(schema.get("items")?, value) } else { alone(kind, value) }

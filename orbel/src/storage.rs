@@ -1,5 +1,6 @@
 //! The tables of the application. The storage keeps them; the models and the queries do not know how.
 
+mod columns;
 mod connection;
 mod dates;
 mod engine;
@@ -84,7 +85,11 @@ pub trait Model:
     /// Its id, which the table alone gives.
     fn id_mut(&mut self) -> &mut i64;
 
-    /// The value of each column, but the id: a [`Selection`] filters and sorts by them.
+    /// The value of each column, but the id: a [`Selection`] filters and sorts by them. Each field has its
+    /// column here, under the name that serde writes: the change that writes another one answers
+    /// [`StorageError::MissingColumn`], as a database would lose the field. A field renamed for the column `type` has
+    /// `#[serde(rename = "type")]` and `#[sqlx(rename = "type")]`. A JSON file holds only what serde writes: hide a
+    /// field from the clients in the answer, never with `skip_serializing` here.
     fn values(&self) -> Values;
 }
 

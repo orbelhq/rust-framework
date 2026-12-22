@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use http::StatusCode;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -15,7 +16,8 @@ pub struct Operation<'document> {
     refused: Option<String>,
     path: PathParameters,
     parameters: Vec<Value>,
-    responses: Map<String, Value>,
+    /// By status, in their order, before the `default` one.
+    responses: BTreeMap<String, Value>,
     members: Map<String, Value>,
 }
 
@@ -36,7 +38,7 @@ impl<'document> Operation<'document> {
             refused: None,
             path: PathParameters::Ordered(Vec::new()),
             parameters: Vec::new(),
-            responses: Map::new(),
+            responses: BTreeMap::new(),
             members: Map::new(),
         }
     }
@@ -134,7 +136,7 @@ impl<'document> Operation<'document> {
         let failure = self.problem("Any other error");
         self.responses.insert(String::from("default"), failure);
         self.members.insert(String::from("parameters"), parameters.into());
-        self.members.insert(String::from("responses"), self.responses.into());
+        self.members.insert(String::from("responses"), Map::from_iter(self.responses).into());
 
         Some(self.members)
     }

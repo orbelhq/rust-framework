@@ -25,6 +25,7 @@ mod api;
 mod calls;
 mod command;
 mod console;
+mod default;
 mod document;
 mod edit;
 mod field;
