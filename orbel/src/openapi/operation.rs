@@ -88,7 +88,19 @@ impl<'document> Operation<'document> {
     pub(crate) fn body<T: JsonSchema + 'static>(&mut self) {
         let schema = self.input::<T>();
         let required = schema.pointer("/required/0").is_some();
-        let body = json!({ "required": required, "content": { "application/json": { "schema": schema } } });
+
+        self.request_body("application/json", &schema, required);
+    }
+
+    /// Sets the schema of the form that the body is.
+    pub(crate) fn form<T: JsonSchema + 'static>(&mut self) {
+        let schema = self.input::<T>();
+
+        self.request_body("multipart/form-data", &schema, true);
+    }
+
+    fn request_body(&mut self, media: &str, schema: &Value, required: bool) {
+        let body = json!({ "required": required, "content": { media: { "schema": schema } } });
 
         self.members.insert(String::from("requestBody"), body);
     }

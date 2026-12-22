@@ -5,9 +5,11 @@ use http::uri::Scheme;
 use jsonschema::{ValidationError, Validator};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
+use serde::Deserializer;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
+use super::form::{Node, Sent};
 use super::{query, refusal};
 use crate::reply::Result;
 
@@ -56,19 +58,40 @@ impl Contract {
     /// Reads the members of a JSON body, or answers the 422 with every wrong field.
     pub(crate) fn read<T: DeserializeOwned>(&self, sent: Map<String, Value>) -> Result<T> {
         let sent = Value::Object(sent);
-        let errors: Vec<ValidationError<'_>> = self.validator.iter_errors(&sent).collect();
+        self.check(&sent)?;
 
-        if !errors.is_empty() {
-            return Err(refusal::of_schema(&self.schema, &errors));
-        }
-
-        serde_path_to_error::deserialize(sent).map_err(|error| refusal::of_type(&error))
+        typed(sent)
     }
 
     /// Reads the parameters of a query string, or answers the 422 with every wrong one.
     pub(crate) fn read_query<T: DeserializeOwned>(&self, text: &str) -> Result<T> {
-        self.read(query::members(text, &self.schema))
+        let sent = form_urlencoded::parse(text.as_bytes()).into_owned();
+
+        self.read(query::members(sent, &self.schema))
     }
+
+    /// Reads the texts and the files of a form, or answers the 422 with every wrong field.
+    pub(crate) fn read_form<T: DeserializeOwned>(&self, sent: Sent) -> Result<T> {
+        let mut members = query::members(sent.texts.into_iter(), &self.schema);
+        // For the schema, a file is a text: only its presence counts there.
+        members.extend(sent.files.keys().map(|name| (name.clone(), Value::from(""))));
+        let checked = Value::Object(members);
+        self.check(&checked)?;
+
+        typed(Node::of(&checked, sent.files))
+    }
+
+    /// Answers the 422 with every field that breaks the schema.
+    fn check(&self, sent: &Value) -> Result<()> {
+        let errors: Vec<ValidationError<'_>> = self.validator.iter_errors(sent).collect();
+
+        if errors.is_empty() { Ok(()) } else { Err(refusal::of_schema(&self.schema, &errors)) }
+    }
+}
+
+/// The value as its Rust type, or the 422 of the first field that the type refuses.
+fn typed<'de, T: DeserializeOwned>(sent: impl Deserializer<'de, Error = serde_json::Error>) -> Result<T> {
+    serde_path_to_error::deserialize(sent).map_err(|error| refusal::of_type(&error))
 }
 
 /// Tells whether the text is an absolute `http` or `https` URL: another scheme, such as `javascript`, is a danger in

@@ -3,8 +3,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::middleware::{from_fn, map_response};
+use axum::extract::{Request, State};
+use axum::middleware::{from_fn, map_request, map_response};
 use axum::response::IntoResponse;
 use axum::routing::{self, Route};
 use http::header::CACHE_CONTROL;
@@ -21,6 +21,7 @@ use crate::client::identified;
 use crate::config::Config;
 use crate::deprecation::Deprecation;
 use crate::docs::docs;
+use crate::extract::limited;
 use crate::mcp::Toolbox;
 use crate::middleware::local_only;
 use crate::openapi::document;
@@ -30,9 +31,6 @@ use crate::reply::{Resource, json};
 use crate::router::{Paths, RouteError, Router, refuse_method};
 use crate::session::SessionGuard;
 use crate::version::versioned;
-
-/// The largest body read, 1 MB.
-const MAX_BODY_BYTES: usize = 1 << 20;
 
 /// A step that puts something around the routes of an API.
 type Around = Arc<dyn Fn(axum::Router) -> axum::Router + Send + Sync>;
@@ -138,7 +136,7 @@ impl App {
         let layered = self.layers.iter().fold(routes, |routes, layer| layer(routes));
         let guarded = if is_local(&self.config) { layered.layer(from_fn(local_only)) } else { layered };
         let answered = guarded
-            .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+            .layer(map_request(limited))
             .layer(Extension(SessionGuard::new(&self.config)))
             .layer(CatchPanicLayer::custom(panicked));
 

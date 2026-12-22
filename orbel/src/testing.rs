@@ -13,6 +13,8 @@
 //! # }
 //! ```
 
+mod form;
+
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
 
@@ -26,6 +28,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 use crate::api::Api;
+pub use form::MultipartForm;
 
 /// A client of the API at 127.0.0.1.
 #[derive(Debug, Clone)]
@@ -77,6 +80,17 @@ impl Client {
     /// When the path is not valid, or the body is no JSON.
     pub async fn post<T: Serialize + Sync>(&self, path: &str, body: &T) -> Result<Answer, Box<dyn Error>> {
         let request = json(Method::POST, path, body)?;
+
+        self.send(request).await
+    }
+
+    /// Sends `POST path` with a form, as a page that sends files does.
+    ///
+    /// # Errors
+    ///
+    /// When the path is not valid.
+    pub async fn post_form(&self, path: &str, form: MultipartForm) -> Result<Answer, Box<dyn Error>> {
+        let request = Request::post(path).header(CONTENT_TYPE, MultipartForm::MEDIA_TYPE).body(form.finish())?;
 
         self.send(request).await
     }
