@@ -1,12 +1,45 @@
-# Orbel for Rust
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/art/orbel-logotype-reverse.svg">
+    <img src=".github/art/orbel-logotype.svg" alt="Orbel" width="260">
+  </picture>
+</p>
 
-The core of Orbel, a micro-framework for JSON APIs, in Rust. Orbel also exists in PHP and Go; every core speaks the
-same HTTP contract and keeps the idioms of its language. In Rust, it stands on [Axum](https://github.com/tokio-rs/axum)
-and [tower](https://github.com/tower-rs/tower): a handler is one of Axum, a middleware is a layer of tower.
+<p align="center"><strong>Ship APIs at the speed of thought.</strong></p>
 
-Version 0.x is under development: the API may change. The crate is on crates.io as a pre-release, that Cargo picks only when
-asked for: `cargo add orbel@0.1.0-alpha.2`. Start a project from the skeleton,
-[orbelhq/rust](https://github.com/orbelhq/rust).
+<p align="center">
+  <a href="https://github.com/orbelhq/rust-framework/actions/workflows/ci.yml"><img src="https://github.com/orbelhq/rust-framework/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://crates.io/crates/orbel"><img src="https://img.shields.io/crates/v/orbel" alt="Latest version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
+</p>
+
+## About Orbel
+
+> **Note:** This repository holds the core of Orbel for Rust. To build an API, start from the skeleton,
+> [orbelhq/rust](https://github.com/orbelhq/rust).
+
+Orbel is a small, open source framework for building JSON APIs. You write one line per endpoint and a typed handler;
+Orbel validates the input, shapes the response, formats every error and documents the route. It follows the same design
+in PHP, Go, Node.js and Rust, and keeps the idioms of each language.
+
+In Rust, it stands on [Axum](https://github.com/tokio-rs/axum) and [tower](https://github.com/tower-rs/tower): a handler
+is one of Axum, a middleware is a layer of tower.
+
+> **Warning:** Version 0.x is an alpha: its API may still change. It is not ready for production.
+
+## Getting Started
+
+You need Git and [rustup](https://rustup.rs), which installs the right version of Rust by itself:
+
+```bash
+git clone https://github.com/orbelhq/rust my-api
+cd my-api
+cp .env.example .env
+cargo run
+```
+
+Your API answers on http://localhost:8000. To add the crate to a project of yours, name the pre-release, since Cargo
+never picks one by itself: `cargo add orbel@0.1.0-alpha.2`.
 
 ## A Quick Example
 
@@ -55,9 +88,9 @@ api.run().await?;
 wrong field, and an unknown path `404`, all as RFC 9457 problem details. A `GET` answers an `ETag`: a handler that gives
 its `Precondition` to `Table::update_if` answers `412` when the client changes a version that it has not seen.
 
-## What It Does
+## Features
 
-| Part | What you get |
+| Feature | What you get |
 | --- | --- |
 | Routing | Versions by path or `Accept-Version`, nested routers, `405` with `Allow`, `HEAD`, `OPTIONS`; a wrong route stops the start |
 | Input | JSON bodies up to 128 KiB and query strings, read into your types by serde and checked against their JSON Schema, every wrong field at once, `Patch<T>` for a field that can be cleared |
@@ -78,22 +111,46 @@ its `Precondition` to `Table::update_if` answers `412` when the client changes a
 | Commands | The crate `orbel-console` gives a project its `orbel` command: `routes`, `openapi`, `migrate`, `migrate status`, `make migration`, `make resource`, `make api`, `version new`, `version deprecate`, `ai install`, `mcp`, `db seed`, `cache clear`, `cache prune`, each with `--json` |
 | Tests | `orbel::testing::Client`: requests without a server |
 
-## This Repository
+Every release is listed in [CHANGELOG.md](CHANGELOG.md).
 
-| Path | Holds |
-| --- | --- |
-| `orbel/` | The library crate `orbel` |
-| `orbel-console/` | The `orbel` command of a project |
-| `orbel-check/` | The strict rules and the tasks of `cargo xtask`, shared with the skeleton `orbelhq/rust` |
-| `xtask/` | `cargo xtask <task>` |
+## Documentation
 
-```bash
-cargo xtask hooks   # once: git runs the checks before each commit and push
-cargo xtask check   # everything, as CI runs it
-```
+The guide on [orbelhq.com](https://orbelhq.com) covers PHP and Go today; the one for Rust is not written yet. Until
+then:
 
-Rules for contributors and coding agents: [AGENTS.md](AGENTS.md). How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md).
+- the [README of the skeleton](https://github.com/orbelhq/rust#readme) shows how to add a domain, use a database and find a
+  bug with the log;
+- its [skills](https://github.com/orbelhq/rust/tree/0.x/.ai/skills) explain each task, step by step, for you and your
+  coding agent;
+- `cargo doc --open -p orbel` shows the documentation of every public item.
+
+## Requirements
+
+Rust 1.97 or later.
+
+## Versions and Support
+
+Orbel follows [Semantic Versioning](https://semver.org); before 1.0, a minor version may break the API. The default
+branch is `0.x`. How a version is released is in [RELEASES.md](RELEASES.md).
+
+## Contributing
+
+Thank you for considering contributing to Orbel! The [contribution guide](CONTRIBUTING.md) explains how to set up the
+project from your fork and send a change, and [AGENTS.md](AGENTS.md) shows where each feature lives.
+
+Questions, bugs and ideas go to the [issues of php-framework](https://github.com/orbelhq/php-framework/issues),
+whatever the language.
+
+## Code of Conduct
+
+To keep the Orbel community welcoming to all, please read and respect the
+[Code of Conduct](https://github.com/orbelhq/.github/blob/main/CODE_OF_CONDUCT.md).
+
+## Security Vulnerabilities
+
+Please do not open a public issue for a security problem: follow the
+[security policy](SECURITY.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+Orbel is open source software licensed under the [MIT license](LICENSE).
