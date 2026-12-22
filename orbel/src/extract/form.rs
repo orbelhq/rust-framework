@@ -7,7 +7,7 @@ use tempfile::{NamedTempFile, TempPath};
 use tokio::io::AsyncWriteExt;
 use tokio::task::spawn_blocking;
 
-use super::{FORM, MAX_BODY_BYTES, in_time, media_type, too_large};
+use super::{FORM, in_time, media_type, too_large};
 use crate::input::{Contracts, Sent};
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
@@ -18,6 +18,8 @@ use crate::upload::Upload;
 const MAX_FIELDS: usize = 1000;
 /// The most files that a form has.
 const MAX_FILES: usize = 20;
+/// The most bytes that the texts of a form have, 1 MB.
+const MAX_TEXT_BYTES: usize = 1 << 20;
 
 /// The validated `multipart/form-data` body, the last argument of a handler.
 ///
@@ -112,7 +114,7 @@ impl Received {
         let mut text = Vec::new();
 
         while let Some(chunk) = part.chunk().await.map_err(unreadable)? {
-            count(&mut self.text_bytes, chunk.len(), MAX_BODY_BYTES)?;
+            count(&mut self.text_bytes, chunk.len(), MAX_TEXT_BYTES)?;
             text.extend_from_slice(&chunk);
         }
 

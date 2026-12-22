@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -15,11 +15,14 @@ use crate::client::ClientIp;
 use crate::problem::Problem;
 use crate::reply::Result;
 
-/// The most clients counted apart in a window. Beyond it, the new ones share one count, so that a flood of addresses
-/// cannot grow the memory of the process without end.
-const MAX_CLIENTS: usize = 100_000;
-/// The bits of an IPv6 address that name a network of a client, the smallest block that a provider hands out.
-const NETWORK_BITS: u32 = 64;
+/// The most clients counted apart in a window, and the most networks. Beyond it, the new clients are counted by
+/// network, then all together, so that a flood of addresses cannot grow the memory of the process without end.
+const MAX_COUNTS: usize = 100_000;
+/// The host bits of the address that counts for a client: a /64 in IPv6, the smallest network that a provider hands
+/// out, and the address itself in IPv4.
+const CLIENT_HOST_BITS: (u32, u32) = (64, 0);
+/// The host bits of the network that counts for a new client beyond the most: a /48 in IPv6, a /16 in IPv4.
+const NETWORK_HOST_BITS: (u32, u32) = (80, 16);
 /// The header of the requests that the client has left.
 const REMAINING: HeaderName = HeaderName::from_static("ratelimit-remaining");
 
@@ -28,6 +31,8 @@ const REMAINING: HeaderName = HeaderName::from_static("ratelimit-remaining");
 /// Every answer carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`. The requests are counted in
 /// the memory of the process, so each instance of the API has its own count. Behind a load balancer, set
 /// `TRUSTED_PROXIES`, or every client shares the address of the balancer. An IPv6 client is counted by its /64.
+/// The memory has an end: past 100,000 clients in a window, the new ones are counted by network. A flood from many
+/// networks is stopped in front of the API, not here.
 ///
 /// ```
 /// use std::time::Duration;
@@ -73,7 +78,7 @@ impl Throttle {
     fn hit(&self, client: IpAddr, now: u64) -> Usage {
         // A panic cannot leave the counts half written: a poisoned lock is still right.
         let mut counter = self.counter.lock().unwrap_or_else(PoisonError::into_inner);
-        let count = counter.hit(network(client), now / self.seconds);
+        let count = counter.hit(network(client, CLIENT_HOST_BITS), now / self.seconds);
         drop(counter);
 
         Usage { limit: self.requests, count, reset: self.seconds - now % self.seconds }
@@ -153,8 +158,10 @@ impl Usage {
 #[derive(Debug, Default)]
 struct Counter {
     window: u64,
-    counts: HashMap<IpAddr, u32>,
-    /// The count that the clients beyond [`MAX_CLIENTS`] share.
+    clients: HashMap<IpAddr, u32>,
+    /// The counts of the networks of the clients beyond [`MAX_COUNTS`].
+    networks: HashMap<IpAddr, u32>,
+    /// The count that the clients of the networks beyond [`MAX_COUNTS`] share.
     overflow: u32,
 }
 
@@ -169,21 +176,32 @@ impl Counter {
         *count
     }
 
-    /// The count of the client: its own, or the shared one for a new client beyond the most.
+    /// The count of the client: its own, that of its network for a new client beyond the most, or the shared one.
     fn count(&mut self, client: IpAddr) -> &mut u32 {
-        if self.counts.len() >= MAX_CLIENTS && !self.counts.contains_key(&client) {
-            return &mut self.overflow;
+        if has_room(&self.clients, client) {
+            return self.clients.entry(client).or_default();
         }
 
-        self.counts.entry(client).or_default()
+        let network = network(client, NETWORK_HOST_BITS);
+
+        if has_room(&self.networks, network) {
+            return self.networks.entry(network).or_default();
+        }
+
+        &mut self.overflow
     }
 }
 
-/// The address that counts for the client: its own in IPv4, that of its /64 network in IPv6.
-fn network(client: IpAddr) -> IpAddr {
-    match client {
-        IpAddr::V4(_) => client,
-        IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() >> NETWORK_BITS << NETWORK_BITS).into(),
+/// Tells whether the counts hold the address, or can take it.
+fn has_room(counts: &HashMap<IpAddr, u32>, address: IpAddr) -> bool {
+    counts.len() < MAX_COUNTS || counts.contains_key(&address)
+}
+
+/// The address without its host bits, of which there are `ipv6` or `ipv4`.
+fn network(address: IpAddr, (ipv6, ipv4): (u32, u32)) -> IpAddr {
+    match address {
+        IpAddr::V4(address) => Ipv4Addr::from_bits(address.to_bits() >> ipv4 << ipv4).into(),
+        IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() >> ipv6 << ipv6).into(),
     }
 }
 
@@ -194,10 +212,10 @@ fn unix_time() -> u64 {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{Ipv4Addr, Ipv6Addr};
     use std::time::Duration;
 
-    use super::{Counter, MAX_CLIENTS, Throttle, Usage};
+    use super::{Counter, MAX_COUNTS, Throttle, Usage};
 
     #[test]
     fn counts_each_client_in_its_window() -> Result<(), Box<dyn Error>> {
@@ -221,16 +239,39 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn shares_one_count_between_the_clients_beyond_the_most() {
+    /// A counter that already counts one request of the most clients, 0.0.0.0 and the next addresses.
+    fn full_of_clients() -> Counter {
         let mut counter = Counter::default();
-        let known = IpAddr::from(Ipv4Addr::from_bits(0));
-        (0..u32::MAX).take(MAX_CLIENTS).for_each(|bits| {
+        (0..u32::MAX).take(MAX_COUNTS).for_each(|bits| {
             counter.hit(Ipv4Addr::from_bits(bits).into(), 0);
         });
 
-        assert_eq!(counter.hit("203.0.113.1".parse().unwrap_or(known), 0), 1);
-        assert_eq!(counter.hit("203.0.113.2".parse().unwrap_or(known), 0), 2);
-        assert_eq!(counter.hit(known, 0), 2);
+        counter
+    }
+
+    #[test]
+    fn counts_the_clients_beyond_the_most_by_network() -> Result<(), Box<dyn Error>> {
+        let mut counter = full_of_clients();
+
+        assert_eq!(counter.hit("203.0.113.1".parse()?, 0), 1);
+        assert_eq!(counter.hit("203.0.200.1".parse()?, 0), 2);
+        assert_eq!(counter.hit("203.1.113.1".parse()?, 0), 1);
+        assert_eq!(counter.hit("2001:db8:1:2::".parse()?, 0), 1);
+        assert_eq!(counter.hit("2001:db8:1:3::".parse()?, 0), 2);
+        assert_eq!(counter.hit("0.0.0.0".parse()?, 0), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn shares_one_count_between_the_networks_beyond_the_most() -> Result<(), Box<dyn Error>> {
+        let mut counter = full_of_clients();
+        (1..u128::MAX).take(MAX_COUNTS).for_each(|bits| {
+            counter.hit(Ipv6Addr::from_bits(bits << 80).into(), 0);
+        });
+
+        assert_eq!(counter.hit("2001:db8:1::".parse()?, 0), 1);
+        assert_eq!(counter.hit("2001:db8:2::".parse()?, 0), 2);
+        assert_eq!(counter.hit(Ipv6Addr::from_bits(1 << 80).into(), 0), 2);
+        Ok(())
     }
 }

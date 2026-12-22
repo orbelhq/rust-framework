@@ -26,8 +26,8 @@ pub(crate) use target::encoded_segment;
 
 /// How long a client may take to send its body.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
-/// The largest body read, 1 MB.
-const MAX_BODY_BYTES: usize = 1 << 20;
+/// The largest body read, 128 KiB.
+const MAX_BODY_BYTES: usize = 128 << 10;
 /// The largest form read, 10 MB with its files.
 const MAX_FORM_BYTES: usize = 10 << 20;
 /// The media type of a form with files.

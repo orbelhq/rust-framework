@@ -64,7 +64,7 @@ impl Tool {
     fn new(openapi: &Value, route: &Route) -> Self {
         let (name, method, path) = (name(route), route.method().clone(), route.path().to_owned());
         let operation = described(openapi, route).unwrap_or(&Value::Null);
-        let hints = json!({ "readOnlyHint": method == Method::GET, "destructiveHint": method == Method::DELETE });
+        let hints = json!({ "readOnlyHint": method == Method::GET, "destructiveHint": method != Method::GET });
         let summary = route.summary().map_or_else(|| format!("{route:?}"), str::to_owned);
         let definition = json!({
             "name": name, "title": summary, "description": summary,
