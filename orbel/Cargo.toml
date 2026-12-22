@@ -1,6 +1,6 @@
 [package]
 name = "orbel"
-description = "A micro-framework for JSON APIs"
+description = "A framework for JSON APIs, organised by business domain"
 keywords = ["api", "framework", "http", "json", "web"]
 categories = ["web-programming::http-server"]
 version.workspace = true

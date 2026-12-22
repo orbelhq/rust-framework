@@ -84,7 +84,7 @@ pub struct Config {
 /// Where the tables of the API are.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum StorageDriver {
-    /// In JSON files, enough to prototype without a database.
+    /// In JSON files, enough to start without a database.
     #[default]
     Json,
     /// In the database of `DATABASE_URL`.
