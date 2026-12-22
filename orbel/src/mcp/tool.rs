@@ -5,12 +5,11 @@ use axum::extract::Request;
 use http::header::{
     ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue, IF_MATCH, IF_NONE_MATCH, TRANSFER_ENCODING,
 };
-use http::{Extensions, Method, StatusCode, Uri};
+use http::{Method, StatusCode, Uri};
 use serde_json::{Map, Value, json};
 
 use super::message::Message;
 use super::sender::Sender;
-use crate::client::ClientIp;
 use crate::extract::encoded_segment;
 use crate::router::{Route, RouteError};
 
@@ -88,7 +87,7 @@ impl Tool {
         *request.uri_mut() = target;
         *request.method_mut() = self.method.clone();
         *request.headers_mut() = forwarded(&sender.headers);
-        request.extensions_mut().extend(sender.client.map(attached).unwrap_or_default());
+        request.extensions_mut().extend(sender.known.clone());
 
         Some(request)
     }
@@ -106,13 +105,6 @@ impl Tool {
 /// The body of the arguments that neither the path nor the query string took.
 fn content(arguments: Map<String, Value>) -> Body {
     if arguments.is_empty() { Body::empty() } else { Body::from(Value::from(arguments).to_string()) }
-}
-
-/// What a request carries of its client.
-fn attached(client: ClientIp) -> Extensions {
-    let mut extensions = Extensions::new();
-    extensions.insert(client);
-    extensions
 }
 
 /// An argument as the pairs of a query string.

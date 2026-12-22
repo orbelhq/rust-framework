@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use super::form::{Node, Sent};
+use super::optional::refuse_null;
 use super::{query, refusal};
 use crate::reply::Result;
 
@@ -26,8 +27,10 @@ impl Contract {
             settings.inline_subschemas = true;
             settings.definitions_path = "/components/schemas".into();
         });
-        let mut generator = settings.into_generator();
+        // The generator transforms the definitions, not the schema of the type itself.
+        let mut generator = settings.with_transform(refuse_null).into_generator();
         let mut schema = generator.subschema_for::<T>();
+        refuse_null(&mut schema);
         schema.insert("components".into(), json!({ "schemas": generator.take_definitions(true) }));
 
         Self::compiled(schema.to_value())

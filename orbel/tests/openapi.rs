@@ -144,7 +144,7 @@ fn describes_the_body() -> Test {
     let properties = json!({
         "email": { "type": "string", "format": "email" },
         "site": { "type": ["string", "null"], "format": "uri" },
-        "seats": { "type": ["integer", "null"], "format": "uint32", "minimum": 1, "maximum": 9 },
+        "seats": { "type": "integer", "format": "uint32", "minimum": 1, "maximum": 9 },
         "type": { "type": "array", "items": kind, "maxItems": 3 },
     });
 
@@ -159,7 +159,7 @@ fn describes_the_body() -> Test {
 
 #[test]
 fn describes_an_input_that_contains_itself() -> Test {
-    let again = json!({ "anyOf": [{ "$ref": "#/components/schemas/Replaced" }, { "type": "null" }] });
+    let again = json!({ "anyOf": [{ "$ref": "#/components/schemas/Replaced" }] });
 
     let body = part("/paths/~1v1~1tickets/post/requestBody/content/application~1json/schema")?;
 
@@ -172,7 +172,7 @@ fn describes_an_input_that_contains_itself() -> Test {
 #[test]
 fn describes_the_parameters() -> Test {
     let sort = json!({ "type": "string", "enum": ["name", "-id"] });
-    let name = json!({ "type": ["string", "null"], "maxLength": 80 });
+    let name = json!({ "type": "string", "maxLength": 80 });
     let size = json!({ "type": "integer", "minimum": 1, "maximum": 100, "default": 20 });
     let expected = json!([
         { "name": "name", "in": "query", "required": false, "schema": name },

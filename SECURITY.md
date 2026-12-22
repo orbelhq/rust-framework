@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-No version is released yet.
+Orbel for Rust has only pre-releases, `0.1.0-alpha.*`: the last one alone gets fixes. It is not ready for production.
 
 ## Reporting a vulnerability
 

@@ -3,6 +3,7 @@
 
 mod contract;
 mod form;
+mod optional;
 mod patch;
 mod query;
 mod refusal;

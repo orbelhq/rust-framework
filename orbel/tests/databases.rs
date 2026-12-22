@@ -4,6 +4,7 @@ use std::error::Error;
 use std::path::Path;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use orbel::{
     Config, Database, Model, Paging, Problem, Secret, StatusCode, Storage, StorageDriver, StorageError, Table, Values,
 };
@@ -95,6 +96,7 @@ async fn use_table(books: &Table<Book>) -> Test {
     read_page(books).await?;
     change_models(books).await?;
     refuse_twice(books).await?;
+    change_if_seen(books).await?;
     change_at_once(books).await
 }
 
@@ -129,6 +131,22 @@ async fn refuse_twice(books: &Table<Book>) -> Test {
     Ok(())
 }
 
+/// Refuses a book that is not in the version that a client saw.
+fn seen(book: &Book) -> orbel::Result<()> {
+    if book.pages == Some(612) { Ok(()) } else { Err(Problem::new(StatusCode::PRECONDITION_FAILED, "It changed.")) }
+}
+
+/// Of ten clients that saw the same version of a book, one changes it.
+async fn change_if_seen(books: &Table<Book>) -> Test {
+    let changes = join_all((0..10).map(|_| books.update_if(2, seen, add_page))).await;
+    let refused = changes.iter().filter(|change| matches!(change, Err(StorageError::Refused(_)))).count();
+
+    assert_eq!((refused, books.find(2).await?.and_then(|book| book.pages)), (9, Some(613)));
+    assert_eq!(books.delete_if(2, seen).await.err().map(status), Some(412));
+    assert_eq!((books.update_if(7, seen, add_page).await?, books.delete_if(7, seen).await?), (None, false));
+    Ok(())
+}
+
 fn status(error: StorageError) -> u16 {
     Problem::from(error).status().as_u16()
 }
@@ -143,7 +161,7 @@ async fn change_at_once(books: &Table<Book>) -> Test {
         tokio::try_join!(books.update(2, add_page), books.update(2, add_page), books.update(2, add_page))?;
     }
 
-    assert_eq!(books.find(2).await?.and_then(|book| book.pages), Some(642));
+    assert_eq!(books.find(2).await?.and_then(|book| book.pages), Some(643));
     Ok(())
 }
 

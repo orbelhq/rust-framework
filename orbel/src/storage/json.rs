@@ -10,8 +10,8 @@ use futures_util::FutureExt;
 use sea_query::{Value, sea_value_to_json_value};
 use serde_json::Value as Json;
 
-use super::records::{Answer, Change, Query, Records, Result, Sort};
-use super::rows::{change, insert, read};
+use super::records::{Answer, Change, Check, Query, Records, Result, Sort};
+use super::rows;
 use super::{Model, StorageError};
 use crate::page::{Page, Paging};
 
@@ -27,7 +27,7 @@ struct Row<T> {
 impl JsonTable {
     /// The models of the query, in order: O(n log n) in the number of models of the table.
     async fn select<T: Model>(&self, query: Query) -> Result<Vec<T>> {
-        let rows: Vec<Row<T>> = read(&self.0).await?.into_values().flatten().map(Row::new).collect();
+        let rows: Vec<Row<T>> = rows::read(&self.0).await?.into_values().flatten().map(Row::new).collect();
         check(rows.first(), &query)?;
         let filters: Vec<(&str, Json)> = query.filters.iter().map(|(name, value)| (*name, json(value))).collect();
         let mut selected: Vec<Row<T>> = rows.into_iter().filter(|row| row.equals(&filters)).collect();
@@ -35,18 +35,6 @@ impl JsonTable {
         // The rows come by id, and a stable sort keeps this order between equal ones.
         selected.sort_by(|one, other| one.compare(other, query.sort));
         Ok(selected.into_iter().map(|row| row.model).collect())
-    }
-
-    async fn change<T: Model>(&self, id: i64, update: Change<T>) -> Result<Option<T>> {
-        let changed = change(&self.0, move |rows| {
-            let model = rows.get_mut(&id)?.as_mut()?;
-            update(model);
-            *model.id_mut() = id;
-
-            Some(model.clone())
-        });
-
-        Ok(changed.await?)
     }
 }
 
@@ -60,17 +48,15 @@ impl<T: Model> Records<T> for JsonTable {
     }
 
     fn create(&self, model: T) -> Answer<'_, T> {
-        change(&self.0, |rows| insert(rows, model)).map(|created| Ok(created?)).boxed()
+        rows::locked::<T, _>(&self.0, |folder| rows::insert(folder, model)).boxed()
     }
 
-    fn update(&self, id: i64, update: Change<T>) -> Answer<'_, Option<T>> {
-        self.change(id, update).boxed()
+    fn update(&self, id: i64, allow: Check<T>, update: Change<T>) -> Answer<'_, Option<T>> {
+        rows::locked::<T, _>(&self.0, move |folder| rows::change(folder, id, allow, update)).boxed()
     }
 
-    fn delete(&self, id: i64) -> Answer<'_, bool> {
-        let deleted = change::<T, _>(&self.0, move |rows| rows.get_mut(&id).and_then(Option::take).is_some());
-
-        deleted.map(|deleted| Ok(deleted?)).boxed()
+    fn delete(&self, id: i64, allow: Check<T>) -> Answer<'_, bool> {
+        rows::locked::<T, _>(&self.0, move |folder| rows::remove(folder, id, allow)).boxed()
     }
 }
 

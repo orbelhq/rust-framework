@@ -1,17 +1,19 @@
 use axum::extract::Request;
 use http::header::{HOST, HeaderMap, HeaderName, ORIGIN};
 use http::uri::Authority;
-use http::{StatusCode, Uri};
+use http::{Extensions, StatusCode, Uri};
 
 use crate::client::ClientIp;
+use crate::middleware::Counted;
 use crate::problem::Problem;
 use crate::reply::Result;
 
-/// Who sent a message: its headers and its address, which the request of a tool repeats.
+/// Who sent a message, as the request of a tool repeats it.
 #[derive(Debug)]
 pub(super) struct Sender {
     pub(super) headers: HeaderMap,
-    pub(super) client: Option<ClientIp>,
+    /// The address of the client, and the limits that counted its message.
+    pub(super) known: Extensions,
 }
 
 impl Sender {
@@ -22,7 +24,18 @@ impl Sender {
             return Err(Problem::new(StatusCode::FORBIDDEN, "MCP messages from another origin are refused."));
         }
 
-        Ok(Self { headers: request.headers().clone(), client: request.extensions().get().copied() })
+        let mut known = Extensions::new();
+        keep::<ClientIp>(request, &mut known);
+        keep::<Counted>(request, &mut known);
+
+        Ok(Self { headers: request.headers().clone(), known })
+    }
+}
+
+/// Copies what the request knows of this type, if anything.
+fn keep<T: Clone + Send + Sync + 'static>(request: &Request, known: &mut Extensions) {
+    if let Some(value) = request.extensions().get::<T>() {
+        known.insert(value.clone());
     }
 }
 
