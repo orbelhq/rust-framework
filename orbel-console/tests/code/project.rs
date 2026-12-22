@@ -12,22 +12,35 @@ pub(crate) type Test = Result<(), Box<dyn Error>>;
 /// The lints of every project, which `orbel-check` pins with the first files.
 const LINTS: &str = include_str!("../../../orbel-check/config/lints.toml");
 
-const FILES: [(&str, &str); 8] = [
+const FILES: [(&str, &str); 9] = [
     ("clippy.toml", include_str!("../../../orbel-check/config/clippy.toml")),
     ("rustfmt.toml", include_str!("../../../orbel-check/config/rustfmt.toml")),
     ("rust-toolchain.toml", include_str!("../../../orbel-check/config/rust-toolchain.toml")),
     (".cargo/config.toml", include_str!("../../../orbel-check/config/cargo-config.toml")),
     ("xtask/src/main.rs", include_str!("../../../orbel-check/config/xtask.rs")),
     ("src/lib.rs", LIBRARY),
+    ("src/context.rs", CONTEXT),
     ("src/routes.rs", API),
     ("src/routes/v1.rs", VERSION),
 ];
 
-const LIBRARY: &str = "//! An API.\n\nmod routes;\n\npub use routes::api;\n";
+const LIBRARY: &str = "//! An API.\n\nmod context;\nmod routes;\n\npub use routes::api;\n";
+
+const CONTEXT: &str = "use orbel::{Config, Storage};
+
+/// What the domains are built from.
+#[derive(Debug)]
+pub(crate) struct Context {
+    pub(crate) config: Config,
+    pub(crate) storage: Storage,
+}
+";
 
 const API: &str = r"mod v1;
 
 use orbel::{Api, App, Config, Storage};
+
+use crate::context::Context;
 
 /// The API.
 ///
@@ -36,17 +49,20 @@ use orbel::{Api, App, Config, Storage};
 /// When the tables cannot be opened.
 pub async fn api(config: Config) -> Result<Api, Box<dyn std::error::Error>> {
     let storage = Storage::open(&config).await?;
+    let context = Context { config, storage };
 
-    Ok(App::new(config).version(1, v1::routes(&storage)).build()?)
+    Ok(App::new(context.config.clone()).version(1, v1::routes(&context)).build()?)
 }
 ";
 
-const VERSION: &str = "use orbel::{Router, Storage};
+const VERSION: &str = "use orbel::Router;
 
-const DOMAINS: &[fn(&Storage) -> Router] = &[];
+use crate::context::Context;
 
-pub(super) fn routes(storage: &Storage) -> Router {
-    DOMAINS.iter().fold(Router::new(), |router, routes| router.merge(routes(storage)))
+const DOMAINS: &[fn(&Context) -> Router] = &[];
+
+pub(super) fn routes(context: &Context) -> Router {
+    DOMAINS.iter().fold(Router::new(), |router, routes| router.merge(routes(context)))
 }
 ";
 

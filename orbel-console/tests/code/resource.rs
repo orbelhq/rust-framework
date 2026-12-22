@@ -30,7 +30,7 @@ async fn adds_each_domain_to_the_version() -> Test {
     make(&project, &["Address", "lines:array"]).await?;
     let version = read(&project, "src/routes/v1.rs")?;
 
-    assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod categories;\nmod routes;\n"));
+    assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod categories;\nmod context;\nmod routes;\n"));
     assert!(version.contains("= &[crate::categories::routes, crate::addresses::routes];\n"), "{version}");
     Ok(())
 }

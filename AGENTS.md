@@ -121,7 +121,7 @@ says where each one keeps each concept.
 | `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the layers of tower-http around every request: id, log, headers |
 | `gzip.rs`, `deprecation.rs`, `docs.rs` | The compression of tower-http and the tag of a compressed body; the headers of a version that ends; the page of `/docs`, which comes from the Go core |
 | `middleware.rs` | `cors` on tower-http, `Throttle` and its `RateCounter`, in memory unless servers share one, the `Host` names that the API answers |
-| `config.rs`, `client.rs` | `Config` from `.env` and the environment; `ClientIp`, behind the trusted proxies |
+| `config.rs`, `client.rs` | `Config` from `.env` and the environment, whose `Variables` hold the settings of the project; `ClientIp`, behind the trusted proxies |
 | `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes |
 | `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
 | `storage.rs` | `Storage`: JSON files or a `Database`, by `STORAGE_DRIVER`; `Table<T>`, `Model` and `Selection`, the same on both. `Records` is what each kind of storage does: `json.rs` in memory, `sql.rs` with the statements of sea-query; `Engine` is what differs between the databases |

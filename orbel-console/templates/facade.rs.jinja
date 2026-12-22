@@ -12,6 +12,8 @@ mod interface;
 
 use orbel::{Router, Storage};
 
+use crate::context::Context;
+
 pub(crate) use application::{{ names.models }};
 
 /// The use cases of the {{ names.many }} kept in this storage.
@@ -23,7 +25,7 @@ pub(crate) fn service(storage: &Storage) -> {{ names.models }} {
 ///
 /// They are open to anyone: before you put the API online, protect those that change something with
 /// `.require_session()`.
-pub(crate) fn routes(storage: &Storage) -> Router {
+pub(crate) fn routes(context: &Context) -> Router {
     Router::new()
         .get("/{{ names.path }}", interface::list)
         .summary("List the {{ names.many }}")
@@ -35,5 +37,5 @@ pub(crate) fn routes(storage: &Storage) -> Router {
         .summary("Change {{ names.one }}")
         .delete("/{{ names.path }}/{id}", interface::delete)
         .summary("Delete {{ names.one }}")
-        .with_state(service(storage))
+        .with_state(service(&context.storage))
 }

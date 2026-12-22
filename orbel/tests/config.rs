@@ -1,6 +1,5 @@
 //! The settings read from the variables and the `.env` file.
 
-use std::collections::HashMap;
 use std::error::Error;
 use std::path::Path;
 use std::time::Duration;
@@ -11,9 +10,7 @@ use orbel::{Config, ConfigError, Host, Secret, StorageDriver};
 type Test = Result<(), Box<dyn Error>>;
 
 fn config(variables: &[(&str, &str)]) -> Result<Config, ConfigError> {
-    let owned = variables.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
-
-    Config::from_variables(&owned.collect::<HashMap<_, _>>())
+    Config::from_variables(&variables.iter().copied().collect())
 }
 
 #[test]
@@ -140,6 +137,17 @@ fn names_the_variable_that_is_wrong() {
     assert_eq!(message("TRUSTED_PROXIES", "10.0.0.0/8,"), expected("TRUSTED_PROXIES"));
 }
 
+#[test]
+fn keeps_the_variables_of_the_project() -> Test {
+    let read = config(&[("PER_MINUTE", "5"), ("REGION", "eu"), ("EMPTY", " ")])?;
+
+    assert_eq!(read.variables.get::<u32>("PER_MINUTE")?, Some(5));
+    assert_eq!(read.variables.get::<u32>("EMPTY")?, None);
+    assert!(read.variables.get::<u32>("REGION").is_err());
+    assert_eq!(format!("{:?}", read.variables), "Variables(hidden)");
+    Ok(())
+}
+
 /// The configuration loaded from a file that holds `text`.
 fn loaded(name: &str, text: &str) -> io::Result<Result<Config, ConfigError>> {
     let file = env::temp_dir().join(format!("orbel-{name}-{}.env", process::id()));
@@ -152,7 +160,10 @@ fn loaded(name: &str, text: &str) -> io::Result<Result<Config, ConfigError>> {
 
 #[test]
 fn loads_a_file_that_may_be_missing() -> Test {
-    assert_eq!(loaded("valid", "# The port\nPORT=\"9001\"\n")??.address.port(), 9001);
+    let read = loaded("valid", "# The port\nPORT=\"9001\"\nREGION=eu\n")??;
+
+    assert_eq!(read.address.port(), 9001);
+    assert_eq!(read.variables.get::<String>("REGION")?.as_deref(), Some("eu"));
     assert_eq!(Config::load(Path::new("missing.env"))?.address.port(), 8000);
     Ok(())
 }

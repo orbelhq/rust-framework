@@ -12,11 +12,17 @@ All notable changes to this project are documented in this file. The format foll
   Redis, so that a limit holds for all of them. A counter that fails answers `500`. Without `shared`,
   each process still counts in its memory.
 
+- `Config::variables` gives the variables of the environment and of `.env`, where a project reads settings of its own:
+  `config.variables.get::<u32>("SIGN_INS_PER_MINUTE")?`. A test sets them without the environment.
 - Two extractors can share an argument of a handler, `(Path(id), precondition): (Path<i64>, Precondition)`: one that
   takes more than four, such as an update with a session and an `If-Match`, needs no extractor of its own.
 
 ### Changed
 
+- **Breaking:** `make resource` and `make api` write façades whose `routes` take the `Context` of the project, from
+  `src/context.rs`, rather than its `Storage`: a domain can then use the sessions, the uploads or a setting. Take this
+  file from the skeleton, with `src/routes.rs` and `src/routes/v1.rs`.
+- **Breaking:** `Config::from_variables` takes `Variables`, which any pairs of texts collect into.
 - **Breaking:** the strict rules refuse `#[rustfmt::skip]`, `#[coverage]` and a `cfg` on anything but a test, a
   feature or a platform, such as `cfg(coverage)` or `cfg(any())`. `xtask/src/main.rs` is a pinned file, the
   `orbel` crates need an exact version, without a `[patch]` of them nor a `[replace]`, and no `.clippy.toml`,
