@@ -2,6 +2,7 @@
 //! fields are wrong.
 
 mod contract;
+mod form;
 mod patch;
 mod query;
 mod refusal;
@@ -19,6 +20,7 @@ use serde_json::Value;
 use crate::problem::Problem;
 use crate::reply::Result;
 pub(crate) use contract::Contract;
+pub(crate) use form::Sent;
 pub use patch::Patch;
 
 /// The entries of a list, or the value alone: a keyword of JSON Schema such as `type` takes both.

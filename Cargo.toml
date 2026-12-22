@@ -13,7 +13,7 @@ authors = ["Orbel contributors"]
 
 [workspace.dependencies]
 orbel-check = { path = "orbel-check" }
-axum = { version = "0.8.9", default-features = false, features = ["json", "tokio"] }
+axum = { version = "0.8.9", default-features = false, features = ["json", "multipart", "tokio"] }
 axum-server = { version = "0.9.2", default-features = false }
 base64 = "0.22.1"
 bytes = "1.12.2"
@@ -24,6 +24,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 getrandom = { version = "0.4.4", features = ["std"] }
 hmac = "0.13.0"
 http = "1.6.0"
+infer = { version = "0.22.0", default-features = false }
 ipnet = "2.12.3"
 jsonschema = { version = "0.67.0", default-features = false }
 matchit = "0.8.4"
@@ -36,6 +37,7 @@ sea-query = { version = "1.0.2", default-features = false, features = [
 ] }
 sea-query-sqlx = { version = "0.9.1", features = ["sqlx-mysql", "sqlx-postgres", "sqlx-sqlite", "with-json", "with-time"] }
 serde = { version = "1.0.230", features = ["derive"] }
+serde_bytes = "0.11.19"
 serde_json = "1.0.157"
 serde_path_to_error = "0.1.20"
 sha2 = "0.11.3"

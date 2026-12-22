@@ -51,11 +51,12 @@ fn reads_each_variable() -> Test {
 
 #[test]
 fn reads_the_folders() -> Test {
-    let read = config(&[("CACHE_PATH", "/var/cache/api"), ("STORAGE_PATH", "/var/lib/api")])?;
+    let read =
+        config(&[("CACHE_PATH", "/var/cache/api"), ("UPLOAD_PATH", "/srv/files"), ("STORAGE_PATH", "/var/lib/api")])?;
 
     assert_eq!(
-        (read.cache_path.as_path(), read.storage_path.as_path()),
-        (Path::new("/var/cache/api"), Path::new("/var/lib/api"))
+        (read.cache_path.as_path(), read.upload_path.as_path(), read.storage_path.as_path()),
+        (Path::new("/var/cache/api"), Path::new("/srv/files"), Path::new("/var/lib/api"))
     );
     Ok(())
 }

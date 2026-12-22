@@ -1,21 +1,37 @@
+mod form;
 mod json;
 mod query;
 mod target;
 
-use axum::extract::FromRequestParts;
-use http::StatusCode;
+use std::time::Duration;
+
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Request};
+use http::header::CONTENT_TYPE;
 use http::request::Parts;
+use http::{HeaderMap, StatusCode};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
+use tokio::time::timeout;
 
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
+use crate::reply::Result;
 
+pub use form::Form;
 pub use json::Json;
 pub(crate) use json::read_object;
 pub use query::Query;
 pub use target::Target;
 pub(crate) use target::encoded_segment;
+
+/// How long a client may take to send its body.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// The largest body read, 1 MB.
+const MAX_BODY_BYTES: usize = 1 << 20;
+/// The largest form read, 10 MB with its files.
+const MAX_FORM_BYTES: usize = 10 << 20;
+/// The media type of a form with files.
+const FORM: &str = "multipart/form-data";
 
 /// The parameters of the path, as [`axum::extract::Path`] reads them: `Path<i64>` for one, `Path<(i64, i64)>` for two
 /// in their order, or a struct that has a field for each name.
@@ -28,7 +44,7 @@ pub struct Path<T>(pub T);
 impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T> {
     type Rejection = Problem;
 
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Problem> {
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self> {
         let read = axum::extract::Path::from_request_parts(parts, state).await;
 
         read.map(|axum::extract::Path(value)| Self(value)).map_err(|_| no_route(parts.uri.path()))
@@ -44,4 +60,31 @@ impl<T: JsonSchema> Describe for Path<T> {
 /// The 404 of a path that no route matches.
 pub(crate) fn no_route(path: &str) -> Problem {
     Problem::new(StatusCode::NOT_FOUND, format!("No route matches \"{path}\"."))
+}
+
+/// Gives the request the limit of its body, that of a form or of any other one. A route may set another.
+pub(crate) async fn limited(mut request: Request) -> Request {
+    let form = media_type(request.headers()).is_some_and(|media| media == FORM);
+    DefaultBodyLimit::max(if form { MAX_FORM_BYTES } else { MAX_BODY_BYTES }).apply(&mut request);
+
+    request
+}
+
+/// The media type that the client declares, without its parameters: `application/json; charset=utf-8` is
+/// `application/json`.
+fn media_type(headers: &HeaderMap) -> Option<String> {
+    let declared = headers.get(CONTENT_TYPE)?.to_str().unwrap_or_default();
+
+    declared.split(';').next().map(|media| media.trim().to_ascii_lowercase())
+}
+
+/// The body, or the `408` of a client that takes too long to send it.
+async fn in_time<T>(body: impl Future<Output = Result<T>>) -> Result<T> {
+    let late = |_| Problem::new(StatusCode::REQUEST_TIMEOUT, "The request body took too long to arrive.");
+
+    timeout(READ_TIMEOUT, body).await.map_err(late)?
+}
+
+fn too_large() -> Problem {
+    Problem::new(StatusCode::PAYLOAD_TOO_LARGE, "The request body is too large.")
 }

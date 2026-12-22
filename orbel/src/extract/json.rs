@@ -1,22 +1,17 @@
-use std::time::Duration;
-
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{FromRequest, Request};
+use futures_util::TryFutureExt;
 use http::StatusCode;
-use http::header::CONTENT_TYPE;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use tokio::time::timeout;
 
+use super::{in_time, media_type, too_large};
 use crate::input::Contracts;
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
 use crate::reply::Result;
-
-/// How long a client may take to send its body.
-const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The validated JSON body, of a type that derives `serde::Deserialize` and
 /// `schemars::JsonSchema`: the last argument of a handler, as Axum asks of what reads the body.
@@ -46,7 +41,7 @@ impl<T: JsonSchema + 'static> Describe for Json<T> {
 
 /// The object of the JSON body, empty without a body.
 pub(crate) async fn read_object(request: Request) -> Result<Map<String, Value>> {
-    let declared = request.headers().get(CONTENT_TYPE).map(|media| essence(media.to_str().unwrap_or_default()));
+    let declared = media_type(request.headers());
 
     // A declared type that is not JSON is refused even without a body: a form of another site always declares one.
     if declared.as_deref().is_some_and(|media| !is_json(media)) {
@@ -57,14 +52,12 @@ pub(crate) async fn read_object(request: Request) -> Result<Map<String, Value>> 
 }
 
 async fn read(request: Request) -> Result<Bytes> {
-    let late = |_| Problem::new(StatusCode::REQUEST_TIMEOUT, "The request body took too long to arrive.");
-
-    timeout(READ_TIMEOUT, Bytes::from_request(request, &())).await.map_err(late)?.map_err(unreadable)
+    in_time(Bytes::from_request(request, &()).map_err(unreadable)).await
 }
 
 fn unreadable(rejection: BytesRejection) -> Problem {
     if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        return Problem::new(StatusCode::PAYLOAD_TOO_LARGE, "The request body is too large.");
+        return too_large();
     }
 
     Problem::new(StatusCode::BAD_REQUEST, "The request body could not be read.").with_cause(rejection)
@@ -91,11 +84,6 @@ fn parsed(content: &[u8]) -> Result<Map<String, Value>> {
         Value::Object(members) => Ok(members),
         _ => Err(refusal("The request body must be a JSON object.")),
     }
-}
-
-/// The media type without its parameters: `application/json; charset=utf-8` is `application/json`.
-fn essence(content_type: &str) -> String {
-    content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase()
 }
 
 /// `application/json`, or a type with the `+json` suffix of RFC 6839.

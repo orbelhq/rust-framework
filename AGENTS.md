@@ -97,8 +97,8 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 | `app.rs`, `api.rs` | `App`, which declares the versions and the middlewares; `Api`, the whole as one service of tower |
 | `server.rs` | `Api::run` and `Api::serve`: `axum-server` with the timeouts that `axum::serve` cannot set, and a graceful stop |
 | `router.rs`, `router/paths.rs`, `version.rs` | `Router<S>`: the routes of Axum with what describes them, the check of their paths, `Accept-Version` |
-| `handler.rs`, `extract.rs` | What describes a handler of Axum of up to four extractors; `Path`, `Query`, `Json`, `Paging`, `Target`, whose rejections are a `Problem` |
-| `input.rs` | The contract of an input: its JSON Schema, compiled at start, the text of a query string as JSON, the messages of the `422`; `Patch<T>` |
+| `handler.rs`, `extract.rs` | What describes a handler of Axum of up to four extractors; `Path`, `Query`, `Json`, `Form`, `Paging`, `Target`, whose rejections are a `Problem` |
+| `input.rs` | The contract of an input: its JSON Schema, compiled at start, the text of a query string as JSON, the messages of the `422`; the form that serde reads with its files; `Patch<T>` |
 | `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |
 | `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the layers of tower-http around every request: id, log, headers |
 | `gzip.rs`, `deprecation.rs`, `docs.rs` | The compression of tower-http and the tag of a compressed body; the headers of a version that ends; the page of `/docs`, which comes from the Go core |
@@ -107,7 +107,8 @@ doctests, and branches inside combinators (`map_or`, `and_then`).
 | `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes |
 | `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
 | `storage.rs` | `Storage`: JSON files or a `Database`, by `STORAGE_DRIVER`; `Table<T>`, `Model` and `Selection`, the same on both. `Records` is what each kind of storage does: `json.rs` in memory, `sql.rs` with the statements of sea-query; `Engine` is what differs between the databases |
-| `file.rs` | The files that the cache and the tables write, each replaced whole |
+| `file.rs` | The files that the cache, the tables and the uploads write, each replaced whole |
+| `upload.rs` | `Upload` and `Image`, the files of a form; `Uploads`, the folder that keeps them |
 | `cache.rs` | `Cache`: one file for each key, written apart then renamed |
 | `session.rs`, `token.rs` | `Sessions` in the cache, `Session<T>` as an argument of a handler, the guard of `Router::require_session`; the application keeps its own users and passwords |
 | `database.rs` | `Database`: the pool of sqlx that `DATABASE_URL` names, its migrations, and the answer to its errors |

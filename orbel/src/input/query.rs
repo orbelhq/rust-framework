@@ -4,13 +4,13 @@ use serde_json::{Map, Value};
 
 use super::entries;
 
-/// The parameters of a query string as the JSON that the schema of the input describes: a text becomes a number, a
-/// boolean or a list where the schema asks for one. An empty parameter, `?name=`, was not sent.
-pub(super) fn members(query: &str, schema: &Value) -> Map<String, Value> {
+/// The parameters of a query string, or the texts of a form, as the JSON that the schema of the input describes: a text
+/// becomes a number, a boolean or a list where the schema asks for one. An empty one, `?name=`, was not sent.
+pub(super) fn members(sent: impl Iterator<Item = (String, String)>, schema: &Value) -> Map<String, Value> {
     let mut parameters: HashMap<String, Vec<String>> = HashMap::new();
 
-    for (name, text) in form_urlencoded::parse(query.as_bytes()).filter(|(_, text)| !text.is_empty()) {
-        parameters.entry(name.into_owned()).or_default().push(text.into_owned());
+    for (name, text) in sent.filter(|(_, text)| !text.is_empty()) {
+        parameters.entry(name).or_default().push(text);
     }
 
     let properties = schema.get("properties").unwrap_or(&Value::Null);

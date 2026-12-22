@@ -15,6 +15,10 @@ All notable changes to this project are documented in this file. The format foll
 - Inputs that serde reads, checked against the JSON Schema that `schemars` derives, by the crate `jsonschema`: a `422` with
   every wrong field, by its name on the wire, and the same rules in the OpenAPI document. `Patch<T>` for a field that a
   client may clear.
+- `Form<T>` reads a `multipart/form-data` body of up to 10 MB, checked as a JSON body is. Its files are fields of the type
+  `Upload`, or `Image` for a JPEG, PNG, GIF or WebP by its content. `Uploads` keeps them under random names in
+  `UPLOAD_PATH`, without an extension that a server could run or a browser show as a page. `Client::post_form` sends one
+  in a test.
 - `Resource`, `Created`, `Page` (`Page::cut` cuts it out of a list in memory), `NoContent`, and errors as RFC 9457
   problem details with `Problem`.
 - `ETag`, `304` and `412`, a request id, safe default headers.
