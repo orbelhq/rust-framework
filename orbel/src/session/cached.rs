@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde_json::Value;
 use time::OffsetDateTime;
 use tower_sessions_core::SessionStore;
 use tower_sessions_core::session::{Id, Record};
@@ -14,18 +16,20 @@ pub(super) struct CachedSessions(pub(super) Cache);
 
 #[async_trait]
 impl SessionStore for CachedSessions {
-    /// No other session has this id: it is the hash of a random token.
+    /// Keeps a new record, under another id when its own is taken: of the calls made at once with an id, one keeps it.
     async fn create(&self, record: &mut Record) -> Result<()> {
+        let added = self.0.add(&key(&record.id), &kept(record), lifetime(record)).await;
+
+        if added.map_err(|error| failure(&error))? {
+            return Ok(());
+        }
+
+        record.id = Id::default();
         self.save(record).await
     }
 
-    /// Keeps the record without its id, of 128 bits, that a JSON value cannot hold: the key has it.
     async fn save(&self, record: &Record) -> Result<()> {
-        let lifetime = Duration::try_from(record.expiry_date - OffsetDateTime::now_utc()).unwrap_or_default();
-
-        let kept = (&record.data, record.expiry_date);
-
-        self.0.set(&key(&record.id), &kept, lifetime).await.map_err(|error| failure(&error))
+        self.0.set(&key(&record.id), &kept(record), lifetime(record)).await.map_err(|error| failure(&error))
     }
 
     async fn load(&self, id: &Id) -> Result<Option<Record>> {
@@ -37,6 +41,15 @@ impl SessionStore for CachedSessions {
     async fn delete(&self, id: &Id) -> Result<()> {
         self.0.delete(&key(id)).await.map_err(|error| failure(&error))
     }
+}
+
+/// The record without its id, of 128 bits, that a JSON value cannot hold: the key has it.
+const fn kept(record: &Record) -> (&HashMap<String, Value>, OffsetDateTime) {
+    (&record.data, record.expiry_date)
+}
+
+fn lifetime(record: &Record) -> Duration {
+    Duration::try_from(record.expiry_date - OffsetDateTime::now_utc()).unwrap_or_default()
 }
 
 fn key(id: &Id) -> String {
