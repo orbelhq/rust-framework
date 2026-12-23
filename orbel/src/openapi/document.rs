@@ -5,7 +5,7 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
 use super::operation::{Operation, describe_header};
-use crate::conditional::TAG_ROLE;
+use crate::conditional::{TAG_ROLE, is_change};
 use crate::config::Config;
 use crate::input::Contracts;
 use crate::router::{Kind, Kinds, Route, RouteError, Segment};
@@ -100,7 +100,7 @@ fn operation(route: &Route, mut operation: Operation<'_>) -> Result<Described, R
     Ok((members, kinds))
 }
 
-/// Describes the `ETag` of a success that shows a resource.
+/// Describes the `ETag` of a success that shows a resource: of a `POST`, what it creates.
 fn describe_tag(openapi: &mut Value, route: &Route) {
     if route.method() != Method::GET && !shows_resource(openapi, route) {
         return;
@@ -109,20 +109,21 @@ fn describe_tag(openapi: &mut Value, route: &Route) {
     let method = route.method().as_str().to_ascii_lowercase();
     let operation = openapi.get_mut("paths").and_then(|paths| paths.get_mut(route.path().to_string())?.get_mut(method));
     let responses = operation.and_then(|operation| operation.get_mut("responses")?.as_object_mut());
-    let answers = responses.into_iter().flatten().filter(|(status, _)| ["200", "201"].contains(&status.as_str()));
+    let tagged: &[&str] = if route.method() == Method::POST { &["201"] } else { &["200", "201"] };
+    let answers = responses.into_iter().flatten().filter(|(status, _)| tagged.contains(&status.as_str()));
 
     answers.for_each(|(_, response)| describe_header(response, "ETag", TAG_ROLE));
 }
 
-/// Tells whether the success of a write shows the same resource as the `GET` of its path, or as that of what it
-/// creates.
+/// Tells whether the success of a write shows the same resource as the next `GET`: that of the path that a `PUT` or a
+/// `PATCH` writes, or that of what the route creates.
 pub(crate) fn shows_resource(openapi: &Value, route: &Route) -> bool {
     let of = |path: &str, method: &str, status: &str| resource(openapi.get("paths")?.get(path)?.get(method)?, status);
     let (path, method) = (route.path().to_string(), route.method().as_str().to_ascii_lowercase());
     let below = openapi.get("paths").and_then(Value::as_object).into_iter().flat_map(Map::keys);
     let created = below.filter(|read| is_under(read, &path)).map(|read| (of(read, "get", "200"), "201"));
-    let changed = (of(&path, "get", "200"), "200");
-    let mut reads = created.chain([changed]).filter(|(read, _)| read.is_some());
+    let changed = is_change(route.method()).then(|| (of(&path, "get", "200"), "200"));
+    let mut reads = created.chain(changed).filter(|(read, _)| read.is_some());
 
     route.method() != Method::GET && reads.any(|(read, status)| of(&path, &method, status) == read)
 }

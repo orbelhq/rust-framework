@@ -79,6 +79,8 @@ All notable changes to this project are documented in this file. The format foll
 - A short text says `Vary: Accept-Encoding` as a long one does, and so does a `304`: a cache could give the short version
   to every client.
 - `Allow` names `OPTIONS`, which every path answers.
+- The `200` of a `POST` or of a `DELETE` has the `ETag` that its handler gives with `Versioned`, or none: it could get the
+  digest of its body, as a `PUT` and a `PATCH` do.
 - A line of the log says its request with `LOG_LEVEL=warn` and `error` too: it had neither its id nor its path.
 - The tests of a project run on MySQL 9.7, which has no `SHA1` function.
 - A client that takes nothing of its answer no longer holds its connection without end.

@@ -215,17 +215,22 @@ pub(crate) async fn answer(request: Request, next: Next) -> Result<Response> {
 /// Adds to a write the `ETag` of the resource that it answers, for the next one: that of a change, and that of a
 /// creation whose `Location` is under the path of the request.
 pub(crate) async fn tagged_write(request: Request, next: Next) -> Result<Response> {
-    let path = request.uri().path().to_owned();
+    let (path, is_change) = (request.uri().path().to_owned(), is_change(request.method()));
     let response = next.run(request).await;
 
-    if shows_resource(&response, &path) { tagged(response, false).await } else { Ok(response) }
+    if shows_resource(&response, (&path, is_change)) { tagged(response, false).await } else { Ok(response) }
 }
 
-fn shows_resource(response: &Response, path: &str) -> bool {
+/// Tells whether the method writes the resource that a `GET` of the same path shows.
+pub(crate) fn is_change(method: &Method) -> bool {
+    [Method::PUT, Method::PATCH].contains(method)
+}
+
+fn shows_resource(response: &Response, (path, is_change): (&str, bool)) -> bool {
     let location = response.headers().get(LOCATION).and_then(|location| location.to_str().ok()?.rsplit_once('/'));
 
     match response.status() {
-        StatusCode::OK => true,
+        StatusCode::OK => is_change,
         StatusCode::CREATED => location.is_some_and(|(folder, _)| folder == path),
         _ => false,
     }
