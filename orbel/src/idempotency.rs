@@ -21,6 +21,8 @@ pub(crate) use keys::Keys;
 use received::received;
 
 const KEY: HeaderName = HeaderName::from_static("idempotency-key");
+/// Tells that the answer is the one that the key already got.
+const REPLAYED: HeaderName = HeaderName::from_static("idempotent-replayed");
 /// The most characters of a key.
 const MAX_KEY_LENGTH: usize = 255;
 /// The digits of the mark of an attempt: 128 random bits.
@@ -64,7 +66,7 @@ pub(crate) async fn once(Extension(keys): Extension<Keys>, request: Request, nex
     let attempt = Attempt { id, fingerprint: fingerprint(&request, &body), owner: owner()? };
 
     match keys.claim(&attempt).await? {
-        Some(kept) => Ok(kept.into_response()),
+        Some(kept) => Ok(([(REPLAYED, "true")], kept).into_response()),
         None => keys.keep(attempt, next.run(request)).await,
     }
 }

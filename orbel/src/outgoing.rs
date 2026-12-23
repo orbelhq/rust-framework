@@ -4,14 +4,15 @@ use std::any::Any;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::Request;
-use axum::middleware::{Next, from_fn};
+use axum::extract::{Request, State};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, COOKIE, HeaderMap, HeaderName, HeaderValue,
     REFERRER_POLICY, SET_COOKIE, VARY, X_CONTENT_TYPE_OPTIONS,
 };
+use tokio::time::timeout;
 use tower::util::BoxCloneSyncService;
 use tower::{ServiceBuilder, ServiceExt};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
@@ -20,7 +21,8 @@ use tower_http::trace::TraceLayer;
 use tracing::Span;
 
 use crate::gzip::{compression, tagged};
-use crate::problem::Problem;
+use crate::problem::{Problem, with_instance};
+use crate::reply::Result;
 use crate::version::{has_version, without_last_slash};
 
 /// A whole API as one service of tower.
@@ -31,7 +33,7 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 const MAX_ID_LENGTH: usize = 64;
 
 /// Gives each request an id and a span in the log, and each answer its default headers, unless a handler set others.
-pub(crate) fn finished(routes: axum::Router) -> ApiService {
+pub(crate) fn finished(routes: axum::Router, write: Duration) -> ApiService {
     let trace =
         TraceLayer::new_for_http().make_span_with(span).on_request(()).on_failure(()).on_response(log).on_eos(());
     let service = ServiceBuilder::new()
@@ -45,7 +47,9 @@ pub(crate) fn finished(routes: axum::Router) -> ApiService {
         .layer(from_fn(finish))
         .map_response(tagged)
         .layer(compression())
+        .layer(from_fn(named))
         .map_response(without_false_length)
+        .layer(from_fn_with_state(write, in_time))
         .map_request(without_last_slash)
         .service(routes);
 
@@ -100,7 +104,7 @@ pub(crate) fn panicked(panic: Box<dyn Any + Send>) -> Response<Body> {
 }
 
 /// The message of a panic without arguments.
-fn literal_message(panic: Box<dyn Any + Send>) -> Result<String, Box<dyn Any + Send>> {
+fn literal_message(panic: Box<dyn Any + Send>) -> std::result::Result<String, Box<dyn Any + Send>> {
     panic.downcast::<&str>().map(|text| (*text).to_owned())
 }
 
@@ -119,9 +123,43 @@ fn is_safe_id(id: &[u8]) -> bool {
     length && id.iter().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
 }
 
+/// Gives a problem the id of its request, that the log has too.
+async fn named(request: Request, next: Next) -> Response {
+    let id = request.headers().get(REQUEST_ID).cloned();
+
+    with_instance(next.run(request).await, id.as_ref())
+}
+
+/// Stops a handler that takes too long: its transactions are rolled back, and its client may try again.
+async fn in_time(State(limit): State<Duration>, request: Request, next: Next) -> Result<Response> {
+    let late = |_| Problem::new(StatusCode::SERVICE_UNAVAILABLE, "The API took too long to answer.");
+
+    timeout(limit, next.run(request)).await.map_err(late)
+}
+
+/// Lets the client use the `200` of a route, or the one that a `304` stands for, without asking again, unless the
+/// handler says it itself.
+pub(crate) async fn kept(State(max_age): State<Duration>, request: Request, next: Next) -> Result<Response> {
+    let scope = if is_signed(request.headers()) { "private, " } else { "" };
+    let mut response = next.run(request).await;
+    let is_shown = [StatusCode::OK, StatusCode::NOT_MODIFIED].contains(&response.status());
+
+    if is_shown && !is_secret(&response) {
+        let value = HeaderValue::try_from(format!("{scope}max-age={}", max_age.as_secs()));
+        response.headers_mut().entry(CACHE_CONTROL).or_insert(value.map_err(Problem::internal)?);
+    }
+
+    Ok(response)
+}
+
+/// Tells whether the request says who sends it.
+fn is_signed(headers: &HeaderMap) -> bool {
+    [AUTHORIZATION, COOKIE].iter().any(|name| headers.contains_key(name))
+}
+
 /// Sets the headers of an answer that depend on its request.
 async fn finish(request: Request, next: Next) -> Response {
-    let signed = [AUTHORIZATION, COOKIE].iter().any(|name| request.headers().contains_key(name));
+    let signed = is_signed(request.headers());
     let unversioned = !has_version(request.uri().path());
     let mut response = next.run(request).await;
     let cache = cache_control(&response, signed);

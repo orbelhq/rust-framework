@@ -6,6 +6,38 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `get("/rates", list).cache(Duration::from_hours(1))`: a client uses the answer for that time without asking again.
+- `Accepted::new(job).location(...).retry_after(...)`: `202` for work that ends later.
+- `Precondition::expected`: the version that `If-Match` names, for a use case that compares it itself.
+- `cargo orbel make migration idempotency` writes the table of the idempotent routes for the database of the project.
+- `READ_HEADER_TIMEOUT`, `READ_TIMEOUT`, `WRITE_TIMEOUT` and `SHUTDOWN_TIMEOUT`, in seconds: how long the server waits for
+  a client, for a handler, and for the requests in flight once it stops.
+- `instance` in every problem: `urn:orbel:request:` and the id of the request, which the log has too.
+- `Idempotent-Replayed: true` on an answer that an `Idempotency-Key` already got.
+
+### Changed
+
+- **Breaking:** an API with an idempotent route does not start without the table `idempotency_keys`.
+- **Breaking:** a route with a `Precondition` whose handler never compares the `If-Match` sent answers a logged `500`: call
+  `check`, `on`, `version` or `expected`.
+- **Breaking:** a version of an aggregate that ends with `-gzip` is refused: it is the end of a compressed tag.
+- **Breaking:** a write without a `Precondition` answers `412` to an `If-None-Match` too: a `PUT` with `If-None-Match: *`
+  wrote over the resource that it asked to leave alone.
+- **Breaking:** the check refuses the storage and a domain in `src/bootstrap/middleware/`, and reads `self::super` as
+  `super`.
+- **Breaking:** the check refuses `std::env`, `std::fs`, `std::net`, `std::os` and `std::process` in the `application`
+  layer.
+- **Breaking:** a handler that takes more than `WRITE_TIMEOUT`, 60 seconds, answers `503`, and its transaction is rolled
+  back.
+- The `409` of a request that still runs says in `Retry-After` what is left of its lease, instead of `1`.
+
+### Fixed
+
+- `?page=` is a parameter left out, not a wrong number.
+- A client that takes nothing of its answer no longer holds its connection without end.
+
 ## [0.1.0-alpha.6] - 2026-12-23
 
 An application is written another way, simpler, and the same one in every language of Orbel. [UPGRADE.md](UPGRADE.md)

@@ -96,6 +96,7 @@ fn write(code: Code, folder: &Path, settings: Result<Config, ConfigError>) -> Re
 
 fn make(code: Make, folder: &Path, settings: Result<Config, ConfigError>) -> Result<Output, Failure> {
     match code {
+        Make::Migration { name } if name == "idempotency" => migration::make_keys((folder, &settings?)),
         Make::Migration { name } => migration::make(&name, folder),
         Make::Resource(asking) => resource::make(asking, (folder, &settings?)),
         Make::Api { document } => api::make(&folder.join(document), (folder, &settings?)),

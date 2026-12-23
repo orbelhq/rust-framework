@@ -3,7 +3,7 @@ use std::path::{Component, Path};
 
 use toml::Table;
 
-use crate::role::{EXPORTS, LIST, Role, START};
+use crate::role::{EXPORTS, LIST, MIDDLEWARE, Role, START};
 
 /// The files that make a module of `src/` a domain: flat, or in layers.
 const ENTRIES: [&str; 3] = ["routes.rs", "service.rs", "module.rs"];
@@ -27,13 +27,7 @@ impl Place {
     pub(crate) fn of(root: &Path, file: &str) -> Option<Self> {
         let module = module(file)?;
         let domains = domains(&root.join("src"));
-        let names: Vec<&str> = module.iter().map(String::as_str).collect();
-        let role = match names.as_slice() {
-            ["bootstrap", "routes"] => LIST,
-            ["bootstrap", _, ..] | ["database", "seeds", ..] => START,
-            [first, ..] if domains.iter().any(|domain| domain == first) => Role::of(&module),
-            _ => return None,
-        };
+        let role = role(&module, &domains)?;
 
         Some(Self { role, module, domains, dependencies: dependencies(root) })
     }
@@ -51,13 +45,14 @@ impl Place {
 
     /// The names of a path from the root of the crate, unless it starts with a crate or a name of the file.
     fn absolute(&self, path: &[String], depth: usize) -> Option<Vec<String>> {
-        let above = path.iter().take_while(|name| *name == "super").count();
+        let within = path.iter().take_while(|name| *name == "self").count();
+        let above = path.iter().skip(within).take_while(|name| *name == "super").count();
         let mut around = [self.module.clone(), vec![String::from("mod"); depth]].concat();
         around.truncate(around.len().saturating_sub(above));
 
         match path.first()?.as_str() {
             "crate" => Some(path.iter().skip(1).cloned().collect()),
-            "self" | "super" => Some(around.into_iter().chain(path.iter().skip(above.max(1)).cloned()).collect()),
+            "self" | "super" => Some(around.into_iter().chain(path.iter().skip(within + above).cloned()).collect()),
             _ if self.role == EXPORTS => Some([around.as_slice(), path].concat()),
             // It names a domain that it imported.
             _ => (self.role == LIST).then(|| path.to_vec()),
@@ -84,6 +79,10 @@ impl Place {
             return self.unlisted(domain, name, rest);
         }
 
+        if self.role == MIDDLEWARE {
+            return self.shared(domain);
+        }
+
         if self.role.is_pure {
             return Some(format!("`{domain}` is not for the layer domain, which uses only itself and what computes"));
         }
@@ -92,12 +91,31 @@ impl Place {
             .then(|| format!("`{domain}::{name}` is the entry of another domain: call its service instead"))
     }
 
+    /// Refuses a domain to what holds for all of them.
+    fn shared(&self, domain: &str) -> Option<String> {
+        let is_domain = self.domains.iter().any(|known| known == domain);
+
+        is_domain.then(|| format!("`{domain}` is not for a middleware of the API: it uses HTTP and the core"))
+    }
+
     /// Refuses what the list of the domains does not need.
     fn unlisted(&self, domain: &str, name: &str, rest: &[String]) -> Option<String> {
         let is_domain = self.domains.iter().any(|known| known == domain);
 
         (is_domain && (name != "routes" || !rest.is_empty()))
             .then(|| format!("`{domain}::{name}` is not for the list of the domains: it takes `{domain}::routes`"))
+    }
+}
+
+/// The role of a file by its names in the crate, none for one that no rule is about.
+fn role(module: &[String], domains: &[String]) -> Option<Role> {
+    let names: Vec<&str> = module.iter().map(String::as_str).collect();
+
+    match names.as_slice() {
+        ["bootstrap", "routes"] => Some(LIST),
+        ["bootstrap", "middleware", ..] => Some(MIDDLEWARE),
+        ["bootstrap", _, ..] | ["database", "seeds", ..] => Some(START),
+        _ => domains.contains(module.first()?).then(|| Role::of(module)),
     }
 }
 

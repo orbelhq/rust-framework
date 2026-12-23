@@ -20,6 +20,9 @@ pub use variables::Variables;
 /// The environments where `APP_DEBUG` counts.
 const DEBUG_ENVIRONMENTS: [&str; 3] = ["local", "development", "testing"];
 
+/// The variable of the most connections.
+const MOST: &str = "DATABASE_MAX_CONNECTIONS";
+
 /// The settings of the API, read once at start.
 ///
 /// | Variable | Default | What it does |
@@ -37,6 +40,10 @@ const DEBUG_ENVIRONMENTS: [&str; 3] = ["local", "development", "testing"];
 /// | `IDEMPOTENCY_LIFETIME` | `86400` | How long an idempotent route keeps an answer, in seconds |
 /// | `DATABASE_URL` | `sqlite:storage/database.sqlite` | `sqlite:...`, `postgres://...` or `mysql://...` |
 /// | `DATABASE_MAX_CONNECTIONS` | `25` | The most connections open at once to the database |
+/// | `READ_HEADER_TIMEOUT` | `10` | Seconds for a client to send the headers of a request, or its next one |
+/// | `READ_TIMEOUT` | `60` | Seconds for a client to send the body of a request |
+/// | `WRITE_TIMEOUT` | `60` | Seconds for a handler to answer, and for a client to read on |
+/// | `SHUTDOWN_TIMEOUT` | `10` | Seconds for the requests in flight once the API stops |
 /// | `TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` names the client: `10.0.0.0/8,192.168.1.10` |
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -69,10 +76,47 @@ pub struct Config {
     pub session_cookie: bool,
     /// How long a route that is [`idempotent`](crate::Route::idempotent) keeps its answer.
     pub idempotency_lifetime: Duration,
+    /// How long the server waits.
+    pub timeouts: Timeouts,
     /// The proxies in front of the API.
     pub trusted_proxies: Vec<IpNet>,
     /// The variables themselves, where the project reads its own settings.
     pub variables: Variables,
+}
+
+/// How long the server waits, so that a slow client cannot hold a connection forever.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+    /// For the headers of a request, and for the next request of a connection.
+    pub read_header: Duration,
+    /// For the body of a request: `408` after it.
+    pub read: Duration,
+    /// For a handler, `503` after it, and for a client that no longer reads its answer.
+    pub write: Duration,
+    /// For the requests in flight once the server stops: give the orchestrator that stops the process a little more.
+    pub shutdown: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        let (short, long) = (Duration::from_secs(10), Duration::from_mins(1));
+
+        Self { read_header: short, read: long, write: long, shutdown: short }
+    }
+}
+
+impl Timeouts {
+    fn from_variables(variables: &Variables) -> Result<Self, ConfigError> {
+        let defaults = Self::default();
+        let read = |name, default| Ok(variables.get(name)?.map_or(default, seconds));
+
+        Ok(Self {
+            read_header: read("READ_HEADER_TIMEOUT", defaults.read_header)?,
+            read: read("READ_TIMEOUT", defaults.read)?,
+            write: read("WRITE_TIMEOUT", defaults.write)?,
+            shutdown: read("SHUTDOWN_TIMEOUT", defaults.shutdown)?,
+        })
+    }
 }
 
 /// A setting that no log shows: its `Debug` hides the value.
@@ -140,6 +184,7 @@ impl Default for Config {
             session_lifetime: Duration::from_hours(2),
             session_cookie: false,
             idempotency_lifetime: Duration::from_hours(24),
+            timeouts: Timeouts::default(),
             trusted_proxies: Vec::new(),
             variables: Variables::default(),
         }
@@ -162,8 +207,8 @@ impl Config {
     ///
     /// When a variable has a value that it cannot take.
     pub fn from_variables(variables: &Variables) -> Result<Self, ConfigError> {
-        let defaults = Self { variables: variables.clone(), ..Self::default() };
-        let most = variables.get("DATABASE_MAX_CONNECTIONS")?.unwrap_or(defaults.database_max_connections);
+        let timeouts = Timeouts::from_variables(variables)?;
+        let defaults = Self { variables: variables.clone(), timeouts, ..Self::default() };
 
         Ok(Self {
             name: variables.get("APP_NAME")?.unwrap_or(defaults.name),
@@ -173,7 +218,7 @@ impl Config {
             address: address(variables, defaults.address)?,
             log_level: variables.get("LOG_LEVEL")?.unwrap_or(defaults.log_level),
             database_url: variables.get("DATABASE_URL")?.unwrap_or(defaults.database_url),
-            database_max_connections: most,
+            database_max_connections: variables.get(MOST)?.unwrap_or(defaults.database_max_connections),
             cache_path: variables.get("CACHE_PATH")?.unwrap_or(defaults.cache_path),
             upload_path: variables.get("UPLOAD_PATH")?.unwrap_or(defaults.upload_path),
             session_lifetime: variables.get("SESSION_LIFETIME")?.map_or(defaults.session_lifetime, seconds),
@@ -202,7 +247,7 @@ fn address(variables: &Variables, default: SocketAddr) -> Result<SocketAddr, Con
     known.ok_or(ConfigError::Variable("HOST"))
 }
 
-/// A lifetime of 0 would open no session, and keep no answer.
+/// A lifetime of 0 would open no session and keep no answer, and a timeout of 0 would answer nobody.
 fn seconds(count: NonZeroU32) -> Duration {
     Duration::from_secs(count.get().into())
 }

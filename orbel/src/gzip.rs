@@ -6,6 +6,9 @@ use tower_http::compression::{CompressionLayer, Predicate};
 /// The size from which a body is worth compressing, 1 KB.
 const SMALLEST: u64 = 1 << 10;
 
+/// What ends the tag of a compressed body.
+pub(crate) const GZIP: &str = "-gzip";
+
 /// Tells whether an answer is of a type that gzip shrinks.
 type IsText = fn(StatusCode, Version, &HeaderMap, &Extensions) -> bool;
 
@@ -43,5 +46,5 @@ pub(crate) fn tagged<B>(mut response: Response<B>) -> Response<B> {
 
 /// `"abc"` becomes `"abc-gzip"`.
 pub(crate) fn gzip_tag(tag: &str) -> String {
-    format!("{}-gzip\"", tag.trim_end_matches('"'))
+    format!("{}{GZIP}\"", tag.trim_end_matches('"'))
 }

@@ -71,11 +71,23 @@ fn keeps_each_layer_to_its_role() -> io::Result<()> {
 fn keeps_the_start_of_the_api_out_of_the_domains() -> io::Result<()> {
     let uses = include_str!("../../fixtures/bootstrap.rs.txt");
     let started = include_str!("../../fixtures/bootstrap-start.expected");
+    let middleware = include_str!("../../fixtures/bootstrap-middleware.expected");
 
     assert_eq!(report_in("src/bootstrap/routes.rs", uses)?, include_str!("../../fixtures/bootstrap-routes.expected"));
     assert_eq!(report_in("src/bootstrap/app.rs", uses)?, started);
     assert_eq!(report_in("src/database/seeds/users.rs", uses)?, started);
+    assert_eq!(report_in("src/bootstrap/middleware/audit.rs", uses)?, middleware);
     assert_eq!(report_in("src/bootstrap.rs", uses)?, "");
     assert_eq!(report_in("src/main.rs", uses)?, "");
+    Ok(())
+}
+
+/// `self::super` is another way to write `super`.
+#[test]
+fn reads_a_path_whatever_its_first_names() -> io::Result<()> {
+    let refused = "`infrastructure` is not for the layer application";
+    let uses = "use self::super::infrastructure::Orders;\nuse self::pay::Pay;\nuse super::infrastructure::Row;\n";
+
+    assert_eq!(report_in("src/orders/application.rs", uses)?, format!("1: {refused}\n3: {refused}\n"));
     Ok(())
 }

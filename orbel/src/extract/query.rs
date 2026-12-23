@@ -66,9 +66,9 @@ fn paging(query: &str) -> Option<Paging> {
     Paging::new(parameter(query, "page", 1)?, parameter(query, "per_page", Paging::DEFAULT_SIZE)?)
 }
 
-/// The number of the parameter `name`, `default` when it is missing, `None` when it is no number.
+/// The number of the parameter `name`, `default` when it is missing or empty, `None` when it is no number.
 fn parameter<T: FromStr>(query: &str, name: &str, default: T) -> Option<T> {
-    let sent = form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == name);
+    let sent = form_urlencoded::parse(query.as_bytes()).find(|(key, text)| key == name && !text.is_empty());
 
     sent.map_or(Some(default), |(_, text)| text.parse().ok())
 }

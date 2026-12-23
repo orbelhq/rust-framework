@@ -104,6 +104,11 @@ fn with(client: Client, name: &'static str, value: &str) -> std::result::Result<
     Ok(client.with_header(header::HeaderName::from_static(name), value.parse()?))
 }
 
+/// What names the occurrence of a problem.
+fn instance(answer: &Answer) -> Option<String> {
+    Some(format!("urn:orbel:request:{}", answer.header("x-request-id")?))
+}
+
 fn detail(answer: &Answer) -> serde_json::Result<Value> {
     answer.at("/detail")
 }
@@ -243,7 +248,8 @@ async fn refuses_a_write_on_another_version() -> Test {
 async fn answers_an_error_as_problem_details() -> Test {
     let conflict = client(false)?.get("/v1/conflict").await?;
     let problem = json!({
-        "type": "about:blank", "title": "Conflict", "status": 409, "detail": "Already published.", "field": "slug"
+        "type": "about:blank", "title": "Conflict", "status": 409, "detail": "Already published.", "field": "slug",
+        "instance": instance(&conflict)
     });
 
     assert_eq!((conflict.status(), conflict.header("retry-after")), (StatusCode::CONFLICT, Some("60")));
@@ -256,12 +262,10 @@ async fn answers_an_error_as_problem_details() -> Test {
 async fn shows_the_cause_of_an_internal_error_in_debug_only() -> Test {
     for path in ["/v1/unwritable", "/v1/panics/text"] {
         let hidden = client(false)?.get(path).await?;
+        let title = "Internal Server Error";
+        let problem = json!({ "type": "about:blank", "title": title, "status": 500, "instance": instance(&hidden) });
 
-        assert_eq!(hidden.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(
-            hidden.json::<Value>()?,
-            json!({ "type": "about:blank", "title": "Internal Server Error", "status": 500 })
-        );
+        assert_eq!((hidden.status(), hidden.json::<Value>()?), (StatusCode::INTERNAL_SERVER_ERROR, problem));
     }
 
     assert_eq!(detail(&client(true)?.get("/v1/unwritable").await?)?, "no JSON for it");

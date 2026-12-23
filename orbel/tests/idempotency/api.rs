@@ -166,7 +166,7 @@ pub(crate) fn with(client: &Client, name: &'static str, value: &str) -> Outcome<
 }
 
 /// The tables, empty, with the types that each database asks for.
-async fn create_tables(storage: &Storage) -> Outcome<()> {
+pub(crate) async fn create_tables(storage: &Storage) -> Outcome<()> {
     let (id, response) = match storage.pool()? {
         Pool::Sqlite(_) => ("INTEGER PRIMARY KEY AUTOINCREMENT", "TEXT"),
         Pool::Postgres(_) => ("BIGSERIAL PRIMARY KEY", "TEXT"),

@@ -40,8 +40,8 @@ pub(super) struct Attempt {
     pub(super) owner: String,
 }
 
-/// The fingerprint, the owner and the answer of a row.
-type Row = (String, String, String);
+/// The fingerprint, the owner, the answer and the end of a row.
+type Row = (String, String, String, i64);
 
 type Stored<T> = std::result::Result<T, StorageError>;
 
@@ -56,15 +56,19 @@ impl Keys {
         let known = self.row(&attempt.id).await?;
         let row = if known.is_some() { known } else { self.take(attempt).await? };
         // No row is left when another attempt has just given the key back.
-        let (fingerprint, owner, response) = row.ok_or_else(still_runs)?;
+        let Some(row) = row else { return Err(still_runs(0)) };
 
-        if owner == attempt.owner { Ok(None) } else { answered(attempt, &fingerprint, &response).map(Some) }
+        if row.1 == attempt.owner { Ok(None) } else { answered(attempt, &row).map(Some) }
     }
 
     /// The row of a key that has not expired.
     async fn row(&self, id: &str) -> Stored<Option<Row>> {
         let mut statement = Query::select();
-        statement.columns([FINGERPRINT, OWNER, RESPONSE]).from(TABLE).and_where(is(id)).and_where(expired().not());
+        statement
+            .columns([FINGERPRINT, OWNER, RESPONSE, EXPIRES_AT])
+            .from(TABLE)
+            .and_where(is(id))
+            .and_where(expired().not());
 
         self.storage.first(&statement).await
     }
@@ -134,6 +138,14 @@ impl Keys {
         }
     }
 
+    /// Reads the table of the keys: without it, each request of a route that needs it would answer `500`.
+    pub(crate) async fn check(&self) -> Stored<()> {
+        let row: Option<(String,)> = self.storage.first(Query::select().column(ID).from(TABLE).limit(1)).await?;
+        drop(row);
+
+        Ok(())
+    }
+
     /// Deletes the keys whose answer is no longer kept.
     pub(crate) async fn delete_expired(&self) -> Stored<()> {
         self.storage.execute(Query::delete().from_table(TABLE).and_where(expired())).await
@@ -141,14 +153,14 @@ impl Keys {
 }
 
 /// The answer that the key of the attempt already got.
-fn answered(attempt: &Attempt, fingerprint: &str, response: &str) -> Result<Kept> {
-    if fingerprint != attempt.fingerprint {
+fn answered(attempt: &Attempt, (fingerprint, _, response, expires_at): &Row) -> Result<Kept> {
+    if *fingerprint != attempt.fingerprint {
         let detail = "This Idempotency-Key came with another request: send a new one.";
         return Err(Problem::new(StatusCode::UNPROCESSABLE_ENTITY, detail));
     }
 
     if response.is_empty() {
-        return Err(still_runs());
+        return Err(still_runs(expires_at.saturating_sub(now())));
     }
 
     serde_json::from_str(response).map_err(Problem::internal)
@@ -165,7 +177,7 @@ async fn hold(storage: &Storage, Attempt { id, owner, .. }: &Attempt) -> Result<
     held.column(OWNER).from(TABLE).and_where(is(id));
     let found: Option<(String,)> = storage.first(&held).await?;
 
-    if found.is_some_and(|(found,)| found == *owner) { Ok(()) } else { Err(still_runs()) }
+    if found.is_some_and(|(found,)| found == *owner) { Ok(()) } else { Err(still_runs(0)) }
 }
 
 /// A key that an attempt has. Dropped before its end, by a panic or a client that leaves, it gives the key back.
@@ -185,11 +197,11 @@ impl Drop for Claim {
     }
 }
 
-/// The `409` of a key that another attempt has.
-fn still_runs() -> Problem {
+/// The `409` of a key that another attempt has, for what is left of its lease, in seconds.
+fn still_runs(left: i64) -> Problem {
     let detail = "The first request with this Idempotency-Key still runs. Try again in a moment.";
 
-    Problem::new(StatusCode::CONFLICT, detail).with_header(RETRY_AFTER, HeaderValue::from_static("1"))
+    Problem::new(StatusCode::CONFLICT, detail).with_header(RETRY_AFTER, HeaderValue::from(Ord::max(left, 1)))
 }
 
 fn is(id: &str) -> Expr {

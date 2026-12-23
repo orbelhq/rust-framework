@@ -1,0 +1,6 @@
+1: `Storage` is storage, which only the service or the infrastructure of a domain uses
+3: `users` is not for a middleware of the API: it uses HTTP and the core
+4: `users` is not for a middleware of the API: it uses HTTP and the core
+5: `users` is not for a middleware of the API: it uses HTTP and the core
+6: `orders` is not for a middleware of the API: it uses HTTP and the core
+10: `orders` is not for a middleware of the API: it uses HTTP and the core

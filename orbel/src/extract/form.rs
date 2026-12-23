@@ -7,7 +7,7 @@ use tempfile::{NamedTempFile, TempPath};
 use tokio::io::AsyncWriteExt;
 use tokio::task::spawn_blocking;
 
-use super::{in_time, is_form, too_large, uncompressed};
+use super::{in_time, is_form, time_to_read, too_large, uncompressed};
 use crate::input::{Contracts, Sent};
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
@@ -86,7 +86,7 @@ async fn sent(mut request: Request) -> Result<Sent> {
 
 /// The form of the body.
 pub(crate) async fn read_form(request: Request) -> Result<Sent> {
-    in_time(read(request)).await
+    in_time(time_to_read(&request), read(request)).await
 }
 
 async fn read(request: Request) -> Result<Sent> {

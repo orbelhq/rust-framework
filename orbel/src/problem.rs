@@ -3,10 +3,10 @@ use std::io;
 use std::sync::Arc;
 use std::{fmt, iter};
 
-use axum::body::Body;
+use axum::body::{Body, HttpBody};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
-use http::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use http::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Map, Value};
 
 /// The reason phrases of RFC 9110 that the `http` crate still writes as RFC 7231 did.
@@ -86,7 +86,8 @@ impl Problem {
         self
     }
 
-    /// Adds a member to the problem document. It never replaces `type`, `title`, `status` or `detail`.
+    /// Adds a member to the problem document. It never replaces `type`, `title`, `status` or `detail`; an
+    /// `instance` replaces the one that names the request.
     #[must_use]
     pub fn with_extension(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
         self.0.extensions.insert(name.into(), value.into());
@@ -176,6 +177,29 @@ pub(crate) fn with_shown_cause(mut response: Response) -> Response {
 
     if let Some(body) = shown {
         *response.body_mut() = body;
+        response.extensions_mut().insert(ShownCause);
+    }
+
+    response
+}
+
+/// Tells that the client reads the cause of the problem.
+#[derive(Debug, Clone, Copy)]
+struct ShownCause;
+
+/// Names the occurrence of a problem by the id of its request, `urn:orbel:request:...`, unless the problem has an
+/// `instance` of its own (RFC 9457 §3.1.5).
+pub(crate) fn with_instance(mut response: Response, id: Option<&HeaderValue>) -> Response {
+    let is_shown = response.extensions().get::<ShownCause>().is_some();
+    let document = response.extensions().get::<Arc<Problem>>().map(|problem| problem.document(is_shown));
+    let Some((mut document, id)) = document.zip(id.and_then(|id| id.to_str().ok())) else { return response };
+    document.entry("instance").or_insert_with(|| format!("urn:orbel:request:{id}").into());
+    let body = Value::Object(document).to_string();
+    response.headers_mut().insert(CONTENT_LENGTH, body.len().into());
+
+    // The answer to a HEAD only has the length of the body.
+    if response.body().size_hint().exact() != Some(0) {
+        *response.body_mut() = Body::from(body);
     }
 
     response

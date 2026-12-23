@@ -7,15 +7,16 @@ use axum::extract::{Request, State};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{self, MethodRouter};
-use http::header::IF_MATCH;
+use http::header::{IF_MATCH, IF_NONE_MATCH};
 use http::{Method, StatusCode};
 use tower::{Layer, Service};
 
 use super::kind::Kind;
 use super::template::Template;
 use super::{Route, refuse_method};
-use crate::conditional::tagged_write;
+use crate::conditional::{compared, tagged_write};
 use crate::extract::no_route;
+use crate::outgoing::kept;
 use crate::problem::Problem;
 use crate::reply::Result;
 use crate::{idempotency, session};
@@ -50,22 +51,22 @@ impl<T> Around for T where
 /// A middleware put around the service of a route.
 pub(super) type Wrap = Arc<dyn Fn(MethodRouter) -> MethodRouter + Send + Sync>;
 
-/// What a write does of `If-Match`.
+/// What a write does of `If-Match` and `If-None-Match`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct VersionCheck {
-    /// Tells whether its handler checks it.
+    /// Tells whether its handler checks them.
     pub(super) is_made: bool,
-    /// Tells whether a request must have it.
+    /// Tells whether a request must have `If-Match`.
     pub(super) is_required: bool,
 }
 
-/// Refuses an `If-Match` that nobody would check, `412`, and a request without one where the route requires it, `428`
-/// (RFC 6585 §3).
+/// Refuses a condition that nobody would check, `412`, such as the `If-None-Match: *` of a `PUT` that must not write
+/// over a resource, and a request without `If-Match` where the route requires it, `428` (RFC 6585 §3).
 async fn check_version(State(check): State<VersionCheck>, request: Request, next: Next) -> Result<Response> {
     let is_sent = request.headers().contains_key(IF_MATCH);
 
-    if is_sent && !check.is_made {
-        let detail = "This route does not check If-Match: send the request without it.";
+    if !check.is_made && [IF_MATCH, IF_NONE_MATCH].iter().any(|name| request.headers().contains_key(name)) {
+        let detail = "This route checks neither If-Match nor If-None-Match: send the request without them.";
         return Err(Problem::new(StatusCode::PRECONDITION_FAILED, detail));
     }
 
@@ -85,6 +86,10 @@ impl Route {
     /// The handler behind what the route declares, then behind its session and its middlewares.
     pub(super) fn service(&self) -> MethodRouter {
         let declared = self.declared(self.service.clone());
+        let declared = match self.max_age {
+            Some(max_age) => declared.route_layer(from_fn_with_state(max_age, kept)),
+            None => declared,
+        };
         let guarded = if self.is_private { declared.route_layer(from_fn(session::require)) } else { declared };
 
         self.layers.iter().rev().fold(guarded, |service, layer| layer(service))
@@ -93,7 +98,8 @@ impl Route {
     /// The handler, which runs once for each `Idempotency-Key` when the route says so, unless its `If-Match` refuses
     /// the request first.
     fn declared(&self, service: MethodRouter) -> MethodRouter {
-        let tagged = if self.write.shows_resource { service.route_layer(from_fn(tagged_write)) } else { service };
+        let compared = if self.version.is_made { service.route_layer(from_fn(compared)) } else { service };
+        let tagged = if self.write.shows_resource { compared.route_layer(from_fn(tagged_write)) } else { compared };
         let once = if self.write.is_idempotent { tagged.route_layer(from_fn(idempotency::once)) } else { tagged };
 
         if *self.method() == Method::GET {

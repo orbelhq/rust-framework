@@ -138,12 +138,27 @@ async fn gives_no_tag_to_another_write() -> Outcome<()> {
     Ok(())
 }
 
+/// It asks to write nothing over a resource that is there.
+#[tokio::test]
+async fn refuses_an_if_none_match_that_nobody_checks() -> Outcome<()> {
+    let checked = http::Request::patch("/v1/books/1").header(header::IF_MATCH, "*");
+    let checked = checked.header(header::IF_NONE_MATCH, "\"old\"").body(bytes::Bytes::new())?;
+    let refused = http::Request::put("/v1/books/1").header(header::IF_NONE_MATCH, "*").body(bytes::Bytes::new())?;
+
+    assert_eq!(client()?.send(refused).await?.status(), StatusCode::PRECONDITION_FAILED);
+    assert_eq!(client()?.send(checked).await?.status(), StatusCode::OK);
+    Ok(())
+}
+
 #[tokio::test]
 async fn refuses_an_if_match_that_nobody_checks() -> Outcome<()> {
     let refused = send(Some("\"1\""), "DELETE", "/v1/books/1").await?;
 
     assert_eq!(refused.status(), StatusCode::PRECONDITION_FAILED);
-    assert_eq!(refused.at("/detail")?, "This route does not check If-Match: send the request without it.");
+    assert_eq!(
+        refused.at("/detail")?,
+        "This route checks neither If-Match nor If-None-Match: send the request without them."
+    );
     assert_eq!(send(None, "DELETE", "/v1/books/1").await?.status(), StatusCode::NO_CONTENT);
     assert_eq!(send(Some("\"1\""), "GET", "/v1/books/1").await?.status(), StatusCode::OK);
     Ok(())

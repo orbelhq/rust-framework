@@ -7,6 +7,17 @@ Before 1.0, any version may need a change. The three crates move together: write
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
+## From 0.1.0-alpha.6 to the next version
+
+- An API with an idempotent route needs its table before it starts: `cargo orbel make migration idempotency`, then
+  `cargo orbel migrate`. A project that has written the migration keeps it.
+- A handler that takes a `Precondition` compares it: `check`, `on` or `version`, or `expected` when the use case does it.
+  To ignore `If-Match`, take the argument out: the route then answers `412` to it.
+- `Config` has a field `timeouts`. A handler that needs more than 60 seconds sets `WRITE_TIMEOUT`, or better answers
+  `Accepted` and goes on after its answer.
+- A use case in `application/` that read a file or a variable gets it from its `infrastructure`, or as an argument.
+- A test that compares a whole problem document has one member more, `instance`.
+
 ## From 0.1.0-alpha.5 to 0.1.0-alpha.6
 
 An application is written another way, simpler, and the same one in every language of Orbel. The former names have no

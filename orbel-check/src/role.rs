@@ -8,10 +8,12 @@ pub(crate) struct Role {
     knows_storage: bool,
     /// Tells whether it uses nothing but itself and what computes in the standard library.
     pub(crate) is_pure: bool,
+    /// The modules of the standard library that it leaves to the infrastructure.
+    system: &'static [&'static str],
 }
 
 /// A role that knows neither HTTP nor the storage.
-const PLAIN: Role = Role { name: "", never: &[], knows_http: false, knows_storage: false, is_pure: false };
+const PLAIN: Role = Role { name: "", never: &[], knows_http: false, knows_storage: false, is_pure: false, system: &[] };
 
 /// The files of a flat domain.
 const FILES: [Role; 5] = [
@@ -31,7 +33,7 @@ const MODEL: Role = Role {
 /// The layers of a domain, and the module that binds them.
 const LAYERS: [Role; 5] = [
     Role { name: "domain", never: &["application", "infrastructure", "http", "module"], is_pure: true, ..PLAIN },
-    Role { name: "application", never: &["infrastructure", "http", "module"], ..PLAIN },
+    Role { name: "application", never: &["infrastructure", "http", "module"], system: &SYSTEM, ..PLAIN },
     Role { name: "infrastructure", never: &["http", "module"], knows_http: true, knows_storage: true, ..PLAIN },
     Role { name: "http", never: &["infrastructure", "module"], knows_http: true, ..PLAIN },
     Role { name: "module", knows_http: true, knows_storage: true, ..PLAIN },
@@ -41,15 +43,21 @@ pub(crate) const EXPORTS: Role =
     Role { name: "exports", never: &["handlers", "response", "infrastructure", "http"], ..PLAIN };
 /// `src/bootstrap/routes.rs`, the list of the domains.
 pub(crate) const LIST: Role = Role { name: "list", knows_http: true, ..PLAIN };
+/// A middleware of `src/bootstrap/middleware/`, which holds for every domain.
+pub(crate) const MIDDLEWARE: Role = Role { name: "middleware", knows_http: true, ..PLAIN };
 /// What starts the API, and the seeds: they use a domain as another one does.
 pub(crate) const START: Role = Role { name: "start", knows_http: true, knows_storage: true, ..PLAIN };
 
 /// The modules of the standard library that reach the network, a file or the environment.
 const OUTSIDE: [&str; 7] = ["env", "fs", "io", "net", "os", "process", "thread"];
 
+/// Those that a use case leaves to the infrastructure.
+const SYSTEM: [&str; 5] = ["env", "fs", "net", "os", "process"];
+
 const HTTP_CRATES: [&str; 6] = ["axum", "http", "hyper", "reqwest", "tower", "tower_http"];
 /// The names of `orbel` that are of HTTP.
-const HTTP: [&str; 36] = [
+const HTTP: [&str; 37] = [
+    "Accepted",
     "Actor",
     "Answer",
     "Api",
@@ -118,10 +126,17 @@ impl Role {
             return Some(format!("`{reached}` is not for the layer domain, which uses only itself and what computes"));
         }
 
-        let http = (!self.knows_http && is_http(first, second))
-            .then(|| format!("`{named}` is of HTTP, which is not for {}", self.who()));
+        let system = (first == "std" && self.system.contains(&second))
+            .then(|| format!("`std::{second}` is not for {}: the infrastructure reaches the system", self.who()));
+        let http = || {
+            self.refused_http(first, second).then(|| format!("`{named}` is of HTTP, which is not for {}", self.who()))
+        };
 
-        http.or_else(|| self.refused_storage(first, second).then(|| storage_message(named)))
+        system.or_else(http).or_else(|| self.refused_storage(first, second).then(|| storage_message(named)))
+    }
+
+    fn refused_http(self, first: &str, second: &str) -> bool {
+        !self.knows_http && is_http(first, second)
     }
 
     fn refused_storage(self, first: &str, second: &str) -> bool {
