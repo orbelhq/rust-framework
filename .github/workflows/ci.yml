@@ -69,13 +69,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # jscpd and its dependencies come from .github/jscpd/package-lock.json, checked against their integrity hashes.
+      # jscpd and its dependencies come from tools/jscpd/package-lock.json, checked against their integrity hashes.
       - name: Install jscpd from its lockfile
-        run: npm ci --prefix .github/jscpd --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefix tools/jscpd --ignore-scripts --no-audit --no-fund
 
       - name: No duplicated code in the crates
         run: >-
-          .github/jscpd/node_modules/.bin/jscpd orbel/src orbel-check/src orbel-console/src
+          tools/jscpd/node_modules/.bin/jscpd orbel/src orbel-check/src orbel-console/src
           --min-lines 5 --min-tokens 70 --exitCode 1 --noTips --reporters console
 
   single-commit:
