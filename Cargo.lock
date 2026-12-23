@@ -1514,15 +1514,12 @@ name = "orbel-console"
 version = "0.1.0-alpha.9"
 dependencies = [
  "clap",
- "futures-util",
  "heck",
  "jsonschema",
  "minijinja",
  "orbel",
  "orbel-check",
  "pluralizer",
- "proc-macro2",
- "regex",
  "rmcp",
  "serde",
  "serde_json",

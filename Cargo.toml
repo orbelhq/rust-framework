@@ -39,8 +39,6 @@ minijinja = { version = "3.1.0", default-features = false, features = ["builtins
 percent-encoding = "2.3.2"
 pluralizer = "0.6.0"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
-quote = "1.0.47"
-regex = "1.13.2"
 rmcp = { version = "3.16.0", default-features = false, features = ["base64", "server", "transport-io"] }
 schemars = "1.2.3"
 # The features of `orbel` add the databases to sea-query, sea-query-sqlx and sqlx.

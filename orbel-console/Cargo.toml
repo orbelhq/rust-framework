@@ -22,15 +22,12 @@ mcp = ["dep:rmcp"]
 
 [dependencies]
 clap.workspace = true
-futures-util.workspace = true
 heck.workspace = true
 jsonschema.workspace = true
 minijinja.workspace = true
 orbel.workspace = true
 orbel-check.workspace = true
 pluralizer.workspace = true
-proc-macro2.workspace = true
-regex.workspace = true
 rmcp = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

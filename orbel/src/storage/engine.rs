@@ -133,7 +133,7 @@ impl Engine for MySql {
     }
 }
 
-/// `tests/servers.rs` runs these on each server.
+/// `tests/databases.rs` runs these on each server.
 #[cfg(test)]
 mod tests {
     use super::*;
