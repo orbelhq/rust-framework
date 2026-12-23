@@ -1,0 +1,107 @@
+name: Mutation
+
+# cargo-mutants changes the code (a mutant) and checks that a test fails. A pull request is refused when its tests let
+# too many mutants of its own lines live. The whole code is mutated once a week, which shows the weak tests.
+on:
+  pull_request:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MUTANTS_VERSION: 27.1.0
+  # Each mutant is linked with every test: nothing reads their debug information.
+  CARGO_PROFILE_DEV_DEBUG: none
+  # The servers of ci.yml, for the lines of PostgreSQL and MySQL.
+  TEST_DATABASES: >-
+    postgres=postgres://orbel:orbel@127.0.0.1:5432/orbel
+    mysql=mysql://orbel:orbel@127.0.0.1:3306/orbel
+
+jobs:
+  changes:
+    name: Mutation
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services: &databases
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: orbel
+          POSTGRES_USER: orbel
+          POSTGRES_PASSWORD: orbel
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: orbel
+          MYSQL_USER: orbel
+          MYSQL_PASSWORD: orbel
+          MYSQL_ROOT_PASSWORD: orbel
+        ports: ['3306:3306']
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - &tools
+        name: Rust and cargo-mutants
+        run: rustup toolchain install && cargo install --locked "cargo-mutants@$MUTANTS_VERSION"
+
+      # 2: a mutant lived, 3: a mutant never ended. Any other failure is one of the run.
+      - name: Mutants of the changed lines
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff "origin/$BASE_REF...HEAD" > "$RUNNER_TEMP/changes.diff"
+          cargo mutants --in-diff "$RUNNER_TEMP/changes.diff" || code=$?
+          [[ "${code:-0}" =~ ^[023]$ ]]
+
+      - name: The tests catch 85 % of them at least
+        if: hashFiles('mutants.out/outcomes.json') != ''
+        run: |
+          jq --raw-output '"\(.missed) of \(.caught + .timeout + .missed) mutants lived"' mutants.out/outcomes.json
+          cat mutants.out/missed.txt
+          jq --exit-status '(.caught + .timeout) * 100 >= (.caught + .timeout + .missed) * 85' mutants.out/outcomes.json
+
+  weekly:
+    name: Mutants of the whole code (${{ matrix.shard }}/16)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    services: *databases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - *tools
+
+      # It informs and blocks nothing: see the exit codes above.
+      - name: Mutants that the tests let live
+        env:
+          SHARD: ${{ matrix.shard }}/16
+        run: |
+          cargo mutants --shard "$SHARD" || code=$?
+          [[ "${code:-0}" =~ ^[023]$ ]]
+          {
+            jq --raw-output '"\(.caught) caught, \(.missed) missed, \(.timeout) without an end"' mutants.out/outcomes.json
+            echo '```'
+            cat mutants.out/missed.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

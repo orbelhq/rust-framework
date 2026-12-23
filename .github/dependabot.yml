@@ -22,3 +22,12 @@ updates:
         patterns: ['*']
     commit-message:
       prefix: deps
+
+  # jscpd, for the Duplication job.
+  - package-ecosystem: npm
+    directory: /.github/jscpd
+    target-branch: 0.x
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci

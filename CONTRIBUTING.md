@@ -26,7 +26,7 @@ Keep your branch up to date with `git fetch upstream && git rebase upstream/0.x`
 
 ## Before you code
 
-- Read [AGENTS.md](AGENTS.md): the limits, the architecture and what the review refuses.
+- Read [ARCHITECTURE.md](ARCHITECTURE.md), then [AGENTS.md](AGENTS.md): the limits and what the review refuses.
 - Bug: open an issue with a failing example on [orbelhq/php-framework](https://github.com/orbelhq/php-framework/issues),
   the tracker of every Orbel repository, or send a pull request with a failing test and its fix.
 - New feature: open an issue titled `RFC: ...` there first. Orbel behaves the same in PHP, Go, Node.js and Rust, so
@@ -38,6 +38,7 @@ Keep your branch up to date with `git fetch upstream && git rebase upstream/0.x`
   the lines for PostgreSQL and MySQL need a server of each: start them and set `TEST_DATABASES` as
   `.github/workflows/ci.yml` does, or leave that part to the CI.
 - Tests cover the change, and every line stays covered.
-- `CHANGELOG.md` is updated under `Unreleased`.
+- The tests see the mutants of the lines that you change: `cargo mutants`, as AGENTS.md says, or the CI.
+- `CHANGELOG.md` is updated under `Unreleased`, and `UPGRADE.md` when a project has to change its code.
 - One commit, following [Conventional Commits](https://www.conventionalcommits.org/). A code owner reviews it, then it is
   merged by squash.

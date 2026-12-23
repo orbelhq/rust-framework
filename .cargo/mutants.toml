@@ -1,0 +1,6 @@
+# Mutation testing (.github/workflows/mutation.yml): `cargo mutants` changes the code and checks that a test fails.
+# The lints would refuse a mutant before any test reads it, for a variable that it no longer uses.
+cap_lints = true
+all_features = true
+# The tests of orbel-check read the repository.
+copy_vcs = true
