@@ -21,6 +21,9 @@ jobs:
     name: Verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # A backtrace still names each line, and the target folder that is linked and cached is half the size.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     # The servers of tests/databases.rs, whose password protects nothing.
     services:
       postgres:
@@ -49,8 +52,15 @@ jobs:
       - name: Rust
         run: rustup toolchain install
 
+      # The compiled dependencies, by Cargo.lock and version of Rust; the crates of the repository are always rebuilt.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # The binaries that their authors publish, checked against the checksums of the action.
       - name: Tools of the check
-        run: cargo install --locked cargo-audit@0.23.0 cargo-llvm-cov@0.9.4
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-audit@0.23.0,cargo-llvm-cov@0.9.4
+          fallback: none
 
       # The same command as on a laptop and in the pre-push hook.
       - name: cargo xtask check

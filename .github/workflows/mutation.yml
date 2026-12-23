@@ -17,7 +17,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  MUTANTS_VERSION: 27.1.0
   # Each mutant is linked with every test: nothing reads their debug information.
   CARGO_PROFILE_DEV_DEBUG: none
   # The servers of ci.yml, for the lines of PostgreSQL and MySQL.
@@ -27,10 +26,13 @@ env:
 
 jobs:
   changes:
-    name: Mutation
+    name: Mutants of the changed lines (${{ matrix.shard }}/8)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     services: &databases
       postgres:
         image: postgres:18
@@ -55,25 +57,65 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - &rust
+        name: Rust
+        run: rustup toolchain install
+
+      # The binary that its author publishes, checked against the checksum of the action.
       - &tools
-        name: Rust and cargo-mutants
-        run: rustup toolchain install && cargo install --locked "cargo-mutants@$MUTANTS_VERSION"
+        name: cargo-mutants
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: none
 
       # 2: a mutant lived, 3: a mutant never ended. Any other failure is one of the run.
       - name: Mutants of the changed lines
         env:
           BASE_REF: ${{ github.base_ref }}
+          SHARD: ${{ matrix.shard }}/8
         run: |
           git diff "origin/$BASE_REF...HEAD" > "$RUNNER_TEMP/changes.diff"
-          cargo mutants --in-diff "$RUNNER_TEMP/changes.diff" || code=$?
+          cargo mutants --in-diff "$RUNNER_TEMP/changes.diff" --shard "$SHARD" --sharding round-robin || code=$?
           [[ "${code:-0}" =~ ^[023]$ ]]
 
+      # A shard without a mutant writes no file.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: |
+            mutants.out/outcomes.json
+            mutants.out/missed.txt
+          if-no-files-found: ignore
+          overwrite: true
+
+  # The check that the branch requires: it judges the mutants of all the shards together.
+  mutation:
+    name: Mutation
+    needs: changes
+    # A skipped check would count as passed: it also runs, and fails, after a shard that failed.
+    if: github.event_name == 'pull_request' && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard ended
+        env:
+          RESULT: ${{ needs.changes.result }}
+        run: test "$RESULT" = success
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-*
+          path: shards
+
       - name: The tests catch 85 % of them at least
-        if: hashFiles('mutants.out/outcomes.json') != ''
         run: |
-          jq --raw-output '"\(.missed) of \(.caught + .timeout + .missed) mutants lived"' mutants.out/outcomes.json
-          cat mutants.out/missed.txt
-          jq --exit-status '(.caught + .timeout) * 100 >= (.caught + .timeout + .missed) * 85' mutants.out/outcomes.json
+          mkdir -p shards
+          find shards -name missed.txt -exec cat {} +
+          find shards -name outcomes.json -exec cat {} + | jq --slurp '
+            {caught: (map(.caught + .timeout) | add // 0), missed: (map(.missed) | add // 0)}' > total.json
+          jq --raw-output '"\(.missed) of \(.caught + .missed) mutants lived"' total.json
+          jq --exit-status '.caught * 100 >= (.caught + .missed) * 85' total.json
 
   weekly:
     name: Mutants of the whole code (${{ matrix.shard }}/16)
@@ -89,6 +131,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - *rust
 
       - *tools
 
