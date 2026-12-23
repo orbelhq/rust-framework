@@ -1,21 +1,57 @@
 use std::sync::{Arc, Weak};
 
 use sqlx::pool::PoolConnection;
-use sqlx::{Pool, Transaction};
+use sqlx::{MySql, Postgres, Sqlite, Transaction};
+use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard, OwnedMutexGuard};
 
 use super::engine::Engine;
-use super::records::Result;
-use super::transaction::{Held, Slot, ended, slot};
+use super::{StorageError, records};
+use crate::database::Pool;
 
-/// The transaction of a database, that the tables of a [`Transaction`](super::Transaction) share.
-pub(super) type SharedTransaction<E> = Arc<Slot<Transaction<'static, E>>>;
+/// The way from the tables to their database.
+pub(super) enum Link {
+    Sqlite(Source<Sqlite>),
+    Postgres(Source<Postgres>),
+    MySql(Source<MySql>),
+}
+
+impl Link {
+    pub(super) fn to(pool: &Pool) -> Self {
+        match pool {
+            Pool::Sqlite(pool) => Self::Sqlite(Source::Pool(pool.clone())),
+            Pool::Postgres(pool) => Self::Postgres(Source::Pool(pool.clone())),
+            Pool::MySql(pool) => Self::MySql(Source::Pool(pool.clone())),
+        }
+    }
+}
+
+/// The way to the place of a transaction, which owns it: the tables end with it.
+#[derive(Clone)]
+pub(super) enum Place {
+    Sqlite(Weak<Slot<Sqlite>>),
+    Postgres(Weak<Slot<Postgres>>),
+    MySql(Weak<Slot<MySql>>),
+}
+
+impl From<Place> for Link {
+    fn from(place: Place) -> Self {
+        match place {
+            Place::Sqlite(slot) => Self::Sqlite(Source::Transaction(slot)),
+            Place::Postgres(slot) => Self::Postgres(Source::Transaction(slot)),
+            Place::MySql(slot) => Self::MySql(Source::Transaction(slot)),
+        }
+    }
+}
+
+/// The place of a transaction that several tables share, empty once it has ended.
+pub(super) type Slot<E> = Mutex<Option<Transaction<'static, E>>>;
 
 /// Where a table finds its connection.
 pub(super) enum Source<E: Engine> {
     /// In the pool, for each call.
-    Pool(Pool<E>),
+    Pool(sqlx::Pool<E>),
     /// In a transaction.
-    Transaction(Weak<Slot<Transaction<'static, E>>>),
+    Transaction(Weak<Slot<E>>),
 }
 
 /// The connection of one call.
@@ -24,52 +60,75 @@ pub(super) enum Connected<E: Engine> {
     Alone(PoolConnection<E>),
     /// With a transaction of its own.
     Begun(Transaction<'static, E>),
-    /// With the transaction that the call shares.
-    Shared(Held<Transaction<'static, E>>),
+    /// With the transaction that the call shares. Dropped, it ends the transaction: so does a call that fails, or that
+    /// the client leaves before its end.
+    Shared(OwnedMutexGuard<Option<Transaction<'static, E>>>, Transaction<'static, E>),
 }
 
 impl<E: Engine> Source<E> {
-    pub(super) async fn to_read(&self) -> Result<Connected<E>> {
+    pub(super) async fn to_read(&self) -> Result<Connected<E>, StorageError> {
         match self {
             Self::Pool(pool) => Ok(Connected::Alone(pool.acquire().await?)),
-            Self::Transaction(slot) => Ok(Connected::Shared(Held::take(slot).await?)),
+            Self::Transaction(slot) => shared(slot).await,
         }
     }
 
-    pub(super) async fn to_write(&self) -> Result<Connected<E>> {
+    pub(super) async fn to_write(&self) -> Result<Connected<E>, StorageError> {
         match self {
             Self::Pool(pool) => Ok(Connected::Begun(pool.begin_with(E::BEGIN).await?)),
-            Self::Transaction(slot) => Ok(Connected::Shared(Held::take(slot).await?)),
+            Self::Transaction(slot) => shared(slot).await,
         }
     }
+}
+
+/// Waits for the other calls to the tables of the transaction, then takes it out of its place.
+async fn shared<E: Engine>(slot: &Weak<Slot<E>>) -> Result<Connected<E>, StorageError> {
+    let mut place = slot.upgrade().ok_or(StorageError::Finished)?.lock_owned().await;
+    let transaction = place.take().ok_or(StorageError::Finished)?;
+
+    Ok(Connected::Shared(place, transaction))
 }
 
 impl<E: Engine> Connected<E> {
     pub(super) fn connection(&mut self) -> &mut E::Connection {
         match self {
             Self::Alone(connection) => connection,
-            Self::Begun(transaction) => transaction,
-            Self::Shared(held) => &mut held.state,
+            Self::Begun(transaction) | Self::Shared(_, transaction) => transaction,
         }
     }
 
     /// Ends a call that succeeded: commits its own transaction, or leaves the shared one to the next call.
-    pub(super) async fn finish(self) -> Result<()> {
+    pub(super) async fn finish<T: Send>(self, answer: T) -> records::Result<T> {
+        self.end().await?;
+
+        Ok(answer)
+    }
+
+    async fn end(self) -> Result<(), StorageError> {
         match self {
             Self::Alone(_) => {}
             Self::Begun(transaction) => transaction.commit().await?,
-            Self::Shared(held) => held.keep(),
+            Self::Shared(mut place, transaction) => *place = Some(transaction),
         }
 
         Ok(())
     }
 }
 
-/// Starts the transaction that several tables share.
-pub(super) async fn shared<E: Engine>(pool: &Pool<E>) -> Result<SharedTransaction<E>> {
-    Ok(slot(pool.begin_with(E::BEGIN).await?))
+/// The transaction, that no table uses meanwhile.
+pub(super) type Held<'transaction, E> = MappedMutexGuard<'transaction, Transaction<'static, E>>;
+
+pub(super) async fn held<E: Engine>(slot: &Slot<E>) -> Result<Held<'_, E>, StorageError> {
+    MutexGuard::try_map(slot.lock().await, Option::as_mut).map_err(|_empty| StorageError::Finished)
 }
 
-pub(super) async fn commit<E: Engine>(shared: &Slot<Transaction<'static, E>>) -> Result<()> {
-    Ok(ended(shared).await?.commit().await?)
+/// Starts the transaction that several tables share.
+pub(super) async fn begin<E: Engine>(pool: &sqlx::Pool<E>) -> Result<Arc<Slot<E>>, StorageError> {
+    Ok(Arc::new(Mutex::new(Some(pool.begin_with(E::BEGIN).await?))))
+}
+
+pub(super) async fn commit<E: Engine>(slot: &Slot<E>) -> Result<(), StorageError> {
+    let transaction = slot.lock().await.take().ok_or(StorageError::Finished)?;
+
+    Ok(transaction.commit().await?)
 }

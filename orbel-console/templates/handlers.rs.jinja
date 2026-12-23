@@ -1,0 +1,52 @@
+use orbel::{Created, Json, NoContent, Page, Paging, Path, Precondition, Query, Resource, Result, State};
+
+use super::params::{CreateParams, ListParams, UpdateParams};
+use super::response::{{ names.model }}Response;
+use super::service::{{ names.model }}Service;
+
+/// A page of the {{ names.many }}, sorted: `?sort=-id`.
+pub(crate) async fn list(
+    State(service): State<{{ names.model }}Service>,
+    paging: Paging,
+    Query(params): Query<ListParams>,
+) -> Result<Page<{{ names.model }}Response>> {
+    Ok(service.list(paging, params).await?.map(Into::into))
+}
+
+/// Shows {{ names.one }}. An unknown id answers 404 by itself.
+pub(crate) async fn show(
+    State(service): State<{{ names.model }}Service>,
+    Path(id): Path<i64>,
+) -> Result<Resource<{{ names.model }}Response>> {
+    Ok(Resource(service.find(id).await?.into()))
+}
+
+/// Creates {{ names.one }}, and answers 201 with its location.
+pub(crate) async fn create(
+    State(service): State<{{ names.model }}Service>,
+    Json(params): Json<CreateParams>,
+) -> Result<Created<{{ names.model }}Response>> {
+    Ok(Created::new(service.create(params).await?.into()))
+}
+
+/// Changes the fields sent, unless `If-Match` names another version of it.
+pub(crate) async fn update(
+    State(service): State<{{ names.model }}Service>,
+    (Path(id), precondition): (Path<i64>, Precondition),
+    Json(params): Json<UpdateParams>,
+) -> Result<Resource<{{ names.model }}Response>> {
+    let updated = service.update(id, params, precondition.on({{ names.model }}Response::from)).await?;
+
+    Ok(Resource(updated.into()))
+}
+
+/// Deletes {{ names.one }}, unless `If-Match` names another version of it.
+pub(crate) async fn delete(
+    State(service): State<{{ names.model }}Service>,
+    Path(id): Path<i64>,
+    precondition: Precondition,
+) -> Result<NoContent> {
+    service.delete(id, precondition.on({{ names.model }}Response::from)).await?;
+
+    Ok(NoContent)
+}

@@ -1,41 +1,94 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
 use sqlx::migrate::{Migrate, MigrateError, Migrator};
-use sqlx::mysql::MySqlPool;
+use sqlx::mysql::MySqlConnectOptions;
 use sqlx::pool::PoolOptions;
-use sqlx::postgres::PgPool;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool};
-use sqlx::{Connection, Pool};
+use sqlx::postgres::PgConnectOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+use sqlx::{AssertSqlSafe, Connection, Executor, FromRow, IntoArguments, MySqlPool, PgPool, SqlitePool, query_as};
 
-use crate::config::Secret;
+use crate::date_time::DateTime;
+use crate::file;
 use crate::problem::Problem;
 use crate::storage::StorageError;
 
-/// How long a server that is starting has to answer.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a request waits for a connection: a server that is down must not hold the requests.
+/// How long a request waits for a connection of the pool.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// The database of the API: a pool of connections of sqlx, for the tables and for your own queries.
+/// The address of a database: `sqlite:storage/database.sqlite`, `postgres://...` or `mysql://...`.
 ///
-/// ```no_run
-/// use orbel::{Database, Secret, StorageError};
+/// Its password never reaches a log.
 ///
-/// # async fn open() -> Result<(), StorageError> {
-/// let database = Database::connect(&Secret::new("sqlite:storage/database.sqlite")).await?;
-///
-/// if let Database::Sqlite(pool) = &database {
-///     sqlx::query("VACUUM").execute(pool).await?;
-/// }
-/// # Ok(())
-/// # }
 /// ```
+/// use orbel::DatabaseUrl;
+///
+/// assert!("postgres://user:password@localhost/shop".parse::<DatabaseUrl>().is_ok());
+/// assert!("redis://localhost".parse::<DatabaseUrl>().is_err());
+/// ```
+#[derive(Clone)]
+pub struct DatabaseUrl(Address);
+
+#[derive(Clone)]
+enum Address {
+    Sqlite(SqliteConnectOptions),
+    /// An `SQLite` database without a file, which lasts as long as its connection.
+    Memory(SqliteConnectOptions),
+    Postgres(PgConnectOptions),
+    MySql(MySqlConnectOptions),
+}
+
+/// The text is the address of no database that this crate knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the address of a database starts with `sqlite:`, `postgres:` or `mysql:`")]
+pub struct DatabaseUrlError;
+
+impl FromStr for DatabaseUrl {
+    type Err = DatabaseUrlError;
+
+    fn from_str(text: &str) -> Result<Self, DatabaseUrlError> {
+        let address = match text.split(':').next() {
+            Some("sqlite") => text.parse().map(|options| sqlite(text, options)),
+            Some("postgres" | "postgresql") => text.parse().map(Address::Postgres),
+            Some("mysql" | "mariadb") => text.parse().map(Address::MySql),
+            _ => return Err(DatabaseUrlError),
+        };
+
+        address.map(Self).map_err(|_| DatabaseUrlError)
+    }
+}
+
+/// The writes of a file go through a log beside it, so that the reads do not wait for them.
+fn sqlite(text: &str, options: SqliteConnectOptions) -> Address {
+    if text.contains(":memory:") || text.contains("mode=memory") {
+        return Address::Memory(options);
+    }
+
+    Address::Sqlite(options.create_if_missing(true).journal_mode(SqliteJournalMode::Wal))
+}
+
+impl Default for DatabaseUrl {
+    /// `sqlite:storage/database.sqlite`.
+    fn default() -> Self {
+        let options = SqliteConnectOptions::new().filename("storage/database.sqlite");
+
+        Self(sqlite("", options))
+    }
+}
+
+impl fmt::Debug for DatabaseUrl {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("DatabaseUrl(hidden)")
+    }
+}
+
+/// The connections to the database, for the queries that a [`Table`](crate::Table) cannot write: match it, and give the
+/// pool to sqlx.
 #[derive(Debug, Clone)]
-pub enum Database {
-    /// A file on this computer. It compares the texts of the dates: to compare a date with a column of a
-    /// [`Table`](crate::Table) in your own query, bind it in UTC as `2026-12-22T10:00:00.000000000Z`.
+pub enum Pool {
+    /// A file of `SQLite`, on a disk of this computer: copy it with `VACUUM INTO`.
     Sqlite(SqlitePool),
     /// A server of `PostgreSQL`.
     Postgres(PgPool),
@@ -43,28 +96,14 @@ pub enum Database {
     MySql(MySqlPool),
 }
 
-impl Database {
-    /// Connects to the database of an address that starts with `sqlite:`, `postgres:` or `mysql:`.
-    ///
-    /// The file of `SQLite` is created when it is missing. Its writes go through a log beside it, so that the reads do
-    /// not wait for them: keep both on a disk of this computer, and make a copy with `VACUUM INTO`. A server that is
-    /// starting has 30 seconds to answer. Once the database is connected, a request waits 3 seconds for a connection,
-    /// then answers `503`. For other settings, such as a file that is read only, build the pool with sqlx.
-    ///
-    /// # Errors
-    ///
-    /// When the address is of no known database, or this one does not answer.
-    pub async fn connect(address: &Secret) -> Result<Self, StorageError> {
-        let url = address.expose();
-
-        if url.starts_with("sqlite:") { Ok(Self::Sqlite(sqlite(url).await?)) } else { Self::server(url).await }
-    }
-
-    async fn server(url: &str) -> Result<Self, StorageError> {
-        match url.split(':').next() {
-            Some("postgres" | "postgresql") => Ok(Self::Postgres(connect(url).await?)),
-            Some("mysql" | "mariadb") => Ok(Self::MySql(connect(url).await?)),
-            _ => Err(unknown_address()),
+impl Pool {
+    /// A pool that connects with its first query.
+    pub(crate) fn new(DatabaseUrl(address): &DatabaseUrl, most: u32) -> Self {
+        match address.clone() {
+            Address::Sqlite(options) => Self::Sqlite(lazy(in_a_folder(options), most)),
+            Address::Memory(options) => Self::Sqlite(lasting(options)),
+            Address::Postgres(options) => Self::Postgres(lazy(options, most)),
+            Address::MySql(options) => Self::MySql(lazy(options, most)),
         }
     }
 
@@ -98,12 +137,12 @@ impl Database {
         Ok(migrated.map_err(sqlx::Error::from)?)
     }
 
-    /// The versions of the migrations that the database has applied.
+    /// The versions of the migrations that the database has applied, with when.
     ///
     /// # Errors
     ///
     /// When the database cannot be read.
-    pub async fn applied(&self, migrations: &Migrator) -> Result<BTreeSet<i64>, StorageError> {
+    pub async fn applied(&self, migrations: &Migrator) -> Result<BTreeMap<i64, DateTime>, StorageError> {
         let table = &migrations.table_name;
         let applied = match self {
             Self::Sqlite(pool) => versions(&mut *pool.acquire().await?, table).await,
@@ -116,42 +155,44 @@ impl Database {
 }
 
 /// The versions in the table where sqlx keeps them, created when it is missing.
-async fn versions<C: Migrate + Send>(connection: &mut C, table: &str) -> Result<BTreeSet<i64>, MigrateError> {
+async fn versions<C>(connection: &mut C, table: &str) -> Result<BTreeMap<i64, DateTime>, MigrateError>
+where
+    C: Migrate + Connection + Send,
+    for<'own> &'own mut C: Executor<'own, Database = C::Database>,
+    for<'row> (i64, DateTime): FromRow<'row, <C::Database as sqlx::Database>::Row>,
+    <C::Database as sqlx::Database>::Arguments: IntoArguments<C::Database>,
+{
     connection.ensure_migrations_table(table).await?;
-    let applied = connection.list_applied_migrations(table).await?;
+    // The name of the table is that of the project, not of a client.
+    let applied = AssertSqlSafe(format!("SELECT version, installed_on FROM {table}"));
 
-    Ok(applied.into_iter().map(|migration| migration.version).collect())
+    Ok(query_as(applied).fetch_all(connection).await?.into_iter().collect())
 }
 
-async fn sqlite(url: &str) -> sqlx::Result<SqlitePool> {
-    let options = SqliteConnectOptions::from_str(url)?.create_if_missing(true).journal_mode(SqliteJournalMode::Wal);
+/// The options of the connections of a database.
+type Options<D> = <<D as sqlx::Database>::Connection as Connection>::Options;
 
-    pool_options().connect_with(options).await
+/// The options, once the folder of the database exists: `SQLite` creates the file alone. When the folder cannot be
+/// made, the first connection says so.
+fn in_a_folder(options: SqliteConnectOptions) -> SqliteConnectOptions {
+    options.get_filename().parent().map(file::create).transpose().map_or_else(drop, drop);
+
+    options
 }
 
-/// The settings of the pool that serves the requests.
-fn pool_options<D: sqlx::Database>() -> PoolOptions<D> {
-    PoolOptions::new().acquire_timeout(ACQUIRE_TIMEOUT)
+fn lazy<D: sqlx::Database>(options: Options<D>, most: u32) -> sqlx::Pool<D> {
+    PoolOptions::new().max_connections(most).acquire_timeout(ACQUIRE_TIMEOUT).connect_lazy_with(options)
 }
 
-/// The pool of a server, once this one answers. A pool keeps the wait that it starts with: the first connection has its
-/// own, which waits longer.
-async fn connect<D: sqlx::Database>(url: &str) -> sqlx::Result<Pool<D>> {
-    let starting = PoolOptions::<D>::new().max_connections(1).acquire_timeout(START_TIMEOUT);
-    starting.connect(url).await?.close().await;
+/// One connection that never closes: a database in memory ends with it.
+fn lasting(options: SqliteConnectOptions) -> SqlitePool {
+    let one = PoolOptions::new().max_connections(1).idle_timeout(None).max_lifetime(None);
 
-    pool_options().connect(url).await
+    one.acquire_timeout(ACQUIRE_TIMEOUT).connect_lazy_with(options)
 }
 
-async fn ping<D: sqlx::Database>(pool: &Pool<D>) -> sqlx::Result<()> {
+async fn ping<D: sqlx::Database>(pool: &sqlx::Pool<D>) -> sqlx::Result<()> {
     pool.acquire().await?.ping().await
-}
-
-/// The setting `DATABASE_URL` is missing, or names no database that this crate knows.
-pub(crate) fn unknown_address() -> StorageError {
-    let reason = "DATABASE_URL must start with `sqlite:`, `postgres:` or `mysql:`";
-
-    sqlx::Error::Configuration(reason.into()).into()
 }
 
 /// The error of a query of the application, answered as that of a table: see [`StorageError`].

@@ -56,12 +56,12 @@ impl Iterator for Countdown {
 }
 
 impl Countdown {
-    /// Two parameters are the limit of a constructor.
+    /// A constructor takes three parameters at most, as any function.
     pub fn new(left: u32, step: u32) -> Self {
         Self { left: left * step }
     }
 
-    /// A method that returns `Self` is not a constructor.
+    /// `self` is no parameter.
     pub fn scaled(&self, factor: u32, offset: u32, floor: u32) -> Self {
         Self { left: (self.left * factor + offset).max(floor) }
     }

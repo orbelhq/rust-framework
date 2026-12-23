@@ -1,25 +1,19 @@
-use orbel::Router;
+use orbel::{App, Routes, delete, get, patch, post};
 
-use super::{create, delete, list, show, update};
-use crate::{{ names.module }}::application::{{ names.models }};
+use super::handlers;
+use super::service::{{ names.model }}Service;
 
-/// The routes of the {{ names.many }}.
-///
-/// Each has a method, a path and a handler, which gives the input and the output, then a summary.
+/// The routes of the {{ names.many }}: `src/routes/api.rs` lists them in a version.
 ///
 /// They are open to anyone: before you put the API online, protect those that change something with
 /// `.require_session()`.
-pub(crate) fn routes(service: {{ names.models }}) -> Router {
-    Router::new()
-        .get("/{{ names.path }}", list)
-        .summary("List the {{ names.many }}")
-        .post("/{{ names.path }}", create)
-        .summary("Create {{ names.one }}")
-        .get("/{{ names.path }}/{id}", show)
-        .summary("Show {{ names.one }}")
-        .patch("/{{ names.path }}/{id}", update)
-        .summary("Change {{ names.one }}")
-        .delete("/{{ names.path }}/{id}", delete)
-        .summary("Delete {{ names.one }}")
-        .with_state(service)
+pub(crate) fn routes(app: &App) -> Routes {
+    Routes::new([
+        get("/{{ names.path }}", handlers::list).summary("List the {{ names.many }}"),
+        post("/{{ names.path }}", handlers::create).summary("Create {{ names.one }}"),
+        get("/{{ names.path }}/{id}", handlers::show).summary("Show {{ names.one }}"),
+        patch("/{{ names.path }}/{id}", handlers::update).summary("Change {{ names.one }}"),
+        delete("/{{ names.path }}/{id}", handlers::delete).summary("Delete {{ names.one }}"),
+    ])
+    .with_state({{ names.model }}Service::new(app.storage()))
 }

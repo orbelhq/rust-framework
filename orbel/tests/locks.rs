@@ -2,8 +2,8 @@
 
 use std::error::Error;
 
-use orbel::{Database, Problem, Secret, StatusCode};
-use sqlx::{Executor, Pool, raw_sql};
+use orbel::{Config, Pool, Problem, StatusCode, Storage};
+use sqlx::{Executor, raw_sql};
 use tokio::sync::Barrier;
 
 type Test = Result<(), Box<dyn Error>>;
@@ -18,7 +18,11 @@ fn assert_unavailable(result: sqlx::Result<()>) {
 }
 
 /// Changes a row, waits until the other transaction changed its own, then changes that of the other.
-async fn cross<D: sqlx::Database>(pool: &Pool<D>, both: &Barrier, statements: [&'static str; 2]) -> sqlx::Result<()>
+async fn cross<D: sqlx::Database>(
+    pool: &sqlx::Pool<D>,
+    both: &Barrier,
+    statements: [&'static str; 2],
+) -> sqlx::Result<()>
 where
     for<'c> &'c mut D::Connection: Executor<'c, Database = D>,
 {
@@ -32,7 +36,7 @@ where
 }
 
 /// The server ends one of the two.
-async fn wait_for_each_other<D: sqlx::Database>(pool: &Pool<D>) -> Test
+async fn wait_for_each_other<D: sqlx::Database>(pool: &sqlx::Pool<D>) -> Test
 where
     for<'c> &'c mut D::Connection: Executor<'c, Database = D>,
 {
@@ -45,7 +49,7 @@ where
 }
 
 /// `late` sets how long it waits, then changes the row that another transaction holds.
-async fn wait_too_long<D: sqlx::Database>(pool: &Pool<D>, late: &'static str) -> Test
+async fn wait_too_long<D: sqlx::Database>(pool: &sqlx::Pool<D>, late: &'static str) -> Test
 where
     for<'c> &'c mut D::Connection: Executor<'c, Database = D>,
 {
@@ -57,17 +61,19 @@ where
     Ok(())
 }
 
-async fn wait(database: &Database) -> Test {
-    match database {
-        Database::Postgres(pool) => {
+async fn wait(url: &str) -> Test {
+    let storage = Storage::new(&Config { database_url: url.parse()?, ..Config::default() });
+
+    match storage.pool()? {
+        Pool::Postgres(pool) => {
             wait_for_each_other(pool).await?;
             wait_too_long(pool, "SET LOCAL lock_timeout = 50; UPDATE seats SET sold = 2").await
         }
-        Database::MySql(pool) => {
+        Pool::MySql(pool) => {
             wait_for_each_other(pool).await?;
             wait_too_long(pool, "SET innodb_lock_wait_timeout = 1; UPDATE seats SET sold = 2").await
         }
-        Database::Sqlite(_) => Err("not a server".into()),
+        Pool::Sqlite(_) => Err("not a server".into()),
     }
 }
 
@@ -76,7 +82,7 @@ async fn wait(database: &Database) -> Test {
 async fn asks_to_retry_after_a_lock() -> Test {
     for server in std::env::var("TEST_DATABASES").unwrap_or_default().split_whitespace() {
         let (_name, url) = server.split_once('=').ok_or("no address")?;
-        wait(&Database::connect(&Secret::new(url)).await?).await?;
+        wait(url).await?;
     }
 
     Ok(())

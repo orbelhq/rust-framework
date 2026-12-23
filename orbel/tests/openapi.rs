@@ -10,7 +10,7 @@ use orbel::openapi::{Describe, Operation};
 use orbel::testing::Client;
 use orbel::{
     Api, App, Config, Created, Json, NoContent, Page, Paging, Patch, Path, Precondition, Query, Resource, Result,
-    Router, StatusCode, Target,
+    Routes, StatusCode, delete, get, post,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -92,19 +92,19 @@ async fn list(Query(query): Query<ListTickets>, paging: Paging, _: Shop) -> Resu
     Ok(Page::cut(vec![ticket(query.name.map_or(0, |_| 1) + query.sort as u64)], paging))
 }
 
-async fn create(target: Target, Json(input): Json<WriteTicket>) -> Result<Created<Value>> {
+async fn create(Json(input): Json<WriteTicket>) -> Result<Created<Value>> {
     let kinds: Vec<String> = input.kinds.into_iter().map(|Kind(kind)| kind).collect();
     let replaced = input.replaces.map(|ticket| (ticket.id, ticket.replaces.is_some()));
     let read = json!([input.email, input.site == Patch::Keep, input.seats, kinds, replaced]);
 
-    Ok(Created::new(target.member(1), read))
+    Ok(Created::new(json!({ "id": 1, "read": read })))
 }
 
 async fn show(Path(id): Path<u64>) -> Result<Resource<TicketResponse>> {
     Ok(Resource(ticket(id)))
 }
 
-async fn remove((Path(_), _): (Path<u64>, Precondition)) -> Result<NoContent> {
+async fn remove(Path(_): Path<u64>, _: Precondition) -> Result<NoContent> {
     Ok(NoContent)
 }
 
@@ -114,12 +114,12 @@ async fn raw(Path(_): Path<String>) -> Response {
 
 fn api(debug: bool) -> std::result::Result<Api, orbel::RouteError> {
     let tickets =
-        Router::new().get("/", list).post("/", create).get("/{id}", show).require_session().delete("/{id}", remove);
-    let routes = Router::new().nest("/tickets", tickets);
+        Routes::new([get("", list), post("", create), get("/{id}", show).require_session(), delete("/{id}", remove)]);
+    let routes = Routes::new([]).group("/tickets", tickets);
 
     App::new(Config { name: "Tickets".into(), version: "2.1.0".into(), debug, ..Config::default() })
-        .version(1, routes)
-        .routes(Router::new().get("/{file}/raw", raw))
+        .version(1, |_| routes)
+        .routes(|_| Routes::new([get("/{file}/raw", raw)]))
         .build()
 }
 
@@ -132,7 +132,7 @@ fn part(pointer: &str) -> std::result::Result<Value, Box<dyn Error>> {
 fn names_the_api_and_its_operations() -> Test {
     assert_eq!(part("/openapi")?, "3.1.1");
     assert_eq!(part("/info")?, json!({ "title": "Tickets", "version": "2.1.0" }));
-    assert_eq!(part("/paths/~1v1~1tickets~1{id}/delete/operationId")?, "delete_v1_tickets_by_id");
+    assert_eq!(part("/paths/~1v1~1tickets~1{id}/delete/operationId")?, "delete_v1_tickets_id");
     assert_eq!(part("/paths/~1v1~1tickets~1{id}/delete/tags")?, json!(["tickets"]));
     Ok(())
 }
@@ -173,11 +173,12 @@ fn describes_an_input_that_contains_itself() -> Test {
 fn describes_the_parameters() -> Test {
     let sort = json!({ "type": "string", "enum": ["name", "-id"] });
     let name = json!({ "type": "string", "maxLength": 80 });
+    let page = json!({ "type": "integer", "minimum": 1, "default": 1 });
     let size = json!({ "type": "integer", "minimum": 1, "maximum": 100, "default": 20 });
     let expected = json!([
         { "name": "name", "in": "query", "required": false, "schema": name },
         { "name": "sort", "in": "query", "required": true, "schema": sort },
-        { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+        { "name": "page", "in": "query", "schema": page },
         { "name": "per_page", "in": "query", "schema": size },
         { "name": "X-Shop", "in": "header", "schema": { "type": "string" } }
     ]);
@@ -188,7 +189,7 @@ fn describes_the_parameters() -> Test {
 
 #[test]
 fn names_the_parameters_of_the_path() -> Test {
-    let number = json!({ "type": "integer", "format": "uint64", "minimum": 0 });
+    let number = json!({ "type": "integer", "minimum": 0 });
     let member = part("/paths/~1v1~1tickets~1{id}/get/parameters")?;
 
     assert_eq!(member, json!([{ "name": "id", "in": "path", "required": true, "schema": number }]));
@@ -227,17 +228,17 @@ fn lists_the_statuses_of_each_operation() -> Test {
 #[tokio::test]
 async fn shows_the_document_in_debug_only() -> Test {
     let shown =
-        Client::new(api(true)?).with_header("accept-version".parse()?, "1".parse()?).get("/openapi.json").await?;
+        Client::of(api(true)?).with_header("accept-version".parse()?, "1".parse()?).get("/openapi.json").await?;
 
     assert_eq!(shown.json::<Value>()?, *api(true)?.openapi());
     assert_eq!(shown.at("/paths/~1openapi.json")?, Value::Null);
-    assert_eq!(Client::new(api(false)?).get("/openapi.json").await?.status(), StatusCode::NOT_FOUND);
+    assert_eq!(Client::of(api(false)?).get("/openapi.json").await?.status(), StatusCode::NOT_FOUND);
     Ok(())
 }
 
 #[tokio::test]
 async fn answers_the_routes_that_it_describes() -> Test {
-    let client = Client::new(api(false)?);
+    let client = Client::of(api(false)?);
     let created = client.post("/v1/tickets", &json!({ "email": "a@b.dev", "type": ["vip"] })).await?;
 
     assert_eq!(created.status(), StatusCode::CREATED);

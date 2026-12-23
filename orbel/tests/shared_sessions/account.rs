@@ -3,11 +3,10 @@
 use std::error::Error;
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use orbel::{Cache, Config, DatabaseSessions, Secret, Session, Sessions};
+use orbel::{App, Config, DatabaseSessions, Session, Sessions};
 use tokio::time::sleep;
 use tower_sessions_core::SessionStore;
 use tower_sessions_core::session::{Id, Record};
@@ -41,15 +40,18 @@ impl SessionStore for Strict {
 }
 
 /// The sessions in the files of the folder.
-fn in_files(folder: &Path) -> Sessions {
-    Sessions::new(&Config { session_path: folder.into(), ..Config::default() })
+pub(crate) fn in_files(folder: &Path) -> Sessions {
+    lasting(folder, Config::default().session_lifetime)
+}
+
+fn lasting(folder: &Path, session_lifetime: Duration) -> Sessions {
+    App::new(Config { cache_path: folder.into(), session_lifetime, ..Config::default() }).sessions()
 }
 
 async fn in_strict_store(folder: &Path) -> Outcome<Sessions> {
-    let url = Secret::new(format!("sqlite:{}", folder.join("api.sqlite").display()));
-    let store = table::open(&url).await?;
+    let store = table::open(&format!("sqlite:{}", folder.join("api.sqlite").display())).await?;
 
-    Ok(Sessions::new(&Config { session_store: Some(Arc::new(Strict(store))), ..Config::default() }))
+    Ok(App::new(Config::default()).session_store(Strict(store)).sessions())
 }
 
 async fn is_open(sessions: &Sessions, session: &Session<u8>) -> io::Result<bool> {
@@ -113,8 +115,7 @@ async fn ends_a_session_that_rotates_meanwhile() -> Outcome<()> {
 #[tokio::test]
 async fn never_opens_again_a_session_that_outlives_the_setting() -> Outcome<()> {
     let folder = tempfile::tempdir()?;
-    let session_lifetime = Duration::from_millis(1);
-    let shorter = Sessions::new(&Config { session_path: folder.path().into(), session_lifetime, ..Config::default() });
+    let shorter = lasting(folder.path(), Duration::from_millis(1));
     let session = in_files(folder.path()).start("1", 7).await?;
     shorter.end_all("1").await?;
     sleep(Duration::from_millis(20)).await;
@@ -126,8 +127,7 @@ async fn never_opens_again_a_session_that_outlives_the_setting() -> Outcome<()> 
 #[tokio::test]
 async fn lasts_400_days_at_most() -> Outcome<()> {
     let folder = tempfile::tempdir()?;
-    let config = Config { session_path: folder.path().into(), session_lifetime: Duration::MAX, ..Config::default() };
-    let sessions = Sessions::new(&config);
+    let sessions = lasting(folder.path(), Duration::MAX);
 
     assert!(sessions.cookie(&sessions.start("1", 7).await?).contains("; Max-Age=34560000;"));
     Ok(())
@@ -148,18 +148,5 @@ async fn fails_when_the_sessions_cannot_end() -> Outcome<()> {
     let file = tempfile::NamedTempFile::new()?;
 
     assert!(in_files(file.path()).end_all("1").await.is_err());
-    Ok(())
-}
-
-#[tokio::test]
-async fn outlives_the_cache() -> Outcome<()> {
-    let folder = tempfile::tempdir()?;
-    let (cache_path, session_path) = (folder.path().join("cache"), folder.path().join("sessions"));
-    let config = Config { cache_path, session_path, ..Config::default() };
-    let sessions = Sessions::new(&config);
-    let session = sessions.start("1", 7).await?;
-    Cache::new(config.cache_path).clear().await?;
-
-    assert!(is_open(&sessions, &session).await?);
     Ok(())
 }

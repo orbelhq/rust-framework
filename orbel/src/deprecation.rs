@@ -1,11 +1,10 @@
-use axum::routing::MethodRouter;
 use http::header::{HeaderName, HeaderValue};
 use time::format_description::StaticFormatDescription;
 use time::macros::format_description;
 use time::{Date, UtcDateTime};
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use crate::router::{RouteError, Router};
+use crate::router::{Route, RouteError, Segment};
 
 /// The date of HTTP (RFC 9110 §5.6.7).
 const HTTP_DATE: StaticFormatDescription =
@@ -15,27 +14,40 @@ const HTTP_DATE: StaticFormatDescription =
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Deprecation {
     pub(crate) version: u32,
-    pub(crate) since: Date,
-    pub(crate) sunset: Option<Date>,
+    pub(crate) since: &'static str,
+    pub(crate) sunset: Option<&'static str>,
 }
 
 impl Deprecation {
-    /// Adds the headers of the deprecation to the answers of the version.
-    pub(crate) fn announce(&self, router: Router) -> Result<Router, RouteError> {
-        let prefix = format!("/v{}", self.version);
-        let declared = router.routes().iter().any(|route| route.is_under(&prefix));
+    /// The routes, where the answers of the version carry the headers of its deprecation.
+    pub(crate) fn announce(&self, routes: Vec<Route>) -> Result<Vec<Route>, RouteError> {
+        let (since, sunset) = self.days(&routes).ok_or(RouteError::Deprecation(self.version))?;
+        let since = HeaderValue::try_from(format!("@{}", midnight(since).unix_timestamp())).ok();
+        let headers = (header("deprecation", since), header("sunset", sunset.and_then(http_date)));
+        let announced = |route| if self.concerns(&route) { route.inside(headers.clone()) } else { route };
 
-        if !declared || self.sunset.is_some_and(|sunset| sunset < self.since) {
-            return Err(RouteError::Deprecation(self.version));
-        }
-
-        let since = HeaderValue::try_from(format!("@{}", midnight(self.since).unix_timestamp())).ok();
-        let sunset = self.sunset.and_then(http_date);
-
-        Ok(router.layer_under(&prefix, &|route: MethodRouter| {
-            route.route_layer(header("deprecation", since.clone())).route_layer(header("sunset", sunset.clone()))
-        }))
+        Ok(routes.into_iter().map(announced).collect())
     }
+
+    /// The day of the deprecation and that of the end, when both make sense for the routes.
+    fn days(&self, routes: &[Route]) -> Option<(Date, Option<Date>)> {
+        let since = day(self.since)?;
+        let sunset = self.sunset.map(day);
+        let ends_later = sunset.is_none_or(|sunset| sunset.is_some_and(|sunset| sunset >= since));
+        let is_declared = routes.iter().any(|route| self.concerns(route));
+
+        (is_declared && ends_later).then_some((since, sunset.flatten()))
+    }
+
+    /// Tells whether the route is one of the version.
+    fn concerns(&self, route: &Route) -> bool {
+        route.path().segments().next() == Some(Segment::Fixed(&format!("v{}", self.version)))
+    }
+}
+
+/// The day of a text such as `2026-12-20`.
+fn day(text: &str) -> Option<Date> {
+    Date::parse(text, format_description!("[year]-[month]-[day]")).ok()
 }
 
 fn header(name: &'static str, value: Option<HeaderValue>) -> SetResponseHeaderLayer<Option<HeaderValue>> {

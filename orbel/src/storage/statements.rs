@@ -5,19 +5,21 @@ use sea_query::{
     UpdateStatement,
 };
 
-use super::filter::Filter;
-use super::records::{Query, Sort};
+use super::records::Query;
 use super::{Model, Values};
+
+/// The key of every table.
+const ID: &str = "id";
 
 /// The models of the query, in its order.
 pub(super) fn select<T: Model>(query: &Query) -> SelectStatement {
     let mut statement = filtered::<T>(query);
     let order = if query.sort.descending { Order::Desc } else { Order::Asc };
-    statement.column(Asterisk).order_by((T::TABLE, query.sort.column), order);
+    statement.column(Asterisk).order_by((T::TABLE, query.sort.column.clone()), order);
 
     // The id orders equal models, so that no page repeats one or skips it.
-    if query.sort.column != Sort::BY_ID.column {
-        statement.order_by((T::TABLE, Sort::BY_ID.column), Order::Asc);
+    if query.sort.column != ID {
+        statement.order_by((T::TABLE, ID), Order::Asc);
     }
 
     statement
@@ -35,9 +37,8 @@ fn filtered<T: Model>(query: &Query) -> SelectStatement {
     let mut statement = Sql::select();
     statement.from(T::TABLE);
 
-    for Filter { column, comparison, value } in &query.filters {
-        // The name of the table comes with it: SQLite reads an unknown name alone in quotes as a text.
-        statement.and_where(Expr::col((T::TABLE, *column)).binary(comparison.operator, value.clone()));
+    for filter in &query.filters {
+        statement.and_where(filter.clone());
     }
 
     statement
@@ -54,6 +55,14 @@ pub(super) fn select_to_change<T: Model>(id: i64) -> SelectStatement {
 pub(super) fn select_one<T: Model>(id: impl Into<Expr>) -> SelectStatement {
     let mut statement = Sql::select();
     statement.column(Asterisk).from(T::TABLE).and_where(is(id));
+
+    statement
+}
+
+/// The models of the ids that exist.
+pub(super) fn select_many<T: Model>(ids: Vec<i64>) -> SelectStatement {
+    let mut statement = Sql::select();
+    statement.column(Asterisk).from(T::TABLE).and_where(Expr::col(ID).is_in(ids));
 
     statement
 }
@@ -83,5 +92,5 @@ pub(super) fn delete<T: Model>(id: i64) -> DeleteStatement {
 }
 
 fn is(id: impl Into<Expr>) -> Expr {
-    Expr::col(Sort::BY_ID.column).eq(id)
+    Expr::col(ID).eq(id)
 }

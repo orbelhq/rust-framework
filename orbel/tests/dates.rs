@@ -1,31 +1,27 @@
-//! The dates of a model, which every storage sorts and filters by their moment.
+//! The dates of a model, which every database sorts and filters by their moment.
 
 use std::error::Error;
 
-use orbel::{Database, Model, Secret, Storage, Table, Values};
-use serde::{Deserialize, Serialize};
+use orbel::{Config, DateTime, Model, Paging, Pool, Storage, Table, Values};
 use sqlx::raw_sql;
 use time::OffsetDateTime;
 use time::macros::datetime;
 
 type Test = Result<(), Box<dyn Error>>;
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 struct Visit {
     id: i64,
-    #[serde(with = "time::serde::rfc3339")]
-    at: OffsetDateTime,
+    at: DateTime,
+    #[sqlx(rename = "left_at")]
+    left: Option<DateTime>,
 }
 
 impl Model for Visit {
     const TABLE: &'static str = "visits";
 
-    fn id_mut(&mut self) -> &mut i64 {
-        &mut self.id
-    }
-
     fn values(&self) -> Values {
-        vec![("at", self.at.into())]
+        vec![("at", self.at.into()), ("left_at", self.left.into())]
     }
 }
 
@@ -41,43 +37,42 @@ async fn sort_and_filter(storage: &Storage) -> Test {
     let visits = Table::new(storage);
 
     for at in MOMENTS.into_iter().rev() {
-        visits.create(Visit { id: 0, at }).await?;
+        visits.create(Visit { id: 0, at: at.into(), left: Some(DateTime::now()) }).await?;
     }
 
-    let sorted = visits.select().sort_by(Some("at")).take(4).await?;
-    assert!(sorted.iter().map(|visit| visit.at).eq(MOMENTS), "{sorted:?}");
-    assert_eq!(visits.select().filter_range("at", datetime!(2026-12-22 11:00:00.2 +01:00)..).count().await?, 2);
-    assert_eq!(visits.select().filter("at", Some(datetime!(2026-12-22 12:00 +02:00))).count().await?, 1);
+    let sorted = visits.select().sort_by(Some("at")).paginate(Paging::default()).await?;
+    let sorted = sorted.records();
+    assert!(sorted.iter().map(|visit| (visit.id, visit.at.value())).eq((1..=4).rev().zip(MOMENTS)), "{sorted:?}");
+    let noon = visits.select().filter("at", Some(datetime!(2026-12-22 12:00 +02:00))).first().await?;
+    assert_eq!(noon.map(|visit| visit.id), Some(3));
     Ok(())
 }
 
-/// Makes the table again, for a server that has it from an earlier run.
-async fn create(address: &Secret) -> Result<Database, Box<dyn Error>> {
-    let database = Database::connect(address).await?;
+const POSTGRES: &str = "DROP TABLE IF EXISTS visits;
+CREATE TABLE visits (id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ, left_at TIMESTAMPTZ)";
 
-    match &database {
-        Database::Sqlite(pool) => {
-            raw_sql("CREATE TABLE visits (id INTEGER PRIMARY KEY, at TIMESTAMP)").execute(pool).await?;
+const MYSQL: &str = "DROP TABLE IF EXISTS visits;
+CREATE TABLE visits (id BIGINT AUTO_INCREMENT PRIMARY KEY, at TIMESTAMP(6) NULL, left_at TIMESTAMP(6) NULL)";
+
+/// Makes the table again, for a server that has it from an earlier run.
+async fn create(url: &str) -> Result<Storage, Box<dyn Error>> {
+    let storage = Storage::new(&Config { database_url: url.parse()?, ..Config::default() });
+
+    match storage.pool()? {
+        Pool::Sqlite(pool) => {
+            raw_sql("CREATE TABLE visits (id INTEGER PRIMARY KEY, at TIMESTAMP, left_at TIMESTAMP)")
+                .execute(pool)
+                .await?;
         }
-        Database::Postgres(pool) => {
-            let table = "DROP TABLE IF EXISTS visits; CREATE TABLE visits (id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ)";
-            raw_sql(table).execute(pool).await?;
+        Pool::Postgres(pool) => {
+            raw_sql(POSTGRES).execute(pool).await?;
         }
-        Database::MySql(pool) => {
-            let table = "DROP TABLE IF EXISTS visits;
-                         CREATE TABLE visits (id BIGINT AUTO_INCREMENT PRIMARY KEY, at TIMESTAMP(6) NULL)";
-            raw_sql(table).execute(pool).await?;
+        Pool::MySql(pool) => {
+            raw_sql(MYSQL).execute(pool).await?;
         }
     }
 
-    Ok(database)
-}
-
-#[tokio::test]
-async fn sorts_the_dates_of_the_json_files() -> Test {
-    let folder = tempfile::tempdir()?;
-
-    sort_and_filter(&Storage::json(folder.path())).await
+    Ok(storage)
 }
 
 /// `TEST_DATABASES` adds each server to `SQLite`, as in `databases.rs`.
@@ -89,8 +84,18 @@ async fn sorts_the_dates_of_each_database() -> Test {
 
     for server in servers.split_whitespace().chain([sqlite.as_str()]) {
         let (_name, url) = server.split_once('=').ok_or("no address")?;
-        sort_and_filter(&Storage::Database(create(&Secret::new(url)).await?)).await?;
+        sort_and_filter(&create(url).await?).await?;
     }
 
+    Ok(())
+}
+
+#[test]
+fn is_a_text_in_json() -> Test {
+    let moment: DateTime = serde_json::from_str("\"2026-12-22T12:00:00+02:00\"")?;
+
+    assert_eq!(moment.value(), datetime!(2026-12-22 10:00 UTC));
+    assert_eq!(serde_json::to_value(moment)?, "2026-12-22T12:00:00+02:00");
+    assert_eq!(sea_query::Value::from(None::<DateTime>), None::<OffsetDateTime>.into());
     Ok(())
 }

@@ -1,10 +1,8 @@
-use std::path::Path;
-
 use serde_json::{Map, Value};
 
-use crate::command::Resource;
 use crate::field::{Field, Property};
 use crate::names::{Names, model_at};
+use crate::resource::Resource;
 
 /// A collection of an `OpenAPI` document that a `POST` fills, such as `/v1/products`.
 pub(crate) struct Collection<'a> {
@@ -30,7 +28,7 @@ fn collection<'a>(written: &'a str, post: &'a Value) -> Option<Collection<'a>> {
 }
 
 /// The domain of a collection, or why no code can hold it.
-pub(crate) fn resource(document: &Value, of: &Collection<'_>, folder: &Path) -> Result<Resource, String> {
+pub(crate) fn resource(document: &Value, of: &Collection<'_>) -> Result<Resource, String> {
     let names: Names = model_at(of.path).parse()?;
 
     if names.path != of.path {
@@ -39,7 +37,7 @@ pub(crate) fn resource(document: &Value, of: &Collection<'_>, folder: &Path) -> 
 
     let fields = fields(&body(document, of.post)?)?;
 
-    Ok(Resource { names, fields, version: of.version, folder: folder.to_owned() })
+    Ok(Resource { names, fields, version: of.version })
 }
 
 /// The schema of the JSON body, with every part that it refers to in its place.

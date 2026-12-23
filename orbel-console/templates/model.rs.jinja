@@ -1,13 +1,22 @@
-use orbel::{Model, Storage, Table, Values};
+{%- macro typed(field) %}{{ "Option<" ~ field.rust ~ ">" if field.optional else field.rust }}{% endmacro -%}
+use orbel::{Model, Values};
 
-use super::domain::{{ names.model }};
+/// What is stored of {{ names.one }}.
+///
+/// The API shows it as a `{{ names.model }}Response`, its public contract.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub(crate) struct {{ names.model }} {
+    pub(crate) id: i64,
+{%- for field in fields %}
+{%- if field.json %}
+    #[sqlx(json{{ "(nullable)" if field.optional }})]
+{%- endif %}
+    pub(crate) {{ field.ident }}: {{ typed(field) }},
+{%- endfor %}
+}
 
 impl Model for {{ names.model }} {
     const TABLE: &'static str = "{{ names.module }}";
-
-    fn id_mut(&mut self) -> &mut i64 {
-        &mut self.id
-    }
 
     fn values(&self) -> Values {
         vec![
@@ -24,12 +33,4 @@ impl Model for {{ names.model }} {
 {%- endfor %}
         ]
     }
-}
-
-/// The table of the {{ names.many }}.
-///
-/// It is the file `storage/data/{{ names.module }}.json`, or the SQL table of this name
-/// with `STORAGE_DRIVER=database`.
-pub(super) fn table(storage: &Storage) -> Table<{{ names.model }}> {
-    Table::new(storage)
 }

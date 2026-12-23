@@ -1,8 +1,9 @@
 CREATE TABLE books (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     title VARCHAR(80) NOT NULL,
+    isbn VARCHAR(13) UNIQUE,
     pages BIGINT,
     lent BOOLEAN NOT NULL,
     added TIMESTAMPTZ NOT NULL,
-    UNIQUE (title, pages)
+    CONSTRAINT books_edition UNIQUE (title, pages)
 );

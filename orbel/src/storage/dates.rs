@@ -1,4 +1,4 @@
-//! The dates where only their text is compared: in `SQLite`, and in the JSON files.
+//! The dates of `SQLite`, which compares their texts.
 
 use sea_query::Value;
 use time::format_description::BorrowedFormatItem;

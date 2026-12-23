@@ -1,46 +1,48 @@
 use std::fmt;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use sqlx::{MySql, Postgres, Sqlite};
-use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use super::connection::{SharedTransaction, commit, shared};
-use super::folder::Staged;
-use super::records::{Result, records_within};
-use super::table::Table;
-use super::{Model, Storage, StorageError};
-use crate::database::Database;
+use super::connection::{Held, Place, Slot, begin, commit, held};
+use super::{Storage, StorageError};
+use crate::database::Pool;
 
 /// Several changes that are all stored, or none of them.
 ///
-/// [`commit`](Self::commit) stores them. Without it, or once one of them fails, nothing is stored: the next call to a
-/// table of the transaction then answers [`Finished`](StorageError::Finished). A change that its own closure refuses,
-/// in [`try_update`](Table::try_update), is no failure: the transaction goes on, and can be committed without it.
+/// The services and the tables made from its [`storage`](Self::storage) work in it. [`commit`](Self::commit) stores
+/// their changes. Without it, or once the database refuses one of them, nothing is stored: the next call to a table of
+/// the transaction then answers [`Finished`](StorageError::Finished). The refusal of a business rule, in
+/// [`Table::change`](crate::Table::change), is no failure of the transaction, which can be committed without it.
 ///
 /// ```
-/// use orbel::{Model, Problem, Result, StatusCode, Storage};
-/// # use orbel::Values;
-/// # use serde::{Deserialize, Serialize};
-/// #
-/// # #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-/// # struct Product {
-/// #     id: i64,
-/// #     stock: i64,
-/// # }
+/// use orbel::{DomainError, Model, Storage, Table, Values};
+///
+/// #[derive(Debug, Clone, sqlx::FromRow)]
+/// struct Product {
+///     id: i64,
+///     stock: i64,
+/// }
+///
+/// impl Product {
+///     fn take_one(&mut self) -> Result<(), DomainError> {
+///         if self.stock == 0 {
+///             return Err(DomainError::refused("The product is out of stock."));
+///         }
+///
+///         self.stock -= 1;
+///         Ok(())
+///     }
+/// }
 /// #
 /// # impl Model for Product {
 /// #     const TABLE: &'static str = "products";
-/// #
-/// #     fn id_mut(&mut self) -> &mut i64 {
-/// #         &mut self.id
-/// #     }
 /// #
 /// #     fn values(&self) -> Values {
 /// #         vec![("stock", self.stock.into())]
 /// #     }
 /// # }
 /// #
-/// # #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+/// # #[derive(Debug, Clone, sqlx::FromRow)]
 /// # struct Order {
 /// #     id: i64,
 /// #     product_id: i64,
@@ -49,103 +51,122 @@ use crate::database::Database;
 /// # impl Model for Order {
 /// #     const TABLE: &'static str = "orders";
 /// #
-/// #     fn id_mut(&mut self) -> &mut i64 {
-/// #         &mut self.id
-/// #     }
-/// #
 /// #     fn values(&self) -> Values {
 /// #         vec![("product_id", self.product_id.into())]
 /// #     }
 /// # }
 ///
 /// /// Takes a product out of the stock and orders it, or neither.
-/// async fn order(storage: &Storage, product_id: i64) -> Result<Order> {
+/// async fn order(storage: &Storage, product_id: i64) -> Result<Order, DomainError> {
 ///     let transaction = storage.begin().await?;
-///     let products = transaction.table::<Product>();
-///     // No other change of the product comes between the rule and this one.
-///     let product = products.try_update(product_id, take_one).await??;
-///     let product = product.ok_or_else(|| Problem::new(StatusCode::NOT_FOUND, "This product does not exist."))?;
-///     let order = transaction.table().create(Order { id: 0, product_id: product.id }).await?;
+///     Table::new(transaction.storage()).change(product_id, Product::take_one).await?;
+///     let order = Table::new(transaction.storage()).create(Order { id: 0, product_id }).await?;
 ///     transaction.commit().await?;
 ///
 ///     Ok(order)
 /// }
-///
-/// fn take_one(product: &mut Product) -> Result<()> {
-///     if product.stock == 0 {
-///         return Err(Problem::new(StatusCode::CONFLICT, "Out of stock."));
-///     }
-///
-///     product.stock -= 1;
-///     Ok(())
-/// }
 /// ```
 ///
 /// Keep it short, and use only its own tables until its end: it holds a connection, and a change outside of it can wait
-/// for it, then answer `503`. A model that [`select`](Table::select) or [`find`](Table::find) gives can change before
-/// the commit, unless [`try_update`](Table::try_update) checks it.
-///
-/// With JSON files, the changes of every table wait for the transaction. The commit replaces one file after the other:
-/// a request that reads at this moment, or a crash, can find the changes of a table without those of the next one. A
-/// database never does this.
-pub struct Transaction(Parts);
-
-/// What the tables of a transaction share.
-pub(super) enum Parts {
-    Json(Arc<Slot<Staged>>),
-    Database(DatabaseParts),
+/// for it, then answer `503`. A model that [`select`](crate::Table::select) or [`find`](crate::Table::find) gives can
+/// change before the commit, unless [`change`](crate::Table::change) checks it.
+pub struct Transaction {
+    parts: Parts,
+    storage: Storage,
 }
 
-pub(super) enum DatabaseParts {
-    Sqlite(SharedTransaction<Sqlite>),
-    Postgres(SharedTransaction<Postgres>),
-    MySql(SharedTransaction<MySql>),
+/// The connection of a [`Transaction`], of the type that sqlx gives it for the database.
+#[derive(Debug)]
+pub enum Connection<'transaction> {
+    /// To a file of `SQLite`.
+    Sqlite(Held<'transaction, Sqlite>),
+    /// To a server of `PostgreSQL`.
+    Postgres(Held<'transaction, Postgres>),
+    /// To a server of `MySQL`.
+    MySql(Held<'transaction, MySql>),
+}
+
+/// The transaction itself, in its place.
+enum Parts {
+    Sqlite(Arc<Slot<Sqlite>>),
+    Postgres(Arc<Slot<Postgres>>),
+    MySql(Arc<Slot<MySql>>),
+}
+
+impl Parts {
+    async fn begin(pool: &Pool) -> Result<Self, StorageError> {
+        Ok(match pool {
+            Pool::Sqlite(pool) => Self::Sqlite(begin(pool).await?),
+            Pool::Postgres(pool) => Self::Postgres(begin(pool).await?),
+            Pool::MySql(pool) => Self::MySql(begin(pool).await?),
+        })
+    }
+
+    fn place(&self) -> Place {
+        match self {
+            Self::Sqlite(slot) => Place::Sqlite(Arc::downgrade(slot)),
+            Self::Postgres(slot) => Place::Postgres(Arc::downgrade(slot)),
+            Self::MySql(slot) => Place::MySql(Arc::downgrade(slot)),
+        }
+    }
 }
 
 impl Transaction {
-    pub(super) async fn begin(storage: &Storage) -> Result<Self> {
-        let parts = match storage {
-            Storage::Json(folder) => Parts::Json(slot(folder.begin().await?)),
-            Storage::Database(database) => Parts::Database(DatabaseParts::begin(database).await?),
-        };
+    pub(super) async fn begin(pool: &Pool) -> Result<Self, StorageError> {
+        let parts = Parts::begin(pool).await?;
+        let storage = Storage::within(parts.place());
 
-        Ok(Self(parts))
+        Ok(Self { parts, storage })
     }
 
-    /// The table of the model, whose changes are part of the transaction.
+    /// The tables of the transaction, for the services and the tables that change together.
     #[must_use]
-    pub fn table<T: Model>(&self) -> Table<T> {
-        Table::of(records_within(&self.0))
+    pub const fn storage(&self) -> &Storage {
+        &self.storage
+    }
+
+    /// The connection of the transaction, for a query that a [`Table`](crate::Table) cannot write. The tables wait
+    /// until it is dropped.
+    ///
+    /// ```
+    /// use orbel::{Connection, DomainError, StorageError, Transaction};
+    ///
+    /// async fn empty_the_stock(transaction: &Transaction) -> Result<(), DomainError> {
+    ///     let sql = "UPDATE products SET stock = 0";
+    ///
+    ///     match transaction.connection().await? {
+    ///         Connection::Sqlite(mut one) => sqlx::query(sql).execute(&mut **one).await.map(drop),
+    ///         Connection::Postgres(mut one) => sqlx::query(sql).execute(&mut **one).await.map(drop),
+    ///         Connection::MySql(mut one) => sqlx::query(sql).execute(&mut **one).await.map(drop),
+    ///     }
+    ///     .map_err(|error| StorageError::from(error).into())
+    /// }
+    /// ```
+    ///
+    /// Do not commit after a query that fails: `PostgreSQL` then stores nothing, and does not say so.
+    ///
+    /// # Errors
+    ///
+    /// [`Finished`](StorageError::Finished) when the database refused one of the changes of its tables.
+    pub async fn connection(&self) -> Result<Connection<'_>, StorageError> {
+        Ok(match &self.parts {
+            Parts::Sqlite(slot) => Connection::Sqlite(held(slot).await?),
+            Parts::Postgres(slot) => Connection::Postgres(held(slot).await?),
+            Parts::MySql(slot) => Connection::MySql(held(slot).await?),
+        })
     }
 
     /// Stores the changes.
     ///
     /// # Errors
     ///
-    /// [`Finished`](StorageError::Finished) when one of the changes failed, and the error of the files or of the
-    /// database when it cannot store them.
-    pub async fn commit(self) -> Result<()> {
-        match self.0 {
-            Parts::Json(slot) => ended(&slot).await?.commit().await,
-            Parts::Database(parts) => parts.commit().await,
-        }
-    }
-}
-
-impl DatabaseParts {
-    async fn begin(database: &Database) -> Result<Self> {
-        Ok(match database {
-            Database::Sqlite(pool) => Self::Sqlite(shared(pool).await?),
-            Database::Postgres(pool) => Self::Postgres(shared(pool).await?),
-            Database::MySql(pool) => Self::MySql(shared(pool).await?),
-        })
-    }
-
-    async fn commit(self) -> Result<()> {
-        match self {
-            Self::Sqlite(slot) => commit(&slot).await,
-            Self::Postgres(slot) => commit(&slot).await,
-            Self::MySql(slot) => commit(&slot).await,
+    /// [`Finished`](StorageError::Finished) when the database refused one of the changes, and its error when it cannot
+    /// store them.
+    pub async fn commit(self) -> Result<(), StorageError> {
+        match self.parts {
+            Parts::Sqlite(slot) => commit(&slot).await,
+            Parts::Postgres(slot) => commit(&slot).await,
+            Parts::MySql(slot) => commit(&slot).await,
         }
     }
 }
@@ -153,42 +174,5 @@ impl DatabaseParts {
 impl fmt::Debug for Transaction {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Transaction").finish_non_exhaustive()
-    }
-}
-
-/// The place of what a transaction works on, empty once it has ended. The tables only borrow it: it goes with the
-/// transaction.
-pub(super) type Slot<S> = Mutex<Option<S>>;
-
-pub(super) fn slot<S>(state: S) -> Arc<Slot<S>> {
-    Arc::new(Mutex::new(Some(state)))
-}
-
-/// Ends the transaction, and gives what it worked on.
-pub(super) async fn ended<S>(slot: &Slot<S>) -> Result<S> {
-    slot.lock().await.take().ok_or(StorageError::Finished)
-}
-
-/// What a call to a table took out of its place. Dropped, it ends the transaction: so does a call that fails, or that
-/// the client leaves before its end.
-#[derive(Debug)]
-pub(super) struct Held<S> {
-    place: OwnedMutexGuard<Option<S>>,
-    pub(super) state: S,
-}
-
-impl<S> Held<S> {
-    /// Waits for the other calls to the tables of the transaction.
-    pub(super) async fn take(slot: &Weak<Slot<S>>) -> Result<Self> {
-        let mut place = slot.upgrade().ok_or(StorageError::Finished)?.lock_owned().await;
-        let state = place.take().ok_or(StorageError::Finished)?;
-
-        Ok(Self { place, state })
-    }
-
-    /// Puts it back, for the next call.
-    pub(super) fn keep(self) {
-        let Self { mut place, state } = self;
-        *place = Some(state);
     }
 }

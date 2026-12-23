@@ -7,39 +7,40 @@ use serde::Serialize;
 use syn::Ident;
 
 /// The names that the code of a domain already holds.
-const TAKEN: [&str; 32] = [
+const TAKEN: [&str; 33] = [
+    "App",
+    "Check",
+    "Clone",
     "Created",
+    "Debug",
     "Deserialize",
-    "FnOnce",
+    "DomainError",
     "From",
-    "Input",
+    "Handler",
     "Json",
     "JsonSchema",
-    "Migration",
     "Model",
     "NoContent",
-    "Option",
     "Page",
     "Paging",
-    "Patch",
+    "Param",
     "Path",
+    "Patch",
     "Precondition",
-    "Problem",
+    "Query",
     "Resource",
+    "Response",
     "Result",
-    "Router",
+    "Route",
     "Self",
     "Send",
     "Serialize",
+    "Service",
     "State",
-    "StatusCode",
     "Storage",
-    "StorageError",
     "String",
     "Table",
-    "Target",
-    "Value",
-    "Vec",
+    "Values",
 ];
 
 /// A longer name would push the code past the limits of the project.
@@ -50,8 +51,8 @@ const LONGEST: usize = 32;
 pub(crate) struct Names {
     /// The type of one: `ProductLine`.
     model: String,
-    /// The type of its use cases: `ProductLines`.
-    models: String,
+    /// The file of the model: `product_line`.
+    pub(crate) file: String,
     /// Its module and its table: `product_lines`.
     pub(crate) module: String,
     /// Its path in a URL: `product-lines`.
@@ -75,12 +76,12 @@ impl FromStr for Names {
 
         Ok(Self {
             model: model.to_owned(),
-            models: module.to_upper_camel_case(),
             path: module.to_kebab_case(),
             one: format!("{} {singular}", article(&singular)),
             many: module.replace('_', " "),
             module,
             singular,
+            file: name,
         })
     }
 }

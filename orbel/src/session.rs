@@ -32,10 +32,10 @@ pub use store::Sessions;
 /// The session of a signed-in client: its token, and the values given to [`Sessions::start`].
 ///
 /// A handler takes it as an argument on a route declared with
-/// [`Router::require_session`](crate::Router::require_session). Its `Debug` hides the token.
+/// [`require_session`](crate::Routes::require_session). Its `Debug` hides the token.
 ///
 /// ```
-/// use orbel::{Resource, Router, Session};
+/// use orbel::{Resource, Routes, Session, get};
 /// use serde::{Deserialize, Serialize};
 ///
 /// #[derive(Serialize, Deserialize)]
@@ -47,7 +47,7 @@ pub use store::Sessions;
 ///     Resource(session.values.name)
 /// }
 ///
-/// let router: Router = Router::new().get("/me", me).require_session();
+/// let routes: Routes = Routes::new([get("/me", me)]).require_session();
 /// ```
 #[derive(Clone)]
 pub struct Session<T> {
@@ -82,7 +82,7 @@ impl<T: DeserializeOwned, S: Sync> FromRequestParts<S> for Session<T> {
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
         let found = parts.extensions.get::<Session<Value>>().cloned();
         let Session { token, owner, values } = found
-            .ok_or_else(|| Problem::internal("a route whose handler takes a `Session` needs `.require_session()`"))?;
+            .ok_or_else(|| Problem::internal("a route whose handler takes a `Session` needs `require_session`"))?;
 
         Ok(Self { token, owner, values: serde_json::from_value(values).map_err(|error| outdated(&error))? })
     }

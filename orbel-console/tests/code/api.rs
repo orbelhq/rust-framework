@@ -14,8 +14,7 @@ async fn made(paths: Value) -> Result<Value, Box<dyn Error>> {
 
 async fn made_in(project: &TempDir, paths: &Value) -> Result<Value, Box<dyn Error>> {
     write(project, "openapi.json", &json!({ "paths": paths }).to_string())?;
-    let document = project.path().join("openapi.json");
-    let made = orbel(project, &["make", "api", document.to_str().ok_or("not a text")?, "--json"]).await?;
+    let made = orbel(project, &["make", "api", "--json"]).await;
 
     Ok(serde_json::from_str(&made.output)?)
 }
@@ -43,22 +42,21 @@ async fn tells_what_became_of_each_collection() -> Test {
     let named = named();
     let empty = post(&json!({ "properties": { "id": { "type": "integer" } } }));
     let paths = json!({
-        "/v1/dogs": named, "/v1/dogs/{id}": named, "/v7/cats": named, "/v1/cow": named, "/v1/Cows": named,
+        "/v1/dogs": named, "/v1/dogs/{id}": named, "/v1/cow": named, "/v1/Cows": named,
         "/v1/pigs": empty, "/v1/ducks": { "get": {} }, "/login": named,
         "/v1/hens": { "post": { "requestBody": { "content": { "image/png": {} } } } },
     });
-    let expected = json!({ "created": ["/v1/dogs"], "skipped": [], "refused": [
-        { "path": "/v7/cats", "reason": "src/routes/api.rs has no list `V7`: start this version first." },
+    let made = made(paths).await?;
+    let expected = json!([
         { "path": "/v1/cow", "reason": "its path is not the plural of a model, such as product-lines" },
         { "path": "/v1/Cows", "reason": "its path is not the plural of a model, such as product-lines" },
         { "path": "/v1/pigs", "reason": "the body of its POST has no field" },
         { "path": "/v1/hens", "reason": "its POST has no JSON body" },
-    ], "missing": ["POST /v1/dogs/{id}", "POST /v7/cats", "POST /v1/cow", "POST /v1/Cows", "POST /v1/pigs",
-        "GET /v1/ducks", "POST /login", "POST /v1/hens"],
-       "added": ["GET /v1/dogs", "GET /v1/dogs/{id}", "PATCH /v1/dogs/{id}", "DELETE /v1/dogs/{id}"],
-       "error": "A domain was refused." });
+    ]);
 
-    assert_eq!(made(paths).await?, expected);
+    assert_eq!(made.pointer("/files/0"), Some(&json!("src/dogs.rs")));
+    assert_eq!(made.get("skipped"), Some(&json!([])));
+    assert_eq!(made.get("refused"), Some(&expected));
     Ok(())
 }
 
@@ -91,27 +89,6 @@ async fn refuses_a_body_that_contains_itself() -> Test {
     let reason = format!("{itself} is not in the document, or refers to itself");
 
     assert_eq!(made.pointer("/refused/0/reason"), Some(&json!(reason)));
-    assert_eq!(made.get("error"), Some(&json!("A domain was refused.")));
-    Ok(())
-}
-
-#[tokio::test]
-async fn refuses_a_default_that_no_code_can_hold() -> Test {
-    let too_long = "name: its `default` is too long: a text takes 500 characters, a list or an object 50";
-    let texts = json!({ "type": "array", "items": { "type": "string" }, "default": ["a".repeat(30), "b".repeat(30)] });
-    let options = json!({ "type": "object", "default": { "a".repeat(30): 1, "b".repeat(30): 2 } });
-    let schemas = [
-        (json!({ "type": "integer", "maximum": 5, "default": 6 }), "name: its `default` breaks its own rules"),
-        (json!({ "type": "integer", "default": 2.0 }), "name: its `default` is not written as a value of its type"),
-        (json!({ "type": "string", "default": "a".repeat(501) }), too_long),
-        (texts, too_long),
-        (options, too_long),
-    ];
-
-    for (schema, reason) in schemas {
-        assert_eq!(refusal(schema).await?, reason);
-    }
-
     Ok(())
 }
 
@@ -132,24 +109,21 @@ async fn tries_the_values_that_the_document_gives() -> Test {
 async fn leaves_a_domain_that_exists() -> Test {
     let project = project()?;
     write(&project, "src/people.rs", "")?;
-    write(&project, "src/routes/api.rs", "const V1: &[Routes] = &[crate::people::routes];\n")?;
-    let document = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/code/openapi.json");
-    let made = orbel(&project, &["make", "api", document]).await?;
+    write(&project, "openapi.json", include_str!("openapi.json"))?;
+    let made = orbel(&project, &["make", "api"]).await;
 
-    assert!(made.output.starts_with("Created: /v1/gauges, /v1/authors\nAlready there: /v1/people\nTo write"));
-    assert!(made.output.contains("\nTo write by hand: GET /health\n"), "{}", made.output);
+    assert!(made.output.starts_with("Written: src/gauges.rs\n"), "{made:?}");
+    assert!(made.output.ends_with("Create its table: cargo orbel migrate\nAlready there: /v1/people\n"), "{made:?}");
     Ok(())
 }
 
 #[tokio::test]
-async fn adds_a_domain_to_its_version_alone() -> Test {
+async fn adds_each_domain_to_its_version() -> Test {
     let project = project()?;
-    let versions = "const V1: &[Domain] = &[];\nconst V2: &[Domain] = &[crate::cats::routes];\n";
-    write(&project, "src/routes/api.rs", versions)?;
-    made_in(&project, &json!({ "/v1/dogs": named(), "/v2/pigs": named() })).await?;
-    let expected = versions.replace("cats::routes", "cats::routes, crate::pigs::routes");
+    made_in(&project, &json!({ "/v2/pigs": named(), "/v1/dogs": named(), "/v2/cats": named() })).await?;
+    let api: String = read(&project, "src/routes/api.rs")?.split_whitespace().collect();
 
-    assert_eq!(read(&project, "src/routes/api.rs")?, expected.replace("[]", "[crate::dogs::routes]"));
+    assert!(api.contains(".version(2,pigs::routes).version(2,cats::routes).version(1,dogs::routes)"), "{api}");
     Ok(())
 }
 
@@ -157,39 +131,35 @@ async fn adds_a_domain_to_its_version_alone() -> Test {
 async fn fails_when_it_refuses_a_domain_and_writes_the_others() -> Test {
     let project = project()?;
     write(&project, "openapi.json", &json!({ "paths": { "/v1/dogs": named(), "/v1/cow": named() } }).to_string())?;
-    let document = project.path().join("openapi.json");
-    let made = orbel(&project, &["make", "api", document.to_str().ok_or("not a text")?]).await?;
+    let made = orbel(&project, &["make", "api"]).await;
 
     assert_eq!((made.code, made.output.as_str()), (1, ""));
-    assert!(made.errors.starts_with("Created: /v1/dogs\nNot created: /v1/cow, its path"), "{}", made.errors);
+    assert!(made.errors.contains("\nNot written: /v1/cow: its path is not the plural"), "{}", made.errors);
     assert!(project.path().join("src/dogs.rs").exists());
     Ok(())
 }
 
 #[tokio::test]
-async fn refuses_a_domain_that_another_version_serves() -> Test {
+async fn tells_that_there_is_nothing_to_write() -> Test {
     let project = project()?;
-    let paths = json!({ "/v1/dogs": named(), "/v7/dogs": named() });
-    write(&project, "src/dogs.rs", "")?;
-    let made = made_in(&project, &paths).await?;
-    let expected = json!([
-        { "path": "/v1/dogs", "reason": "the domain exists: add crate::dogs::routes to `V1` in src/routes/api.rs" },
-        { "path": "/v7/dogs", "reason": "src/routes/api.rs has no list `V7`: start this version first." },
-    ]);
+    write(&project, "openapi.json", &json!({ "paths": { "/v1/cow": named() } }).to_string())?;
+    let refused = orbel(&project, &["make", "api"]).await;
+    write(&project, "src/routes/api.rs", "")?;
+    let broken = made_in(&project, &json!({ "/v1/dogs": named() })).await?;
 
-    assert_eq!(made.get("refused"), Some(&expected));
+    assert!(refused.errors.starts_with("Not written: /v1/cow: "), "{refused:?}");
+    assert!(broken.pointer("/refused/0/reason").is_some_and(|reason| reason.to_string().contains("declares no API")));
     Ok(())
 }
 
 #[tokio::test]
 async fn needs_an_openapi_document() -> Test {
     let project = project()?;
-    let missing = orbel(&project, &["make", "api"]).await?;
+    let missing = orbel(&project, &["make", "api"]).await;
     write(&project, "other.json", "{}")?;
-    let other = project.path().join("other.json");
-    let other = orbel(&project, &["make", "api", other.to_str().ok_or("not a text")?]).await?;
+    let other = orbel(&project, &["make", "api", "other.json"]).await;
 
-    assert!(missing.errors.starts_with("openapi.json: No such file"));
+    assert!(missing.errors.contains("openapi.json: No such file"));
     assert_eq!(other.errors, "This is no OpenAPI document: it has no `paths`.\n");
     Ok(())
 }

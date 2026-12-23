@@ -11,7 +11,8 @@ use serde_json::{Map, Value, json};
 use super::message::Message;
 use super::sender::Sender;
 use crate::extract::encoded_segment;
-use crate::router::{Route, RouteError};
+use crate::reply::text;
+use crate::router::{Route, RouteError, Segment, Template};
 
 /// The headers of the message that say nothing of the request of its tool.
 const OWN_HEADERS: [http::HeaderName; 6] =
@@ -27,8 +28,8 @@ pub(super) struct Tool {
     /// The tool as `tools/list` shows it.
     pub(super) definition: Value,
     method: Method,
-    /// The path of the route, as it was declared.
-    pub(super) path: String,
+    /// The path of the route.
+    pub(super) path: Template,
     /// The names of the parameters of the query string.
     query: Vec<String>,
     /// Tells whether its route needs a session.
@@ -40,8 +41,8 @@ pub(super) fn marked(openapi: &Value, routes: &[Route]) -> Result<Vec<Tool>, Rou
     let mut names = HashSet::new();
     let offered = routes.iter().filter(|route| route.is_tool());
 
-    if let Some(route) = offered.clone().find(|route| !names.insert(name(route))) {
-        return Err(RouteError::Duplicate(format!("{route:?}")));
+    if let Some(route) = offered.clone().find(|route| !names.insert(route.name())) {
+        return Err(RouteError::Duplicate(route.to_string()));
     }
 
     Ok(offered.map(|route| Tool::new(openapi, route)).collect())
@@ -49,26 +50,18 @@ pub(super) fn marked(openapi: &Value, routes: &[Route]) -> Result<Vec<Tool>, Rou
 
 /// The operation of the route in the document.
 fn described<'document>(openapi: &'document Value, route: &Route) -> Option<&'document Value> {
-    openapi.get("paths")?.get(route.path())?.get(route.method().as_str().to_ascii_lowercase())
-}
-
-/// The name of the tool of a route: `get_v1_users_id` for `GET /v1/users/{id}`, as in every Orbel framework.
-fn name(route: &Route) -> String {
-    let spelled = format!("{route:?}").to_ascii_lowercase();
-    let words = spelled.split(|letter: char| !letter.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
-
-    words.collect::<Vec<_>>().join("_")
+    openapi.get("paths")?.get(route.path().to_string())?.get(route.method().as_str().to_ascii_lowercase())
 }
 
 impl Tool {
     fn new(openapi: &Value, route: &Route) -> Self {
-        let (name, method, path) = (name(route), route.method().clone(), route.path().to_owned());
+        let (name, method, path) = (route.name(), route.method().clone(), route.path().clone());
         let operation = described(openapi, route).unwrap_or(&Value::Null);
         let hints = json!({ "readOnlyHint": method == Method::GET, "destructiveHint": method != Method::GET });
-        let summary = route.summary().map_or_else(|| format!("{route:?}"), str::to_owned);
+        let summary = route.summary_text().map_or_else(|| route.to_string(), str::to_owned);
         let definition = json!({
             "name": name, "title": summary, "description": summary,
-            "inputSchema": arguments(openapi, operation), "annotations": hints
+            "inputSchema": input(openapi, route), "annotations": hints
         });
 
         Self { name, definition, method, path, query: names(operation, "query"), private: route.is_private() }
@@ -94,11 +87,11 @@ impl Tool {
 
     /// The path and the query string, with the arguments that they take.
     fn target(&self, arguments: &mut Map<String, Value>) -> Option<Uri> {
-        let path = self.path.split('/').map(|segment| filled(segment, arguments)).collect::<Option<Vec<_>>>()?;
+        let path = self.path.segments().map(|segment| filled(segment, arguments)).collect::<Option<String>>()?;
         let query = self.query.iter().filter_map(|name| arguments.remove_entry(name)).flat_map(pairs);
         let query = form_urlencoded::Serializer::new(String::new()).extend_pairs(query).finish();
 
-        format!("{}?{query}", path.join("/")).parse().ok()
+        format!("{path}?{query}").parse().ok()
     }
 }
 
@@ -112,14 +105,14 @@ fn pairs((name, value): (String, Value)) -> impl Iterator<Item = (String, String
     texts(&value).into_iter().map(move |text| (name.clone(), text))
 }
 
-/// A segment of the path, with the argument of its name when it is a parameter.
-fn filled(segment: &str, arguments: &mut Map<String, Value>) -> Option<String> {
-    let Some(name) = segment.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')) else {
-        return Some(segment.to_owned());
+/// A part of the path after its slash, with the argument of its name when it is a parameter.
+fn filled(segment: Segment<'_>, arguments: &mut Map<String, Value>) -> Option<String> {
+    let Some(name) = segment.parameter() else {
+        return Some(format!("/{segment}"));
     };
     let value = arguments.shift_remove(name).map(|value| texts(&value).concat())?;
 
-    (!value.is_empty()).then(|| encoded_segment(&value))
+    (!value.is_empty()).then(|| format!("/{}", encoded_segment(&value)))
 }
 
 /// The value as the texts of a parameter: one for each entry of a list, none for `null`.
@@ -129,10 +122,6 @@ fn texts(value: &Value) -> Vec<String> {
         Value::Array(entries) => entries.iter().flat_map(texts).collect(),
         _ => vec![text(value)],
     }
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
 
 /// The headers of the message that its request keeps, such as `Authorization`.
@@ -147,8 +136,9 @@ fn forwarded(sent: &HeaderMap) -> HeaderMap {
     headers
 }
 
-/// The schema of the arguments: the parameters of the path and of the query string, and the fields of the body.
-fn arguments(openapi: &Value, operation: &Value) -> Value {
+/// The schema of the input of a route: the parameters of the path and of the query string, and the fields of the body.
+pub(crate) fn input(openapi: &Value, route: &Route) -> Value {
+    let operation = described(openapi, route).unwrap_or(&Value::Null);
     let body = operation.pointer("/requestBody/content/application~1json/schema").cloned().unwrap_or_default();
     let sent: Vec<&Value> = parameters(operation).filter(|parameter| place(parameter) != "header").collect();
     let described = sent.iter().filter_map(|parameter| property(openapi, parameter));

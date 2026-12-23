@@ -5,15 +5,14 @@ use orbel_check::vague_word;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::default::{DefaultValue, default_value};
 use crate::names::identifier;
 use crate::samples::samples;
 use crate::schema::{Shape, shape};
 
 /// A line of the code of a domain holds the name three times: a longer one would be cut in several lines.
-const LONGEST: usize = 27;
+const LONGEST: usize = 26;
 
-/// A field of a model, written `price:float` in a command.
+/// A field of a model, written `price:number` in a command.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Field {
     /// Its name in JSON and in the table.
@@ -23,9 +22,7 @@ pub(crate) struct Field {
     /// Whether the client must send it when it creates one.
     required: bool,
     /// Whether the model may have no value for it.
-    optional: bool,
-    /// Its value when the client leaves it out.
-    default: Option<DefaultValue>,
+    pub(crate) optional: bool,
     #[serde(flatten)]
     shape: Shape,
     /// Two valid values, as the code of a test writes them.
@@ -39,19 +36,31 @@ pub(crate) struct Property<'a> {
     pub(crate) required: bool,
 }
 
+impl Field {
+    pub(crate) fn has_two_samples(&self) -> bool {
+        let [first, second] = &self.samples;
+
+        first != second
+    }
+
+    /// The type of its column, `None` for a moment, which each database names its own way.
+    pub(crate) fn column(&self) -> Option<String> {
+        self.shape.column.clone()
+    }
+}
+
 impl TryFrom<Property<'_>> for Field {
     type Error = String;
 
     fn try_from(Property { name, schema, required }: Property<'_>) -> Result<Self, String> {
         check(name)?;
-        let (shape, default) = (shape(schema)?, default_value(schema)?);
+        let shape = shape(schema)?;
 
         Ok(Self {
             name: name.to_owned(),
             ident: identifier(name)?,
             required,
-            optional: shape.nullable || !(required || default.is_some()),
-            default,
+            optional: shape.nullable || !required,
             shape,
             samples: samples(schema)?,
         })
@@ -63,18 +72,29 @@ impl FromStr for Field {
 
     fn from_str(written: &str) -> Result<Self, String> {
         let (name, word) = written.split_once(':').ok_or("write it as name:string")?;
-        let types = [
-            ("string", json!({ "type": "string", "minLength": 1, "maxLength": 255 })),
-            ("int", json!({ "type": "integer" })),
-            ("float", json!({ "type": "number" })),
-            ("bool", json!({ "type": "boolean" })),
-            ("array", json!({ "type": "array", "items": { "type": "string" } })),
-        ];
-        let schema = types.iter().find_map(|(known, schema)| (*known == word).then_some(schema));
-        let schema = schema.ok_or("the types are string, int, float, bool and array")?;
+        let (_, schema) = types().into_iter().find(|(known, _)| *known == word).ok_or_else(unknown)?;
 
-        Self::try_from(Property { name, schema, required: true })
+        Self::try_from(Property { name, schema: &schema, required: true })
     }
+}
+
+/// The types of a field in a command, as JSON Schema says them.
+fn types() -> [(&'static str, Value); 9] {
+    [
+        ("string", json!({ "type": "string", "minLength": 1, "maxLength": 255 })),
+        ("integer", json!({ "type": "integer" })),
+        ("number", json!({ "type": "number" })),
+        ("boolean", json!({ "type": "boolean" })),
+        ("date", json!({ "type": "string", "format": "date" })),
+        ("datetime", json!({ "type": "string", "format": "date-time" })),
+        ("email", json!({ "type": "string", "format": "email", "maxLength": 254 })),
+        ("url", json!({ "type": "string", "format": "uri", "maxLength": 2048 })),
+        ("uuid", json!({ "type": "string", "format": "uuid" })),
+    ]
+}
+
+fn unknown() -> String {
+    format!("the types are {}", types().map(|(name, _)| name).join(", "))
 }
 
 fn check(name: &str) -> Result<(), String> {

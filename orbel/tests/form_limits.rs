@@ -3,7 +3,7 @@
 use std::error::Error;
 
 use orbel::testing::{Answer, Client, MultipartForm};
-use orbel::{App, Config, Form, Json, Resource, Router, Upload};
+use orbel::{App, Config, Form, Json, Resource, Routes, Upload, post};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
@@ -24,9 +24,9 @@ async fn body(Json(Note { file }): Json<Note>) -> Resource<u64> {
 }
 
 fn client() -> Result<Client, orbel::RouteError> {
-    let routes = Router::new().post("/forms", form).post("/bodies", body);
+    let routes = Routes::new([post("/forms", form), post("/bodies", body)]);
 
-    App::new(Config::default()).routes(routes).build().map(Client::new)
+    App::new(Config::default()).routes(|_| routes).build().map(Client::of)
 }
 
 async fn answer(form: MultipartForm) -> Result<Answer, Box<dyn Error>> {

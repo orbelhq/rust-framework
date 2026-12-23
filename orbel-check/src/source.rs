@@ -11,25 +11,25 @@ use syn::visit::{self, Visit};
 use syn::{
     Attribute, ConstParam, Field, ImplItemConst, ImplItemFn, ImplItemType, ItemConst, ItemEnum, ItemFn, ItemImpl,
     ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemType, ItemUnion, ItemUse, Macro, PatIdent, TraitItemConst,
-    TraitItemFn, TypeParam, UseGlob, UseName, UsePath, UseRename, Variant, Visibility,
+    TraitItemFn, TypeParam, UseGlob, UseName, UseRename, Variant, Visibility,
 };
 
 use crate::expansion::{attributes, expressions};
-use crate::layer::Place;
+use crate::role::Place;
 use crate::syntax::{is_crate_root, last_name, names, plain, use_paths};
 use crate::violation::Violation;
 
 /// The violations of the Rust file at `path`, relative to `root`.
 pub(crate) fn violations(root: &Path, path: &str) -> Vec<Violation> {
     match fs::read_to_string(root.join(path)) {
-        Ok(text) => check(path, &text),
+        Ok(text) => check(path, Place::of(root, path), &text),
         Err(error) => vec![Violation { path: path.to_owned(), line: 1, message: format!("cannot be read: {error}") }],
     }
 }
 
-/// The violations of the Rust source `text`, read from `path`.
-pub(crate) fn check(path: &str, text: &str) -> Vec<Violation> {
-    let mut checker = Checker::new(path);
+/// The violations of the Rust source `text`, read from `path`, at its place in a domain.
+fn check(path: &str, place: Option<Place>, text: &str) -> Vec<Violation> {
+    let mut checker = Checker::new(path, place);
     checker.layout(text);
     checker.target();
 
@@ -41,18 +41,12 @@ pub(crate) fn check(path: &str, text: &str) -> Vec<Violation> {
     checker.found
 }
 
-/// Where a file sits in its crate.
-#[derive(Debug)]
-struct FileKind {
-    crate_root: bool,
-    place: Option<Place>,
-}
-
 /// Walks a file and collects its violations.
 #[derive(Debug)]
 struct Checker<'path> {
     path: &'path str,
-    kind: FileKind,
+    is_crate_root: bool,
+    place: Option<Place>,
     trait_impl: bool,
     public_use: bool,
     /// The modules written in the file around this place.
@@ -63,12 +57,11 @@ struct Checker<'path> {
 }
 
 impl<'path> Checker<'path> {
-    fn new(path: &'path str) -> Self {
-        let file = Path::new(path);
-
+    fn new(path: &'path str, place: Option<Place>) -> Self {
         Self {
             path,
-            kind: FileKind { crate_root: is_crate_root(file), place: Place::of(file) },
+            is_crate_root: is_crate_root(Path::new(path)),
+            place,
             trait_impl: false,
             public_use: false,
             depth: 0,
@@ -81,13 +74,14 @@ impl<'path> Checker<'path> {
 impl<'ast> Visit<'ast> for Checker<'_> {
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         self.function(&node.sig, &node.block);
+        self.parameters(&node.sig);
         self.declared(&node.sig.ident);
         visit::visit_item_fn(self, node);
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
         self.function(&node.sig, &node.block);
-        self.constructor(&node.sig);
+        self.parameters(&node.sig);
         self.own_name(&node.sig.ident);
         visit::visit_impl_item_fn(self, node);
     }
@@ -97,7 +91,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             self.function(&node.sig, body);
         }
 
-        self.constructor(&node.sig);
+        self.parameters(&node.sig);
         self.name(&node.sig.ident);
         visit::visit_trait_item_fn(self, node);
     }
@@ -131,8 +125,9 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     }
 
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
-        if !self.kind.crate_root && !matches!(node.vis, Visibility::Inherited) {
-            let message = format!("module `{}` is public below the crate root: re-export its façade", node.ident);
+        if !self.is_crate_root && !matches!(node.vis, Visibility::Inherited) {
+            let message =
+                format!("module `{}` is public below the crate root: re-export what the others use", node.ident);
             self.flag(node.ident.span().start().line, message);
         }
 
@@ -146,8 +141,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         self.public_use = !matches!(node.vis, Visibility::Inherited);
 
         for path in use_paths(&node.tree) {
-            self.facade_import(&path, node.use_token.span.start().line);
-            self.core_name(&path, node.use_token.span.start().line);
+            self.used(&path, node.use_token.span.start().line);
         }
 
         visit::visit_item_use(self, node);
@@ -156,35 +150,26 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
     fn visit_use_glob(&mut self, node: &'ast UseGlob) {
         if self.public_use {
-            let message = String::from("a public glob re-export: a façade names each item it exports");
+            let message = String::from("a public glob re-export: name each item that the module exports");
             self.flag(node.star_token.span.start().line, message);
         }
     }
 
-    fn visit_use_path(&mut self, node: &'ast UsePath) {
-        self.outer_layer(&node.ident);
-        visit::visit_use_path(self, node);
-    }
-
     fn visit_use_name(&mut self, node: &'ast UseName) {
-        self.outer_layer(&node.ident);
         self.opaque(&plain(&node.ident), node.ident.span().start().line);
     }
 
     fn visit_use_rename(&mut self, node: &'ast UseRename) {
-        self.outer_layer(&node.ident);
         self.opaque(&plain(&node.ident), node.ident.span().start().line);
         self.name(&node.rename);
     }
 
     fn visit_path(&mut self, node: &'ast syn::Path) {
         // A name alone is one of the file, such as a variable.
-        for segment in node.segments.iter().filter(|_| node.segments.len() > 1) {
-            self.outer_layer(&segment.ident);
+        if node.segments.len() > 1 {
+            self.used(&names(node), node.span().start().line);
         }
 
-        self.facade_path(&names(node), node.span().start().line);
-        self.core_name(&names(node), node.span().start().line);
         visit::visit_path(self, node);
     }
 

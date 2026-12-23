@@ -2,7 +2,7 @@
 
 use std::error::Error;
 
-use orbel::{Database, Problem, Secret, StatusCode, StorageError};
+use orbel::{Config, Pool, Problem, StatusCode, Storage, StorageError};
 use sqlx::raw_sql;
 
 type Test = Result<(), Box<dyn Error>>;
@@ -18,36 +18,37 @@ const CREATE: &str = "DROP TABLE IF EXISTS products; DROP TABLE IF EXISTS drafts
     INSERT INTO products (category_id) VALUES (1);
     INSERT INTO drafts (category_id) VALUES (2)";
 
-async fn run(database: &Database, statement: &'static str) -> Result<(), StorageError> {
-    match database {
-        Database::Sqlite(pool) => raw_sql(statement).execute(pool).await.map(drop),
-        Database::Postgres(pool) => raw_sql(statement).execute(pool).await.map(drop),
-        Database::MySql(pool) => raw_sql(statement).execute(pool).await.map(drop),
+fn open(url: &str) -> Result<Storage, Box<dyn Error>> {
+    Ok(Storage::new(&Config { database_url: url.parse()?, ..Config::default() }))
+}
+
+async fn run(storage: &Storage, statement: &'static str) -> Result<(), StorageError> {
+    match storage.pool()? {
+        Pool::Sqlite(pool) => raw_sql(statement).execute(pool).await.map(drop),
+        Pool::Postgres(pool) => raw_sql(statement).execute(pool).await.map(drop),
+        Pool::MySql(pool) => raw_sql(statement).execute(pool).await.map(drop),
     }?;
 
     Ok(())
 }
 
-async fn refuse(database: &Database) -> Test {
-    run(database, CREATE).await?;
+async fn refuse(storage: &Storage) -> Test {
+    run(storage, CREATE).await?;
 
     for broken in ["DELETE FROM categories WHERE id = 1", "DELETE FROM categories WHERE id = 2"] {
-        assert!(matches!(run(database, broken).await, Err(StorageError::Reference(_))), "{broken}");
+        assert!(matches!(run(storage, broken).await, Err(StorageError::Reference(_))), "{broken}");
     }
 
-    let missing = run(database, "INSERT INTO products (category_id) VALUES (9)").await;
-    let taken = run(database, "INSERT INTO categories (id) VALUES (1)").await;
+    let missing = run(storage, "INSERT INTO products (category_id) VALUES (9)").await;
+    let taken = run(storage, "INSERT INTO categories (id) VALUES (1)").await;
     assert!(matches!(missing, Err(StorageError::Reference(_))));
     assert!(matches!(taken, Err(StorageError::Duplicate(_))));
-    Ok(run(database, "DELETE FROM categories WHERE id = 3").await?)
+    Ok(run(storage, "DELETE FROM categories WHERE id = 3").await?)
 }
 
 #[tokio::test]
 async fn tells_a_broken_reference_from_a_duplicate_in_sqlite() -> Test {
-    let folder = tempfile::tempdir()?;
-    let url = Secret::new(format!("sqlite:{}", folder.path().join("api.sqlite").display()));
-
-    refuse(&Database::connect(&url).await?).await
+    refuse(&open("sqlite::memory:")?).await
 }
 
 /// `TEST_DATABASES` names each server, as in `databases.rs`. Without it, this test checks nothing.
@@ -55,7 +56,7 @@ async fn tells_a_broken_reference_from_a_duplicate_in_sqlite() -> Test {
 async fn tells_a_broken_reference_from_a_duplicate_in_a_server() -> Test {
     for server in std::env::var("TEST_DATABASES").unwrap_or_default().split_whitespace() {
         let (_name, url) = server.split_once('=').ok_or("no address")?;
-        refuse(&Database::connect(&Secret::new(url)).await?).await?;
+        refuse(&open(url)?).await?;
     }
 
     Ok(())

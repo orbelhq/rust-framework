@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use orbel::testing::{Client, MultipartForm};
-use orbel::{App, Config, Form, Problem, Resource, Result, Router, State, Upload};
+use orbel::{App, Config, Form, Problem, Resource, Result, Routes, State, Upload, post};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -45,8 +45,8 @@ fn forms() -> [(MultipartForm, u16); 5] {
 async fn leaves_no_file_behind_a_request() -> std::result::Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     tempfile::env::override_temp_dir(folder.path()).map_err(|_| "another test has a folder")?;
-    let routes = Router::new().post("/notes", hold).with_state(folder.path().into());
-    let client = Client::new(App::new(Config::default()).routes(routes).build()?);
+    let routes = Routes::new([post("/notes", hold)]).with_state(folder.path().into());
+    let client = Client::of(App::new(Config::default()).routes(|_| routes).build()?);
 
     for (form, status) in forms() {
         let answer = client.post_form("/notes", form).await?;

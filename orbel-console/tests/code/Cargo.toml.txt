@@ -11,10 +11,9 @@ orbel = { version = "=VERSION", path = "CORE" }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-sqlx = { version = "0.9.1", default-features = false, features = ["macros"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate"] }
 
 [dev-dependencies]
-tempfile = "3.27.0"
 tokio = { version = "1.55.0", features = ["macros", "rt"] }
 
 [lints]

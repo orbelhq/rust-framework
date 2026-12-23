@@ -1,7 +1,6 @@
 mod form;
 mod json;
 mod query;
-mod target;
 
 use std::time::Duration;
 
@@ -9,6 +8,7 @@ use axum::extract::{DefaultBodyLimit, FromRequestParts, Request};
 use http::header::CONTENT_TYPE;
 use http::request::Parts;
 use http::{HeaderMap, StatusCode};
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use tokio::time::timeout;
@@ -21,8 +21,6 @@ pub use form::Form;
 pub use json::Json;
 pub(crate) use json::read_object;
 pub use query::Query;
-pub use target::Target;
-pub(crate) use target::encoded_segment;
 
 /// How long a client may take to send its body.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -33,13 +31,25 @@ const MAX_FORM_BYTES: usize = 10 << 20;
 /// The media type of a form with files.
 const FORM: &str = "multipart/form-data";
 
+/// The characters that a segment of a path cannot hold as they are.
+const RESERVED: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'/')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'`')
+    .add(b'{')
+    .add(b'}');
+
 /// The parameters of the path, as [`axum::extract::Path`] reads them: `Path<i64>` for one, `Path<(i64, i64)>` for two
 /// in their order, or a struct that has a field for each name.
 ///
-/// A parameter that `T` cannot read answers `404`, as no such resource exists. The API checks at start that `T` has the
-/// parameters of the path.
-///
-/// A path with a NUL character, `%00`, answers `404` too: not every storage can look for one.
+/// The API checks at start that `T` takes the parameters of the path, of their types. A value that `T` cannot read
+/// answers `404`, as no such resource exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Path<T>(pub T);
 
@@ -48,10 +58,8 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T>
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self> {
         let read = axum::extract::Path::from_request_parts(parts, state).await;
-        let path = parts.uri.path();
-        let known = read.ok().filter(|_| !path.contains("%00"));
 
-        known.map(|axum::extract::Path(value)| Self(value)).ok_or_else(|| no_route(path))
+        read.map(|axum::extract::Path(value)| Self(value)).map_err(|_| no_route(parts.uri.path()))
     }
 }
 
@@ -64,6 +72,11 @@ impl<T: JsonSchema> Describe for Path<T> {
 /// The 404 of a path that no route matches.
 pub(crate) fn no_route(path: &str) -> Problem {
     Problem::new(StatusCode::NOT_FOUND, format!("No route matches \"{path}\"."))
+}
+
+/// The text as one segment of a path.
+pub(crate) fn encoded_segment(text: &str) -> String {
+    utf8_percent_encode(text, RESERVED).to_string()
 }
 
 /// Gives the request the limit of its body, that of a form or of any other one. A route may set another.

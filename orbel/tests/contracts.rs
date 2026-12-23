@@ -2,9 +2,9 @@
 
 use std::error::Error;
 
-use http::header::{CONTENT_TYPE, HeaderValue};
+use http::header::CONTENT_TYPE;
 use orbel::testing::Client;
-use orbel::{App, Config, Json, Resource, RouteError, Router, StatusCode, axum};
+use orbel::{App, Config, Json, Resource, RouteError, Routes, StatusCode, axum, post};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -48,7 +48,7 @@ async fn broken(Json(input): Json<Broken>) -> Resource<Option<String>> {
 }
 
 fn client() -> Result<Client, RouteError> {
-    App::new(Config::default()).routes(Router::new().post("/period", last)).build().map(Client::new)
+    App::new(Config::default()).routes(|_| Routes::new([post("/period", last)])).build().map(Client::of)
 }
 
 #[tokio::test]
@@ -75,7 +75,7 @@ async fn reports_100_errors_at_most() -> Test {
 
 #[test]
 fn refuses_an_input_whose_schema_is_not_valid() {
-    let refused = App::new(Config::default()).routes(Router::new().post("/broken", broken)).build();
+    let refused = App::new(Config::default()).routes(|_| Routes::new([post("/broken", broken)])).build();
     let message = refused.err().map(|error| error.to_string()).unwrap_or_default();
 
     assert!(
@@ -84,19 +84,13 @@ fn refuses_an_input_whose_schema_is_not_valid() {
     );
 }
 
-/// Sends a word to a handler in a router of Axum alone.
-async fn in_axum(path: &str) -> Result<StatusCode, Box<dyn Error>> {
-    let routes =
-        axum::Router::new().route("/period", axum::routing::post(last)).route("/broken", axum::routing::post(broken));
-    let mut request = http::Request::post(path).body(axum::body::Body::from(r#"{"start":1,"end":3}"#))?;
-    request.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-
-    Ok(routes.oneshot(request).await?.status())
-}
-
+/// The API checks the contracts when it is built: another router has none.
 #[tokio::test]
-async fn reads_an_input_in_a_router_of_axum_alone() -> Test {
-    assert_eq!(in_axum("/period").await?, StatusCode::OK);
-    assert_eq!(in_axum("/broken").await?, StatusCode::INTERNAL_SERVER_ERROR);
+async fn reads_no_input_in_a_router_of_axum_alone() -> Test {
+    let routes = axum::Router::new().route("/period", axum::routing::post(last));
+    let request = http::Request::post("/period").header(CONTENT_TYPE, "application/json");
+    let answer = routes.oneshot(request.body(axum::body::Body::from(r#"{"start":1,"end":3}"#))?).await?;
+
+    assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }

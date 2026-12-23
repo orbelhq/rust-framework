@@ -3,7 +3,7 @@
 use std::error::Error;
 
 use orbel::testing::{Answer, Client, MultipartForm};
-use orbel::{App, Config, Form, Json, Path, Query, Resource, RouteError, Router, StatusCode};
+use orbel::{App, Config, Form, Json, Path, Query, Resource, RouteError, Routes, StatusCode, get, post};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,15 +40,14 @@ async fn from_path(Path(title): Path<String>) -> Resource<String> {
 }
 
 fn client() -> Result<Client, RouteError> {
-    let routes = Router::new()
-        .post("/notes", from_body)
-        .summary("Create a note")
-        .mcp()
-        .get("/notes", from_query)
-        .post("/forms", from_form)
-        .get("/notes/{title}", from_path);
+    let routes = Routes::new([
+        post("/notes", from_body).summary("Create a note").mcp(),
+        get("/notes", from_query),
+        post("/forms", from_form),
+        get("/notes/{title}", from_path),
+    ]);
 
-    App::new(Config::default()).routes(routes).build().map(Client::new)
+    App::new(Config::default()).routes(|_| routes).build().map(Client::of)
 }
 
 /// The fields that the 422 names.
@@ -63,7 +62,7 @@ async fn refuses_it_anywhere_in_a_body() -> Test {
     let bodies = [
         ("title", json!({ "title": "a\0b" })),
         ("extra.b\0", json!({ "extra": { "b\0": 1 } })),
-        ("extra.rows[1].seat", json!({ "extra": { "rows": ["a", { "seat": "\0" }] } })),
+        ("extra.rows.1.seat", json!({ "extra": { "rows": ["a", { "seat": "\0" }] } })),
     ];
 
     for (name, body) in bodies {

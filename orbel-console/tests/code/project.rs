@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
 
-use orbel::{Api, App, Config};
+use orbel::{App, Config};
 use orbel_console::{Console, Outcome};
 use tempfile::TempDir;
 
@@ -12,58 +12,26 @@ pub(crate) type Test = Result<(), Box<dyn Error>>;
 /// The lints of every project, which `orbel-check` pins with the first files.
 const LINTS: &str = include_str!("../../../orbel-check/config/lints.toml");
 
-const FILES: [(&str, &str); 8] = [
+const FILES: [(&str, &str); 7] = [
     ("clippy.toml", include_str!("../../../orbel-check/config/clippy-config.toml")),
     ("rustfmt.toml", include_str!("../../../orbel-check/config/rustfmt-config.toml")),
     ("rust-toolchain.toml", include_str!("../../../orbel-check/config/toolchain.toml")),
     (".cargo/config.toml", include_str!("../../../orbel-check/config/cargo-config.toml")),
     ("xtask/src/main.rs", include_str!("../../../orbel-check/config/xtask.rs")),
     ("src/lib.rs", LIBRARY),
-    ("src/context.rs", CONTEXT),
     ("src/routes/api.rs", API),
 ];
 
-const LIBRARY: &str =
-    "//! An API.\n\nmod context;\n\nmod routes {\n    pub(crate) mod api;\n}\n\npub use routes::api::api;\n";
+const LIBRARY: &str = "//! An API.\n\nmod routes {\n    pub(crate) mod api;\n}\n\npub use routes::api::api;\n";
 
-const CONTEXT: &str = "use orbel::{Config, Storage};
+const API: &str = r#"use orbel::{App, Config};
 
-/// What the domains are built from.
-#[derive(Debug)]
-pub(crate) struct Context {
-    pub(crate) config: Config,
-    pub(crate) storage: Storage,
+/// The API: its middlewares, the domains of each version, its migrations and its seeds.
+#[must_use]
+pub fn api(config: Config) -> App {
+    App::new(config).migrations(sqlx::migrate!("database/migrations"))
 }
-";
-
-const API: &str = r"use orbel::{Api, App, Config, Router, Storage};
-
-use crate::context::Context;
-
-/// Version 1 of the API, under `/v1`: the routes of each domain, one line each.
-const V1: &[fn(&Context) -> Router] = &[];
-
-/// The API.
-///
-/// # Errors
-///
-/// When the tables cannot be opened.
-pub async fn api(config: Config) -> Result<Api, Box<dyn std::error::Error>> {
-    let storage = Storage::open(&config).await?;
-    let context = Context { config, storage };
-
-    Ok(App::new(context.config.clone()).version(1, served(V1, &context)).build()?)
-}
-
-/// The routes of the domains of a version.
-fn served(domains: &[fn(&Context) -> Router], context: &Context) -> Router {
-    domains.iter().fold(Router::new(), |router, routes| router.merge(routes(context)))
-}
-";
-
-async fn api(config: Config) -> Result<Api, Box<dyn Error>> {
-    Ok(App::new(config).build()?)
-}
+"#;
 
 /// A project named `my-api`, with the dependencies that the code of a domain needs.
 pub(crate) fn project() -> Result<TempDir, Box<dyn Error>> {
@@ -89,11 +57,8 @@ pub(crate) fn read(project: &TempDir, path: &str) -> std::io::Result<String> {
 }
 
 /// The outcome of the `orbel` command of the project for this line.
-pub(crate) async fn orbel(project: &TempDir, line: &[&str]) -> Result<Outcome, Box<dyn Error>> {
-    let folder = project.path().to_str().ok_or("not a text")?;
-    let line = [&["orbel"], line, &["--folder", folder]].concat();
-
-    Ok(Console::new(api).call(Config::default(), &line).await)
+pub(crate) async fn orbel(project: &TempDir, line: &[&str]) -> Outcome {
+    Console::new(App::new).call(project.path(), Config::default(), line).await
 }
 
 /// Whether cargo succeeds in the project, and what it says, with the crates that this repository has already fetched.

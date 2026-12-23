@@ -1,204 +1,143 @@
+mod error;
+mod kind;
 mod paths;
 mod route;
+mod template;
 
-use std::convert::Infallible;
-use std::fmt;
+use std::collections::BTreeMap;
+use std::{fmt, mem};
 
-use axum::extract::Request;
-use axum::handler::Handler;
-use axum::middleware::from_fn;
-use axum::response::IntoResponse;
-use axum::routing::{self, MethodRouter};
+use axum::routing::MethodRouter;
 use http::{Method, StatusCode, Uri};
-use tower::{Layer, Service};
 
-use crate::conditional;
 use crate::extract::no_route;
-use crate::handler::DescribeHandler;
 use crate::problem::Problem;
 use crate::reply::{NoContent, Result};
 
+pub use error::RouteError;
+pub(crate) use kind::Kind;
 pub(crate) use paths::Paths;
-pub use paths::RouteError;
-pub(crate) use route::Route;
+pub use route::{Middleware, Route, delete, get, patch, post, put};
+use route::{Wrap, checked, wrap};
+pub(crate) use template::{Segment, Template};
 
-/// The routes of a domain: the handlers of Axum, each with what the `OpenAPI` document and the AI agents read of it.
-///
-/// A segment `{name}` of a path is a parameter, which the handler reads with [`Path`](crate::Path). A handler reads the
-/// state of its router, such as the service of the domain, with [`State`](crate::State).
+/// The routes of a domain, a list of values that says everything it serves.
 ///
 /// ```
-/// use orbel::{Path, Resource, Router, State};
+/// use orbel::{Path, Resource, Routes, State, get};
 ///
 /// async fn list(State(names): State<Vec<String>>) -> Resource<Vec<String>> {
 ///     Resource(names)
 /// }
 ///
-/// async fn show(State(names): State<Vec<String>>, Path(index): Path<usize>) -> Resource<Option<String>> {
-///     Resource(names.get(index).cloned())
+/// async fn show(State(names): State<Vec<String>>, Path(place): Path<usize>) -> Resource<Option<String>> {
+///     Resource(names.get(place).cloned())
 /// }
 ///
-/// let names = vec![String::from("Ada")];
-/// let router: Router = Router::new().get("/names", list).get("/names/{index}", show).with_state(names);
+/// fn routes(names: Vec<String>) -> Routes {
+///     Routes::new([
+///         get("/names", list).summary("List the names"),
+///         get("/names/{place}", show).summary("Show a name"),
+///     ])
+///     .with_state(names)
+/// }
+/// ```
+///
+/// A [`group`](Self::group) is a prefix and its guards around a list. A guard is written once, and no route inside can
+/// miss it:
+///
+/// ```
+/// # use orbel::{NoContent, Path, Routes, delete, post};
+/// # async fn remove(Path(_): Path<i64>) -> NoContent { NoContent }
+/// # async fn deactivate(Path(_): Path<i64>) -> NoContent { NoContent }
+/// let routes: Routes = Routes::new([]).group(
+///     "/users/{id}",
+///     Routes::new([
+///         delete("", remove).summary("Delete a user"),
+///         post("/deactivate", deactivate).summary("Deactivate a user"),
+///     ])
+///     .require_session(),
+/// );
 /// ```
 #[derive(Clone)]
-pub struct Router<S = ()> {
-    routes: Vec<Route<S>>,
-    /// Tells whether a method that is for the routes before it came before any.
-    misplaced: bool,
+pub struct Routes<S = ()> {
+    list: Vec<Route<S>>,
+    /// The middlewares around them all, the first one outermost.
+    layers: Vec<Wrap>,
+    is_private: bool,
 }
 
-impl<S: Clone + Send + Sync + 'static> Router<S> {
-    /// A router without routes.
+impl<S: Clone + Send + Sync + 'static> Routes<S> {
+    /// The routes, in the order of the documentation.
     #[must_use]
-    pub const fn new() -> Self {
-        Self { routes: Vec::new(), misplaced: false }
+    pub fn new(routes: impl IntoIterator<Item = Route<S>>) -> Self {
+        Self { list: routes.into_iter().collect(), layers: Vec::new(), is_private: false }
     }
 
-    /// Answers `GET path`, and `HEAD path` without the body. A `200` gets an `ETag`, unless it has one.
+    /// Adds other routes under a prefix, with their own guards inside those of this list.
     #[must_use]
-    pub fn get<T: 'static, D, H: Handler<T, S> + DescribeHandler<D>>(self, path: &str, handler: H) -> Self {
-        let service = routing::get(handler).route_layer(from_fn(conditional::answer));
-
-        self.route::<D, H>((Method::GET, path), service)
-    }
-
-    /// Answers `POST path`.
-    #[must_use]
-    pub fn post<T: 'static, D, H: Handler<T, S> + DescribeHandler<D>>(self, path: &str, handler: H) -> Self {
-        self.route::<D, H>((Method::POST, path), routing::post(handler))
-    }
-
-    /// Answers `PUT path`.
-    #[must_use]
-    pub fn put<T: 'static, D, H: Handler<T, S> + DescribeHandler<D>>(self, path: &str, handler: H) -> Self {
-        self.route::<D, H>((Method::PUT, path), routing::put(handler))
-    }
-
-    /// Answers `PATCH path`.
-    #[must_use]
-    pub fn patch<T: 'static, D, H: Handler<T, S> + DescribeHandler<D>>(self, path: &str, handler: H) -> Self {
-        self.route::<D, H>((Method::PATCH, path), routing::patch(handler))
-    }
-
-    /// Answers `DELETE path`.
-    #[must_use]
-    pub fn delete<T: 'static, D, H: Handler<T, S> + DescribeHandler<D>>(self, path: &str, handler: H) -> Self {
-        self.route::<D, H>((Method::DELETE, path), routing::delete(handler))
-    }
-
-    fn route<D, H: DescribeHandler<D>>(mut self, (method, path): (Method, &str), service: MethodRouter<S>) -> Self {
-        let (path, describe) = (path.to_owned(), H::describe);
-        self.routes.push(Route { method, path, service, describe, summary: None, tool: false, private: false });
+    pub fn group(mut self, prefix: &str, routes: Self) -> Self {
+        self.list.extend(routes.guarded().map(|route| route.under(prefix)));
         self
     }
 
-    /// Says what the route declared just before does, for the `OpenAPI` document and the AI agents:
-    /// `summary("List the users")`.
-    #[must_use]
-    pub fn summary(self, summary: &str) -> Self {
-        self.change_last(|route| route.summary = Some(summary.to_owned()))
-    }
-
-    /// Makes the route declared just before a tool of `POST /mcp`, for AI agents, which read its
-    /// [`summary`](Self::summary).
-    ///
-    /// A call goes through the middlewares, the extractors and the handler of the route, as its HTTP request does, with
-    /// the `Authorization` of the agent.
-    #[must_use]
-    pub fn mcp(self) -> Self {
-        self.change_last(|route| route.tool = true)
-    }
-
-    /// Answers the route declared just before only to a client that has a session, with `Authorization: Bearer <token>`
-    /// or, with `SESSION_COOKIE=true`, the session cookie: `401` otherwise.
-    ///
-    /// Its handler reads the [`Session`](crate::Session). A request of the cookie that changes something sends the CSRF
-    /// token of the session in `X-CSRF-Token`, `403` otherwise. An agent sees the tool only when it has a session.
+    /// Answers every route only to a client that has a session: see [`Route::require_session`].
     #[must_use]
     pub fn require_session(self) -> Self {
-        self.change_last(Route::require_session)
+        Self { is_private: true, ..self }
     }
 
-    /// Changes the route declared just before. Without one, the API refuses to start: `require_session` before a route
-    /// would leave it open.
-    fn change_last(mut self, change: impl FnOnce(&mut Route<S>)) -> Self {
-        match self.routes.last_mut() {
-            Some(route) => change(route),
-            None => self.misplaced = true,
-        }
-
+    /// Runs a middleware around every route, those added later too. The first one declared is the outermost.
+    #[must_use]
+    pub fn layer(mut self, layer: impl Middleware) -> Self {
+        self.layers.push(wrap(layer));
         self
     }
 
-    /// Runs a middleware of tower, or one of [`axum::middleware::from_fn`], around the routes declared before it, as
-    /// [`axum::Router::route_layer`] does. The last one added runs first. Without a route before it, the API refuses to
-    /// start.
+    /// Gives the handlers their state, such as the service of the domain, that they read with
+    /// [`State`](crate::State).
     #[must_use]
-    pub fn layer<L>(self, layer: L) -> Self
-    where
-        L: Layer<routing::Route> + Clone + Send + Sync + 'static,
-        L::Service: Service<Request, Error = Infallible> + Clone + Send + Sync + 'static,
-        <L::Service as Service<Request>>::Response: IntoResponse + 'static,
-        <L::Service as Service<Request>>::Future: Send + 'static,
-    {
-        let misplaced = self.misplaced || self.routes.is_empty();
-        let around = |route: Route<S>| Route { service: route.service.route_layer(layer.clone()), ..route };
+    pub fn with_state<T>(self, state: S) -> Routes<T> {
+        let Self { list, layers, is_private } = self;
+        let list = list.into_iter().map(|route| route.with_state(state.clone())).collect();
 
-        Self { routes: self.routes.into_iter().map(around).collect(), misplaced }
+        Routes { list, layers, is_private }
     }
 
-    /// Runs a middleware around the route of a prefix, such as `/v1`, and those under it.
-    pub(crate) fn layer_under(self, prefix: &str, layer: &impl Fn(MethodRouter<S>) -> MethodRouter<S>) -> Self {
-        let (inside, outside): (Vec<_>, Vec<_>) = self.routes.into_iter().partition(|route| route.is_under(prefix));
-        let layered = inside.into_iter().map(|route| Route { service: layer(route.service), ..route });
+    /// Each route, with the guards of the list.
+    pub(crate) fn guarded(self) -> impl Iterator<Item = Route<S>> {
+        let Self { list, layers, is_private } = self;
 
-        Self { routes: outside.into_iter().chain(layered).collect(), ..self }
-    }
-
-    /// Adds the routes of another router.
-    #[must_use]
-    pub fn merge(mut self, other: Self) -> Self {
-        self.routes.extend(other.routes);
-        self.misplaced |= other.misplaced;
-        self
-    }
-
-    /// Adds the routes of another router under a prefix: `nest("/users", users)` serves its route `/` at `/users`.
-    #[must_use]
-    pub fn nest(self, prefix: &str, other: Self) -> Self {
-        let routes = other.routes.into_iter().map(|route| route.under(prefix)).collect();
-
-        self.merge(Self { routes, ..other })
-    }
-
-    /// Gives the handlers their state, so that the router can join those of other domains.
-    #[must_use]
-    pub fn with_state<T>(self, state: S) -> Router<T> {
-        let routes = self.routes.into_iter().map(|route| route.with_state(state.clone())).collect();
-
-        Router { routes, misplaced: self.misplaced }
+        list.into_iter().map(move |route| route.guarded(&layers, is_private))
     }
 }
 
-impl<S> Router<S> {
-    pub(crate) fn routes(&self) -> &[Route<S>] {
-        &self.routes
+impl<S> fmt::Debug for Routes<S> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_list().entries(&self.list).finish()
     }
 }
 
-impl Router {
-    /// The router of Axum, which answers `404` and `405` as problem details.
-    pub(crate) fn into_axum(self) -> std::result::Result<axum::Router, RouteError> {
-        if self.misplaced {
-            return Err(RouteError::Misplaced);
-        }
+/// The kinds of the parameters of each path, in their order.
+pub(crate) type Kinds = BTreeMap<String, Vec<Kind>>;
 
-        Paths::new(&self.routes)?;
-        let router = self.routes.into_iter().fold(axum::Router::new(), Route::add_to);
+/// The router of Axum, which answers `404` and `405` as problem details.
+pub(crate) fn into_axum(routes: &[Route], kinds: &Kinds) -> axum::Router {
+    let mut paths: BTreeMap<String, (Template, MethodRouter)> = BTreeMap::new();
 
-        Ok(router.fallback(refuse_path).method_not_allowed_fallback(refuse_method))
+    for route in routes {
+        let new = || (route.path().clone(), MethodRouter::new());
+        let (_, service) = paths.entry(route.path().to_string()).or_insert_with(new);
+        *service = mem::take(service).merge(route.service());
     }
+
+    let served = paths.into_iter().fold(axum::Router::new(), |router, (path, (template, service))| {
+        let kinds = kinds.get(&path).cloned().unwrap_or_default();
+
+        router.route(&path, checked(template, kinds, service))
+    });
+
+    served.fallback(refuse_path)
 }
 
 async fn refuse_path(uri: Uri) -> Problem {
@@ -213,16 +152,4 @@ pub(crate) async fn refuse_method(method: Method, uri: Uri) -> Result<NoContent>
 
     let detail = format!("Method {method} is not allowed on \"{}\".", uri.path());
     Err(Problem::new(StatusCode::METHOD_NOT_ALLOWED, detail))
-}
-
-impl<S: Clone + Send + Sync + 'static> Default for Router<S> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<S> fmt::Debug for Router<S> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("Router").field("routes", &self.routes).finish_non_exhaustive()
-    }
 }

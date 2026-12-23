@@ -1,127 +1,225 @@
-use std::convert::Infallible;
+use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::extract::{Request, State};
 use axum::middleware::{from_fn, map_request, map_response};
-use axum::response::IntoResponse;
-use axum::routing::{self, Route};
-use http::StatusCode;
-use http::header::CACHE_CONTROL;
-use schemars::JsonSchema;
-use serde::Serialize;
+use axum::response::Response;
 use serde_json::Value;
-use time::Date;
-use tower::{Layer, Service, ServiceBuilder};
+use sqlx::migrate::Migrator;
+use tower::ServiceBuilder;
 use tower_http::catch_panic::CatchPanicLayer;
-use tower_http::normalize_path::NormalizePathLayer;
+use tower_sessions_core::SessionStore;
 
-use crate::api::Api;
+use crate::api::{Api, Endpoint};
+use crate::cache::Cache;
 use crate::client::identified;
 use crate::config::Config;
 use crate::deprecation::Deprecation;
-use crate::docs::docs;
+use crate::docs::documentation;
+use crate::domain::DomainError;
 use crate::extract::limited;
+use crate::health::probes;
 use crate::input::Contracts;
-use crate::mcp::Toolbox;
+use crate::mcp::{Toolbox, input};
 use crate::middleware::{Hosts, own_hosts_only};
-use crate::openapi::document;
-use crate::outgoing::{ApiService, finished, panicked};
-use crate::problem::{Problem, with_shown_cause};
-use crate::reply::{Resource, json};
-use crate::router::{Paths, RouteError, Router, refuse_method};
-use crate::session::SessionGuard;
-use crate::storage::Storage;
+use crate::openapi::{Document, document};
+use crate::outgoing::{finished, panicked};
+use crate::problem::with_shown_cause;
+use crate::router::{Middleware, Paths, Route, RouteError, Routes, into_axum, refuse_method};
+use crate::server::log;
+use crate::session::{SessionGuard, Sessions};
+use crate::storage::{Seed, Seeds, Storage, StorageError, seed};
+use crate::upload::Uploads;
 use crate::version::versioned;
 
-/// A step that puts something around the routes of an API.
-type Around = Arc<dyn Fn(axum::Router) -> axum::Router + Send + Sync>;
+/// A middleware put around the routes of an API.
+type Around = Box<dyn Fn(axum::Router) -> axum::Router + Send + Sync>;
 
-/// An API being declared: its routes by version, and the middlewares around them.
+/// An API being declared: everything that it serves is read from here.
 ///
 /// ```
-/// use orbel::{App, Config, Resource, Router};
+/// use std::time::Duration;
+///
+/// use orbel::{App, Config, Resource, Routes, Throttle, get};
 ///
 /// async fn ping() -> Resource<&'static str> {
 ///     Resource("pong")
 /// }
 ///
-/// let api = App::new(Config::default()).version(1, Router::new().get("/ping", ping)).build();
-/// assert!(api.is_ok());
+/// fn pings(_: &App) -> Routes {
+///     Routes::new([get("/ping", ping).summary("Tell that the API answers")])
+/// }
+///
+/// pub fn api(config: Config) -> App {
+///     App::new(config)
+///         .layer(Throttle::new(60, Duration::from_mins(1)))
+///         .version(1, pings)
+/// }
+/// # assert!(api(Config::default()).build().is_ok());
 /// ```
+///
+/// Every API answers `GET /health`, and `GET /ready`: `503` when its database does not answer. A load balancer sends
+/// requests to the instance only while it is ready. `GET /health` never looks at the database: an orchestrator that
+/// restarts the API on a failure would restart it in vain. No middleware runs around them: let the proxy keep these
+/// paths for the probes. In debug, `GET /docs` shows the routes and `GET /openapi.json` their document.
 pub struct App {
     config: Config,
-    router: Router,
+    storage: Storage,
+    session_store: Option<Arc<dyn SessionStore>>,
     layers: Vec<Around>,
+    routes: Vec<Route>,
     deprecations: Vec<Deprecation>,
-    /// What must answer for the API to be ready.
-    storage: Option<Storage>,
-}
-
-/// The body of `GET /health` and `GET /ready`.
-#[derive(Serialize, JsonSchema)]
-struct Health {
-    status: &'static str,
+    migrations: Option<Migrator>,
+    seeds: Seeds,
 }
 
 impl App {
-    /// An API without routes, but `GET /health`.
+    /// An API without routes yet. The first query opens its database.
     #[must_use]
-    pub const fn new(config: Config) -> Self {
-        Self { config, router: Router::new(), layers: Vec::new(), deprecations: Vec::new(), storage: None }
+    pub fn new(config: Config) -> Self {
+        Self {
+            storage: Storage::new(&config),
+            config,
+            session_store: None,
+            layers: Vec::new(),
+            routes: Vec::new(),
+            deprecations: Vec::new(),
+            migrations: None,
+            seeds: Vec::new(),
+        }
     }
 
-    /// Answers `GET /ready` too, before the middlewares: `200` when the storage answers, `503` when its database is
-    /// down, or when the folder of its JSON files takes no file.
+    /// The settings of the API.
+    #[must_use]
+    pub const fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// The tables of the API, for the service of a domain: `UserService::new(app.storage())`.
+    #[must_use]
+    pub const fn storage(&self) -> &Storage {
+        &self.storage
+    }
+
+    /// The cache of the API.
+    #[must_use]
+    pub fn cache(&self) -> Cache {
+        Cache::new(&self.config.cache_path)
+    }
+
+    /// The files that the clients send.
+    #[must_use]
+    pub fn uploads(&self) -> Uploads {
+        Uploads::new(&self.config.upload_path)
+    }
+
+    /// The sessions of the clients, in the cache unless [`session_store`](Self::session_store) keeps them.
+    #[must_use]
+    pub fn sessions(&self) -> Sessions {
+        Sessions::new(&self.config, self.session_store.clone())
+    }
+
+    /// Keeps the sessions in a store that several servers share, see [`Sessions`]: declare it before the versions.
+    #[must_use]
+    pub fn session_store(self, store: impl SessionStore) -> Self {
+        Self { session_store: Some(Arc::new(store)), ..self }
+    }
+
+    /// Runs a middleware around every request, those that no route matches too. The first one declared is the
+    /// outermost.
     ///
-    /// A load balancer sends requests to the instance only while it is ready. `GET /health` never looks at the
-    /// database: an orchestrator that restarts the API on a failure would restart it in vain. Each call takes a
-    /// connection, or creates a file and deletes it, and no `Throttle` counts it: let the proxy keep the path for the
-    /// probes.
+    /// The call of a tool passes them as a request to `/mcp`: guard some of the routes with a
+    /// [`group`](Routes::group), never by their path here.
     #[must_use]
-    pub fn ready(mut self, storage: &Storage) -> Self {
-        self.storage = Some(storage.clone());
+    pub fn layer(mut self, layer: impl Middleware) -> Self {
+        self.layers.push(Box::new(move |routes| routes.layer(layer.clone())));
         self
     }
 
-    /// Runs a middleware of tower, or one of [`axum::middleware::from_fn`], around every request, those that no route
-    /// matches too. As with [`axum::Router::layer`], the last one added runs first.
+    /// Serves the routes of a domain under `/v{number}`: `version(1, users::routes)`, with a line for each domain.
+    /// A path without a version takes that of the `Accept-Version` header.
     #[must_use]
-    pub fn layer<L>(mut self, layer: L) -> Self
-    where
-        L: Layer<Route> + Clone + Send + Sync + 'static,
-        L::Service: Service<Request> + Clone + Send + Sync + 'static,
-        <L::Service as Service<Request>>::Response: IntoResponse + 'static,
-        <L::Service as Service<Request>>::Error: Into<Infallible> + 'static,
-        <L::Service as Service<Request>>::Future: Send + 'static,
-    {
-        self.layers.push(Arc::new(move |routes| routes.layer(layer.clone())));
+    pub fn version(mut self, number: u32, routes: impl FnOnce(&Self) -> Routes) -> Self {
+        let prefix = format!("/v{number}");
+        let declared: Vec<_> = routes(&self).guarded().map(|route| route.under(&prefix)).collect();
+        self.routes.extend(declared);
         self
     }
 
-    /// Serves the routes under `/v{number}`. A path without a version takes that of the `Accept-Version` header.
+    /// Serves routes out of every version, such as the webhook of a provider.
     #[must_use]
-    pub fn version(self, number: u32, router: Router) -> Self {
-        Self { router: self.router.nest(&format!("/v{number}"), router), ..self }
+    pub fn routes(mut self, routes: impl FnOnce(&Self) -> Routes) -> Self {
+        let declared = routes(&self);
+        self.routes.extend(declared.guarded());
+        self
     }
 
     /// Announces that a version is deprecated since a day, and the day when it stops answering, if it is decided:
-    /// `deprecate(1, date!(2026-12-20), Some(date!(2027-07-01)))`, with [`time::macros::date`]. Each day starts at
-    /// midnight UTC.
+    /// `deprecate(1, "2026-12-20", Some("2027-07-01"))`. Each day starts at midnight UTC.
     ///
     /// Every answer of its routes then carries the header `Deprecation` (RFC 9745), and `Sunset` (RFC 8594). The
     /// version goes on answering after this day, until you remove it.
     #[must_use]
-    pub fn deprecate(mut self, version: u32, since: Date, sunset: Option<Date>) -> Self {
+    pub fn deprecate(mut self, version: u32, since: &'static str, sunset: Option<&'static str>) -> Self {
         self.deprecations.push(Deprecation { version, since, sunset });
         self
     }
 
-    /// Serves the routes without a version.
+    /// The migrations of the project, `sqlx::migrate!("database/migrations")`, that `orbel migrate` applies. The start
+    /// of the API never does: several instances start at once, and a deployment chooses when its tables change.
     #[must_use]
-    pub fn routes(self, router: Router) -> Self {
-        Self { router: self.router.merge(router), ..self }
+    pub fn migrations(self, migrations: Migrator) -> Self {
+        Self { migrations: Some(migrations), ..self }
+    }
+
+    /// Adds the seeds of a domain, `async fn users(seeder: &mut Seeder) -> Result<(), DomainError>`, that
+    /// `orbel db seed` runs in order.
+    #[must_use]
+    pub fn seeds(mut self, seeds: impl for<'run> Seed<'run> + 'static) -> Self {
+        self.seeds.push(Box::new(seeds));
+        self
+    }
+
+    /// Runs the seeds, and gives the number of rows that each one added. When a row is refused, none is stored.
+    ///
+    /// # Errors
+    ///
+    /// That of the first row refused, or when the database does not answer.
+    pub async fn seed(&self) -> Result<Vec<(String, u32)>, DomainError> {
+        seed(&self.storage, &self.seeds).await
+    }
+
+    /// The migrations declared, if any.
+    #[must_use]
+    pub const fn migrator(&self) -> Option<&Migrator> {
+        self.migrations.as_ref()
+    }
+
+    /// Applies the migrations that the database has not applied yet.
+    ///
+    /// # Errors
+    ///
+    /// When a migration fails, or one that was applied has changed since.
+    pub async fn migrate(&self) -> Result<(), StorageError> {
+        match &self.migrations {
+            Some(migrations) => self.storage.pool()?.migrate(migrations).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Serves the API on the address of its configuration until an interrupt or, on Unix, a `SIGTERM`: see
+    /// [`Api::run`]. It writes the log on the standard output, unless the project has set a subscriber of `tracing`.
+    ///
+    /// # Errors
+    ///
+    /// When the API cannot be [built](Self::build), its database does not answer, or the address cannot be listened on.
+    pub async fn run(self) -> Result<(), Box<dyn Error + Send + Sync>> {
+        log(self.config.log_level);
+        let api = self.build()?;
+        api.storage.pool()?.ping().await?;
+
+        Ok(api.run().await?)
     }
 
     /// Checks the routes, and makes the API ready to answer.
@@ -129,93 +227,58 @@ impl App {
     /// # Errors
     ///
     /// The first route that can never answer as it is written, or the first version whose deprecation makes no sense.
-    pub fn build(self) -> Result<Api, RouteError> {
-        let app = self.checked()?;
-        let (openapi, inputs) = document(&app.config, app.router.routes())?;
-        let shown = app.router.clone().merge(documentation(&app.config, &openapi));
-        let toolbox = Toolbox::new(&openapi, shown.routes())?;
-        let tools = toolbox.into_router(app.around(shown.clone().into_axum()?).layer(Extension(Arc::clone(&inputs))));
-        let service = app.service(shown.merge(tools), inputs)?;
+    pub fn build(mut self) -> Result<Api, RouteError> {
+        let mut paths = Paths::new(&self.routes)?;
+        self.routes = self.deprecations.iter().try_fold(self.routes, |routes, policy| policy.announce(routes))?;
+        let Document { openapi, inputs, kinds } = document(&self.config, &self.routes)?;
+        let openapi = Arc::new(openapi);
+        let endpoints = self.routes.iter().map(|route| Endpoint::new(route, input(&openapi, route))).collect();
+        let toolbox = Toolbox::new(&openapi, &self.routes, &mut paths)?;
+        let answered = toolbox.beside(self.careful(into_axum(&self.routes, &kinds)));
+        let service = finished(self.served(self.around(answered, Arc::new(inputs)), paths, &openapi));
 
-        Ok(Api { service, config: Arc::new(app.config), openapi })
+        Ok(Api { service, config: Arc::new(self.config), openapi, endpoints, storage: self.storage })
     }
 
-    /// All the routes, behind what every request goes through.
-    fn service(&self, router: Router, inputs: Arc<Contracts>) -> Result<ApiService, RouteError> {
-        let paths = Paths::new(router.routes())?;
-        let layered = self.around(router.into_axum()?).layer(Extension(inputs));
+    /// The routes, whose panics are answered, and whose errors show their cause in debug.
+    fn careful(&self, routes: axum::Router) -> axum::Router {
+        let caught = routes.layer(CatchPanicLayer::custom(panicked));
 
-        Ok(finished(served(layered, paths, &self.config, self.storage.clone())))
-    }
-
-    /// The API with well-formed routes, whose old versions announce their end.
-    fn checked(mut self) -> Result<Self, RouteError> {
-        Paths::new(self.router.routes())?;
-        self.router = self.deprecations.iter().try_fold(self.router, |router, policy| policy.announce(router))?;
-
-        Ok(self)
+        if self.config.debug { caught.layer(map_response(show_cause)) } else { caught }
     }
 
     /// The routes behind the middlewares of the API, and those that every API has.
-    fn around(&self, routes: axum::Router) -> axum::Router {
-        let layered = self.layers.iter().fold(routes, |routes, layer| layer(routes));
-        let answered = layered
+    fn around(&self, routes: axum::Router, inputs: Arc<Contracts>) -> axum::Router {
+        let layered = self.layers.iter().rev().fold(routes, |routes, layer| layer(routes));
+        let known = layered
             .layer(from_fn(own_hosts_only))
             .layer(Extension(Hosts::new(&self.config)))
             .layer(map_request(limited))
-            .layer(Extension(SessionGuard::new(&self.config)))
-            .layer(CatchPanicLayer::custom(panicked));
+            .layer(Extension(SessionGuard::new(self.sessions(), self.config.session_cookie)))
+            .layer(Extension(inputs));
 
-        if self.config.debug { answered.layer(map_response(show_cause)) } else { answered }
+        self.careful(known)
+    }
+
+    /// The routes, with those that answer before the middlewares and the check of the host: a load balancer calls the
+    /// API by its address.
+    fn served(&self, routes: axum::Router, paths: Paths, openapi: &Arc<Value>) -> axum::Router {
+        let trusted = self.config.trusted_proxies.clone();
+        let versions = ServiceBuilder::new()
+            .map_request(move |request| identified(request, &trusted))
+            .map_request(move |request| versioned(request, &paths))
+            .service(routes);
+
+        axum::Router::new()
+            .merge(probes(&self.storage))
+            .merge(documentation(&self.config, openapi))
+            .method_not_allowed_fallback(refuse_method)
+            .fallback_service(versions)
     }
 }
 
-async fn show_cause(response: axum::response::Response) -> axum::response::Response {
+async fn show_cause(response: Response) -> Response {
     with_shown_cause(response)
-}
-
-/// The routes, with `GET /health` and `GET /ready` before the middlewares and the check of the host: a load balancer
-/// calls the API by its address.
-fn served(routes: axum::Router, paths: Paths, config: &Config, storage: Option<Storage>) -> axum::Router {
-    let trusted = config.trusted_proxies.clone();
-    let versions = ServiceBuilder::new()
-        .map_request(move |request| identified(request, &trusted))
-        .map_request(move |request| versioned(request, &paths))
-        .layer(NormalizePathLayer::trim_trailing_slash())
-        .service(routes);
-
-    axum::Router::new()
-        .route("/health", routing::get(health))
-        .merge(storage.map(readiness).unwrap_or_default())
-        .method_not_allowed_fallback(refuse_method)
-        .fallback_service(versions)
-}
-
-/// The route `GET /ready` of an API that needs this storage.
-fn readiness(storage: Storage) -> axum::Router {
-    axum::Router::new().route("/ready", routing::get(ready)).with_state(storage)
-}
-
-async fn health() -> impl IntoResponse {
-    ([(CACHE_CONTROL, "no-store")], Resource(Health { status: "ok" }))
-}
-
-async fn ready(State(storage): State<Storage>) -> Result<impl IntoResponse, Problem> {
-    let down = |error| Problem::new(StatusCode::SERVICE_UNAVAILABLE, "The storage does not answer.").with_cause(error);
-    storage.ping().await.map_err(down)?;
-
-    Ok(health().await)
-}
-
-/// The routes of the document and of its page in debug, which the document does not show.
-fn documentation(config: &Config, openapi: &Arc<Value>) -> Router {
-    let shown = Router::new().get("/openapi.json", show_openapi).with_state(Arc::clone(openapi)).merge(docs());
-
-    if config.debug { shown } else { Router::new() }
-}
-
-async fn show_openapi(State(openapi): State<Arc<Value>>) -> axum::response::Response {
-    json(&*openapi).into_response()
 }
 
 impl fmt::Debug for App {
@@ -223,7 +286,7 @@ impl fmt::Debug for App {
         formatter
             .debug_struct("App")
             .field("config", &self.config)
-            .field("router", &self.router)
+            .field("routes", &self.routes)
             .finish_non_exhaustive()
     }
 }

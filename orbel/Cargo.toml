@@ -28,31 +28,29 @@ ipnet.workspace = true
 jsonschema.workspace = true
 matchit.workspace = true
 percent-encoding.workspace = true
-schemars.workspace = true
+schemars = { workspace = true, features = ["derive"] }
 sea-query.workspace = true
 sea-query-sqlx.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 sha2.workspace = true
-sqlx.workspace = true
+sqlx = { workspace = true, features = ["derive"] }
 tempfile.workspace = true
 thiserror.workspace = true
-time.workspace = true
+time = { workspace = true, features = ["parsing", "serde-well-known"] }
 tokio.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tower-sessions-core.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
-time = { workspace = true, features = ["serde-well-known"] }
-schemars = { workspace = true, features = ["derive"] }
 flate2.workspace = true
-sqlx = { workspace = true, features = ["derive"] }
+sqlx = { workspace = true, features = ["macros"] }
 tower-http = { workspace = true, features = ["fs"] }
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
-tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

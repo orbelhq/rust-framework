@@ -10,7 +10,7 @@ use orbel::axum::middleware::{Next, from_fn, from_fn_with_state};
 use orbel::axum::response::Response;
 use orbel::testing::{Answer, Client};
 use orbel::{
-    Api, App, ClientIp, Config, HeaderValue, NoContent, Problem, Resource, Router, StatusCode, Throttle, cors,
+    Api, App, ClientIp, Config, HeaderValue, NoContent, Problem, Resource, Routes, StatusCode, Throttle, cors, get,
 };
 use tower::ServiceExt;
 use tower_http::cors::{Any, CorsLayer};
@@ -41,11 +41,11 @@ async fn trail(Extension(Names(names)): Extension<Names>) -> Resource<Vec<&'stat
 }
 
 fn api(app: App) -> Result<Api, orbel::RouteError> {
-    let closed = Router::new().get("/closed", trail).layer(from_fn(closed));
-    let inner = Router::new().get("/trail", trail).merge(closed).layer(from_fn_with_state("inner", trailed));
-    let routes = Router::new().nest("/admin", inner).get("/trail", trail);
+    let closed = Routes::new([get("/closed", trail).layer(from_fn(closed))]);
+    let inner = Routes::new([get("/trail", trail)]).group("", closed).layer(from_fn_with_state("inner", trailed));
+    let routes = Routes::new([]).group("/admin", inner).group("", Routes::new([get("/trail", trail)]));
 
-    app.routes(routes.layer(from_fn_with_state("outer", trailed))).build()
+    app.routes(|_| routes.layer(from_fn_with_state("outer", trailed))).build()
 }
 
 fn app() -> App {
@@ -59,13 +59,13 @@ async fn ask(app: App, method: &str, headers: &[(&'static str, &str)]) -> Result
         request = request.header(*name, *value);
     }
 
-    Client::new(api(app)?).send(request.body(bytes::Bytes::new())?).await
+    Client::of(api(app)?).send(request.body(bytes::Bytes::new())?).await
 }
 
 #[tokio::test]
-async fn runs_the_last_middleware_first() -> Test {
+async fn runs_the_first_middleware_outermost() -> Test {
     let client =
-        Client::new(api(app().layer(from_fn_with_state("second", trailed)).layer(from_fn_with_state("app", trailed)))?);
+        Client::of(api(app().layer(from_fn_with_state("app", trailed)).layer(from_fn_with_state("second", trailed)))?);
     let answer = client.get("/admin/trail").await?;
 
     assert_eq!(answer.body(), br#"{"data":["app","second","outer","inner"]}"#);
@@ -78,7 +78,7 @@ async fn runs_the_last_middleware_first() -> Test {
 
 #[tokio::test]
 async fn answers_the_problem_of_a_middleware() -> Test {
-    let closed = Client::new(api(app())?).get("/admin/closed").await?;
+    let closed = Client::of(api(app())?).get("/admin/closed").await?;
 
     assert_eq!(closed.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(closed.at("/detail")?, "127.0.0.1 is closed.");
@@ -88,7 +88,7 @@ async fn answers_the_problem_of_a_middleware() -> Test {
 
 #[tokio::test]
 async fn limits_the_requests_of_a_client() -> Test {
-    let client = Client::new(api(app().layer(Throttle::new(1, Duration::from_hours(1_000_000))))?);
+    let client = Client::of(api(app().layer(Throttle::new(1, Duration::from_hours(1_000_000))))?);
     let first = client.get("/trail").await?;
     let second = client.get("/trail").await?;
 
@@ -106,8 +106,8 @@ fn limits(answer: &Answer) -> Vec<Option<String>> {
 /// The limit that two answers show, of an API that lets `outer` requests in, and `inner` ones to its route.
 async fn shown(outer: u32, inner: u32) -> Result<[Vec<Option<String>>; 2], Box<dyn Error>> {
     let window = Duration::from_hours(1_000_000);
-    let routes = Router::new().get("/", async || NoContent).layer(Throttle::new(inner, window));
-    let client = Client::new(app().routes(routes).layer(Throttle::new(outer, window)).build()?);
+    let routes = Routes::new([get("/", async || NoContent).layer(Throttle::new(inner, window))]);
+    let client = Client::of(app().routes(|_| routes).layer(Throttle::new(outer, window)).build()?);
 
     let first = client.get("/").await?;
     let second = client.get("/").await?;

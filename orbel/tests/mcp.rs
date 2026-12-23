@@ -9,8 +9,8 @@ use orbel::axum::middleware::{Next, from_fn};
 use orbel::axum::response::Response;
 use orbel::testing::{Answer, Client};
 use orbel::{
-    App, Config, Created, Json, NoContent, Page, Paging, Path, Problem, Query, Resource, Result, Router, StatusCode,
-    Target, Throttle,
+    App, Config, Created, Json, NoContent, Page, Paging, Path, Problem, Query, Resource, Result, Routes, StatusCode,
+    Throttle, delete, get, post,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -50,17 +50,17 @@ async fn list(Query(query): Query<ListNotes>, paging: Paging) -> Result<Page<Str
     Ok(Page::cut(query.tag.unwrap_or_default(), paging))
 }
 
-async fn create(target: Target, Json(input): Json<WriteNote>) -> Result<Created<String>> {
+async fn create(Json(input): Json<WriteNote>) -> Result<Created<Value>> {
     let replies = input.replies.iter().map(|reply| reply.replies.len()).sum::<usize>();
 
-    Ok(Created::new(target.member(1), input.text.repeat(replies + 1)))
+    Ok(Created::new(json!({ "id": 1, "text": input.text.repeat(replies + 1) })))
 }
 
 async fn show(Path(Key(key)): Path<Key>) -> Result<Resource<String>> {
     Ok(Resource(key))
 }
 
-async fn remove(Path(_): Path<u64>) -> Result<NoContent> {
+async fn remove(Path(_): Path<String>) -> Result<NoContent> {
     Ok(NoContent)
 }
 
@@ -78,24 +78,17 @@ async fn closed(request: Incoming, next: Next) -> Result<Response> {
 }
 
 fn client() -> std::result::Result<Client, orbel::RouteError> {
-    let notes = Router::new()
-        .get("/", list)
-        .summary("List the notes")
-        .mcp()
-        .post("/", create)
-        .summary("Write a note")
-        .mcp()
-        .get("/{key}", show)
-        .summary("Show a note")
-        .mcp()
-        .delete("/{key}", remove)
-        .summary("Delete a note")
-        .mcp()
-        .get("/latest", latest);
+    let notes = Routes::new([
+        get("", list).summary("List the notes").mcp(),
+        post("", create).summary("Write a note").mcp(),
+        get("/{key}", show).summary("Show a note").mcp(),
+        delete("/{key}", remove).summary("Delete a note").mcp(),
+        get("/latest", latest),
+    ]);
     let config = Config { name: "Notes".into(), version: "1.2.3".into(), ..Config::default() };
-    let app = App::new(config).layer(from_fn(closed));
+    let routes = Routes::new([]).group("/notes", notes).layer(from_fn(closed));
 
-    app.version(1, Router::new().nest("/notes", notes)).build().map(Client::new)
+    App::new(config).version(1, |_| routes).build().map(Client::of)
 }
 
 /// Sends a message as a client of the current version does.
@@ -108,11 +101,11 @@ async fn send(method: &str, mut params: Value) -> Outcome<Answer> {
     params.as_object_mut().ok_or("no parameters")?.insert("_meta".into(), meta);
     let message = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
 
-    post(&[("mcp-protocol-version", CURRENT), ("mcp-method", method), ("mcp-name", &name)], &message).await
+    post_message(&[("mcp-protocol-version", CURRENT), ("mcp-method", method), ("mcp-name", &name)], &message).await
 }
 
 /// Sends a message with these headers.
-async fn post(headers: &[(&str, &str)], message: &Value) -> Outcome<Answer> {
+async fn post_message(headers: &[(&str, &str)], message: &Value) -> Outcome<Answer> {
     let start = Request::post("/mcp").header("content-type", "application/json");
     let request = headers.iter().fold(start, |request, (name, value)| request.header(*name, *value));
 
@@ -200,8 +193,8 @@ async fn calls_a_route() -> Test {
     let created = call("post_v1_notes", json!({ "text": "Buy tea" })).await?;
     let listed = call("get_v1_notes", json!({ "tag": ["a&b", "c"], "per_page": 1, "page": null })).await?;
 
-    assert_eq!(created.get("structuredContent"), Some(&json!({ "data": "Buy tea" })));
-    assert_eq!(created.pointer("/content/0/text"), Some(&json!(r#"{"data":"Buy tea"}"#)));
+    assert_eq!(created.get("structuredContent"), Some(&json!({ "data": { "id": 1, "text": "Buy tea" } })));
+    assert_eq!(created.pointer("/content/0/text"), Some(&json!(r#"{"data":{"id":1,"text":"Buy tea"}}"#)));
     assert_eq!(listed.pointer("/structuredContent/data"), Some(&json!(["a&b"])));
     assert_eq!(listed.pointer("/structuredContent/meta/total"), Some(&json!(2)));
     Ok(())
@@ -249,17 +242,20 @@ async fn refuses_what_it_does_not_know() -> Test {
 
     assert_eq!(hidden.at("/error/message")?, "Unknown tool: get_v1_notes_latest");
     assert_eq!(refusal(&send("resources/list", json!({})).await?)?, (404, json!(-32601)));
-    assert_eq!(refusal(&post(&[], &json!({ "jsonrpc": "1.0", "method": "ping" })).await?)?, (400, json!(-32600)));
-    assert_eq!(refusal(&post(&[], &json!({ "jsonrpc": "2.0", "id": 1 })).await?)?, (400, json!(-32600)));
+    assert_eq!(
+        refusal(&post_message(&[], &json!({ "jsonrpc": "1.0", "method": "ping" })).await?)?,
+        (400, json!(-32600))
+    );
+    assert_eq!(refusal(&post_message(&[], &json!({ "jsonrpc": "2.0", "id": 1 })).await?)?, (400, json!(-32600)));
     Ok(())
 }
 
 /// The limits of the API and of its tool, each beyond the number of calls that the test makes when it counts one twice.
 fn limited(whole: u32, tool: u32) -> std::result::Result<Client, orbel::RouteError> {
     let hours = Duration::from_hours(1_000_000);
-    let latest = Router::new().get("/latest", latest).mcp().layer(Throttle::new(tool, hours));
+    let latest = Routes::new([get("/latest", latest).mcp().layer(Throttle::new(tool, hours))]);
 
-    App::new(Config::default()).layer(Throttle::new(whole, hours)).routes(latest).build().map(Client::new)
+    App::new(Config::default()).layer(Throttle::new(whole, hours)).routes(|_| latest).build().map(Client::of)
 }
 
 /// Calls the only tool, and gives what is left to the client, then whether the tool failed.

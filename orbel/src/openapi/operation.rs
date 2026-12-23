@@ -6,6 +6,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde_json::{Map, Value, json};
 
 use crate::input::Contracts;
+use crate::problem::title;
+use crate::router::Kind;
 
 /// The description of one route in the `OpenAPI` document, which the extractors and the answer of its handler fill in.
 #[derive(Debug)]
@@ -56,19 +58,19 @@ impl<'document> Operation<'document> {
     /// Adds an answer, whose JSON has this schema.
     pub fn answer(&mut self, status: StatusCode, schema: &Value) {
         let content = json!({ "application/json": { "schema": schema } });
-        let response = json!({ "description": reason(status), "content": content });
+        let response = json!({ "description": title(status), "content": content });
 
         self.responses.insert(status.as_str().to_owned(), response);
     }
 
     /// Adds an answer without a body.
     pub fn empty_answer(&mut self, status: StatusCode) {
-        self.responses.insert(status.as_str().to_owned(), json!({ "description": reason(status) }));
+        self.responses.insert(status.as_str().to_owned(), json!({ "description": title(status) }));
     }
 
     /// Adds an error that the route may answer, as problem details.
     pub fn refusal(&mut self, status: StatusCode) {
-        let response = self.problem(reason(status));
+        let response = self.problem(title(status));
 
         self.responses.insert(status.as_str().to_owned(), response);
     }
@@ -129,16 +131,17 @@ impl<'document> Operation<'document> {
         self.refused.as_deref()
     }
 
-    /// The Operation Object, with the names of the parameters of the path; `None` when the handler does not take them.
-    pub(super) fn finish(mut self, names: &[&str]) -> Option<Map<String, Value>> {
-        let mut parameters = self.path.named(names)?;
+    /// The Operation Object of a route whose path has these parameters, and the kind of each; `None` when the handler
+    /// does not take them.
+    pub(super) fn finish(mut self, names: &[&str]) -> Option<(Map<String, Value>, Vec<Kind>)> {
+        let (mut parameters, kinds): (Vec<_>, _) = self.path.of(names, self.schemas.definitions())?.into_iter().unzip();
         parameters.append(&mut self.parameters);
         let failure = self.problem("Any other error");
         self.responses.insert(String::from("default"), failure);
         self.members.insert(String::from("parameters"), parameters.into());
         self.members.insert(String::from("responses"), Map::from_iter(self.responses).into());
 
-        Some(self.members)
+        Some((self.members, kinds))
     }
 
     fn problem(&mut self, description: &str) -> Value {
@@ -164,13 +167,16 @@ impl PathParameters {
         }
     }
 
-    /// The parameters of a path that has these names, `None` when it has others.
-    fn named(&self, names: &[&str]) -> Option<Vec<Value>> {
-        if names.len() != self.len() {
-            return None;
-        }
+    /// The parameters of these names with their kinds, `None` when the handler takes others.
+    fn of(&self, names: &[&str], definitions: &Map<String, Value>) -> Option<Vec<(Value, Kind)>> {
+        let described = |(place, name): (usize, &&str)| {
+            let schema = self.schema(place, name)?;
+            let kind = Kind::of(resolved(schema, definitions));
 
-        names.iter().enumerate().map(|(place, name)| Some(in_path(name, self.schema(place, name)?))).collect()
+            Some((in_path(name, &kind.schema(schema)), kind))
+        };
+
+        if names.len() == self.len() { names.iter().enumerate().map(described).collect() } else { None }
     }
 
     /// The schema of the parameter at a place of the path.
@@ -180,6 +186,13 @@ impl PathParameters {
             Self::Named(fields) => fields.get(name),
         }
     }
+}
+
+/// The schema that a reference leads to, or the schema itself.
+fn resolved<'schema>(schema: &'schema Value, definitions: &'schema Map<String, Value>) -> &'schema Value {
+    let name = schema.get("$ref").and_then(Value::as_str).and_then(|reference| reference.rsplit('/').next());
+
+    name.and_then(|name| definitions.get(name)).unwrap_or(schema)
 }
 
 /// The parameters of a query string of this schema, one for each field.
@@ -197,10 +210,6 @@ fn in_query(schema: &Value) -> Vec<Value> {
 
 fn in_path(name: &str, schema: &Value) -> Value {
     json!({ "name": name, "in": "path", "required": true, "schema": schema })
-}
-
-fn reason(status: StatusCode) -> &'static str {
-    status.canonical_reason().unwrap_or("Answer")
 }
 
 /// The JSON of a [`Problem`](crate::Problem).

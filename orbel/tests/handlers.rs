@@ -4,12 +4,13 @@ use std::error::Error;
 use std::io;
 
 use orbel::axum::body::{Body, Bytes, HttpBody};
-use orbel::axum::extract::{DefaultBodyLimit, Request};
+use orbel::axum::extract::Request;
 use orbel::axum::response::{IntoResponse, Response};
 use orbel::header::ETAG;
 use orbel::testing::Client;
 use orbel::{
-    App, ClientIp, Config, HeaderMap, HeaderName, Json, Method, Path, Resource, RouteError, Router, State, StatusCode,
+    App, ClientIp, Config, HeaderMap, HeaderName, Json, Method, Path, Resource, RouteError, Routes, State, StatusCode,
+    get, post,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -33,8 +34,7 @@ struct Seat {
 
 async fn write(
     State(state): State<&'static str>,
-    Path(id): Path<u8>,
-    headers: HeaderMap,
+    (Path(id), headers): (Path<u8>, HeaderMap),
     Json(sent): Json<Search>,
 ) -> Resource<Value> {
     Resource(json!([state, id, headers.contains_key("host"), sent.word]))
@@ -79,16 +79,17 @@ async fn empty_for_head(request: Request) -> Response {
 }
 
 fn client() -> Result<Client, RouteError> {
-    let four = Router::new().post("/words/{id}", write).with_state("state");
-    let short = Router::new().post("/short", word).layer(DefaultBodyLimit::max(20));
-    let bodies = Router::new().post("/length", length).get("/client", client_ip).get("/stream", stream).merge(short);
-    let files = Router::new().get("/file", file).get("/text", empty_for_head).get("/weak", weakly_tagged);
+    let three = Routes::new([post("/words/{id}", write)]).with_state("state");
+    let short = Routes::new([post("/short", word).max_body(20)]);
+    let bodies =
+        Routes::new([post("/length", length), get("/client", client_ip), get("/stream", stream)]).group("", short);
+    let files = Routes::new([get("/file", file), get("/text", empty_for_head), get("/weak", weakly_tagged)]);
 
-    App::new(Config::default()).routes(four.merge(bodies).merge(files)).build().map(Client::new)
+    App::new(Config::default()).routes(|_| three.group("", bodies).group("", files)).build().map(Client::of)
 }
 
 #[tokio::test]
-async fn takes_up_to_four_arguments() -> Test {
+async fn takes_up_to_three_arguments_and_a_pair_as_one() -> Test {
     let written = client()?.post("/words/4", &json!({ "word": "a" })).await?;
 
     assert_eq!(written.at("/data")?, json!(["state", 4, true, "a"]));
@@ -112,15 +113,16 @@ async fn takes_the_limit_that_a_layer_gives_to_a_body() -> Test {
 
 #[test]
 fn refuses_a_path_without_every_parameter_of_its_handler() {
-    let routes = Router::new().get("/rows/{row}", seat);
-    let error = App::new(Config::default()).routes(routes).build().err();
+    let routes = Routes::new([get("/rows/{row}", seat)]);
+    let error = App::new(Config::default()).routes(|_| routes).build().err();
 
     assert_eq!(error, Some(RouteError::Parameters(String::from("GET /rows/{row}"))));
 }
 
 #[tokio::test]
 async fn needs_the_address_of_the_client() -> Test {
-    let service = App::new(Config::default()).routes(Router::new().get("/client", client_ip)).build()?.into_service();
+    let service =
+        App::new(Config::default()).routes(|_| Routes::new([get("/client", client_ip)])).build()?.into_service();
     let answer = service.oneshot(Request::get("/client").body(Body::empty())?).await?;
 
     assert_eq!(client()?.get("/client").await?.at("/data")?, "127.0.0.1");

@@ -4,7 +4,7 @@ use std::error::Error;
 
 use http::Request;
 use orbel::testing::Client;
-use orbel::{App, Config, Resource, Router, StatusCode};
+use orbel::{App, Config, Resource, Routes, StatusCode, get};
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -20,13 +20,13 @@ fn debug() -> Config {
 /// The status of a request to this `Host`, with the same `Origin`.
 async fn status(config: Config, host: &str, line: (&str, &str)) -> Result<StatusCode, Box<dyn Error>> {
     let latest = async || Resource("latest");
-    let api = App::new(config).routes(Router::new().get("/latest", latest).mcp()).build()?;
+    let api = App::new(config).routes(|_| Routes::new([get("/latest", latest).mcp()])).build()?;
     let (method, path) = line;
     let request = Request::builder().method(method).uri(path).header("host", host);
     let request = request.header("origin", format!("https://{host}")).header("content-type", "application/json");
     let message = br#"{ "jsonrpc": "2.0", "id": 1, "method": "ping" }"#;
 
-    Ok(Client::new(api).send(request.body(message.as_slice().into())?).await?.status())
+    Ok(Client::of(api).send(request.body(message.as_slice().into())?).await?.status())
 }
 
 #[tokio::test]

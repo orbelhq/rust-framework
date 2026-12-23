@@ -5,6 +5,7 @@ use jsonschema::error::{TypeKind, ValidationErrorKind};
 use jsonschema::paths::LocationSegment;
 use jsonschema::{JsonType, ValidationError};
 use serde_json::{Value, json};
+use serde_path_to_error::Segment;
 
 use super::entries;
 use crate::problem::Problem;
@@ -61,25 +62,31 @@ pub(super) fn of_schema(schema: &Value, errors: &[ValidationError<'_>]) -> Probl
         messages.entry(name).or_default().push(message);
     }
 
-    invalid(json!(messages))
+    Problem::invalid(json!(messages))
 }
 
 /// The 422 of a value that follows the schema, and that its Rust type refuses: a type of the application that checks
 /// itself, or a number out of its range. serde stops at the first one.
 pub(super) fn of_type(error: &serde_path_to_error::Error<serde_json::Error>) -> Problem {
-    let (name, reason) = (error.path().to_string(), error.inner());
+    let (place, reason) = (error.path().iter().map(typed_step).collect::<String>(), error.inner());
+    let name = field(&place);
 
-    if name == "." {
+    if name.is_empty() {
         return Problem::new(StatusCode::UNPROCESSABLE_ENTITY, format!("The request is invalid: {reason}."));
     }
 
     let message = format!("The {name} field is invalid: {reason}.");
-    invalid(json!({ name: [message] }))
+    Problem::invalid(json!({ name: [message] }))
+}
+
+/// A step to a field, for serde: `.row`, or `.1` for what it writes as `[1]`.
+fn typed_step(segment: &Segment) -> String {
+    format!(".{}", segment.to_string().trim_matches(['[', ']']))
 }
 
 /// The 422 of a file sent for a field of another type, one that takes any JSON.
 pub(super) fn of_file(name: &str) -> Problem {
-    invalid(json!({ name: [format!("The {name} field must not be a file.")] }))
+    Problem::invalid(json!({ name: [format!("The {name} field must not be a file.")] }))
 }
 
 /// The 422 of a text that holds a NUL character, at this place.
@@ -87,11 +94,7 @@ pub(super) fn of_nul(place: &str) -> Problem {
     let name = field(place);
     let message = format!("The {name} field must not contain the NUL character.");
 
-    invalid(json!({ name: [message] }))
-}
-
-fn invalid(messages: Value) -> Problem {
-    Problem::new(StatusCode::UNPROCESSABLE_ENTITY, "The request is invalid.").with_extension("errors", messages)
+    Problem::invalid(json!({ name: [message] }))
 }
 
 /// The errors of the only shape that the field may have besides `null`, or the error itself.
@@ -128,15 +131,15 @@ fn names(error: &ValidationError<'_>) -> Vec<String> {
     inside.into_iter().map(|name| field(&format!("{place}.{name}"))).collect()
 }
 
-/// A step to a field, such as `[1]` or `.row`.
+/// A step to a field, such as `.1` or `.row`.
 fn step(segment: LocationSegment<'_>) -> String {
     match segment {
-        LocationSegment::Index(index) => format!("[{index}]"),
+        LocationSegment::Index(index) => format!(".{index}"),
         LocationSegment::Property(name) => format!(".{name}"),
     }
 }
 
-/// The name of the field at a place, such as `seats[1].row`.
+/// The name of the field at a place, such as `seats.1.row`.
 fn field(place: &str) -> String {
     place.strip_prefix('.').unwrap_or(place).to_owned()
 }

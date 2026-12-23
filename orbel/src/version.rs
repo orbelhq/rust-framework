@@ -1,6 +1,5 @@
 use axum::extract::Request;
 use http::Uri;
-use http::uri::PathAndQuery;
 
 use crate::router::Paths;
 
@@ -24,9 +23,12 @@ fn is_open(path: &str, paths: &Paths) -> bool {
 
 /// Tells whether the path names its version: `/v1` or `/v2/users`.
 pub(crate) fn has_version(path: &str) -> bool {
-    let first = path.split('/').nth(1).unwrap_or_default();
+    path.split('/').nth(1).is_some_and(is_version)
+}
 
-    first.starts_with('v') && number(first).is_some()
+/// Tells whether a part of a path is a version, such as `v1`.
+pub(crate) fn is_version(segment: &str) -> bool {
+    segment.starts_with('v') && number(segment).is_some()
 }
 
 /// The digits of `1` or `v1`.
@@ -37,10 +39,26 @@ fn number(text: &str) -> Option<&str> {
     number.then_some(digits)
 }
 
+/// The request without the slash that ends its path: `/users/` is `/users`.
+pub(crate) fn without_last_slash(mut request: Request) -> Request {
+    let path = request.uri().path().strip_suffix('/').filter(|path| !path.is_empty());
+
+    if let Some(uri) = path.and_then(|path| with_path(request.uri(), path)) {
+        *request.uri_mut() = uri;
+    }
+
+    request
+}
+
 fn under(uri: &Uri, number: &str) -> Option<Uri> {
-    let target = uri.path_and_query().map_or("/", PathAndQuery::as_str);
+    with_path(uri, &format!("/v{number}{}", uri.path()))
+}
+
+/// The same address with another path.
+fn with_path(uri: &Uri, path: &str) -> Option<Uri> {
+    let query = uri.query().map(|query| format!("?{query}")).unwrap_or_default();
     let mut parts = uri.clone().into_parts();
-    parts.path_and_query = Some(format!("/v{number}{target}").parse().ok()?);
+    parts.path_and_query = Some(format!("{path}{query}").parse().ok()?);
 
     Uri::from_parts(parts).ok()
 }

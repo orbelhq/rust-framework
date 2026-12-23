@@ -1,3 +1,6 @@
+use axum::Extension;
+use axum::extract::Request;
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use http::header::{CONTENT_TYPE, HeaderValue, LOCATION};
@@ -5,6 +8,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::extract::encoded_segment;
 use crate::openapi::{Describe, Operation};
 use crate::page::{Meta, Page};
 use crate::problem::Problem;
@@ -16,12 +20,34 @@ pub type Result<T> = std::result::Result<T, Problem>;
 #[derive(Debug, Clone)]
 pub struct Resource<T>(pub T);
 
-/// A `201` with a `Location` header and the value in `{"data": ...}`.
+/// A `201` with the value in `{"data": ...}`, and its address in the header `Location`.
+///
+/// ```
+/// use orbel::{Created, Resource, Routes, post};
+/// use schemars::JsonSchema;
+/// use serde::Serialize;
+///
+/// #[derive(Serialize, JsonSchema)]
+/// struct Order {
+///     id: i64,
+/// }
+///
+/// // Location: /v1/orders/7
+/// async fn create() -> Created<Order> {
+///     Created::new(Order { id: 7 })
+/// }
+///
+/// let routes: Routes = Routes::new([post("/orders", create)]);
+/// ```
 #[derive(Debug, Clone)]
 pub struct Created<T> {
-    location: String,
+    location: Option<String>,
     resource: T,
 }
+
+/// The `id` of a resource that has just been created, on its way to [`located`].
+#[derive(Debug, Clone)]
+struct CreatedId(Value);
 
 /// A `204`, without a body.
 #[derive(Debug, Clone, Copy)]
@@ -35,10 +61,16 @@ struct Envelope<'value, T> {
 }
 
 impl<T> Created<T> {
-    /// The answer for a resource created at `location`, which [`Target::member`](crate::Target::member) gives.
+    /// The answer for a resource created under the path of its `POST` route, by its `id`: `/v1/orders/7`.
     #[must_use]
-    pub const fn new(location: String, resource: T) -> Self {
-        Self { location, resource }
+    pub const fn new(resource: T) -> Self {
+        Self { location: None, resource }
+    }
+
+    /// The answer for a resource created at another address, or that has no `id`.
+    #[must_use]
+    pub fn at(location: impl Into<String>, resource: T) -> Self {
+        Self { location: Some(location.into()), resource }
     }
 }
 
@@ -70,15 +102,47 @@ impl<T: JsonSchema> Describe for Resource<T> {
 
 impl<T: Serialize> IntoResponse for Created<T> {
     fn into_response(self) -> Response {
-        let location = HeaderValue::try_from(self.location).map_err(Problem::internal);
-        let answer = location.and_then(|location| {
-            let content = json(&Envelope { resource: &self.resource })?;
+        let created = match self.location {
+            Some(location) => created_at(&location, &self.resource),
+            None => created(&self.resource),
+        };
 
-            Ok((StatusCode::CREATED, [(LOCATION, location)], content))
-        });
-
-        answer.into_response()
+        created.into_response()
     }
+}
+
+/// The answer whose `Location` the resource itself gives.
+fn created_at<T: Serialize>(location: &str, resource: &T) -> Result<Response> {
+    let location = HeaderValue::try_from(location).map_err(Problem::internal)?;
+
+    Ok((StatusCode::CREATED, [(LOCATION, location)], json(&Envelope { resource })?).into_response())
+}
+
+/// The answer that waits for its `Location`, which only the route knows.
+fn created<T: Serialize>(resource: &T) -> Result<Response> {
+    let resource = serde_json::to_value(resource).map_err(Problem::internal)?;
+    let id = resource.get("id").cloned();
+    let id = id.ok_or_else(|| Problem::internal("a resource without an `id` needs `Created::at`"))?;
+
+    Ok((StatusCode::CREATED, Extension(CreatedId(id)), json(&Envelope { resource: &resource })?).into_response())
+}
+
+/// Adds to the answer of a `POST` route the address of the resource that it created, under the path of the request.
+pub(crate) async fn located(request: Request, next: Next) -> Result<Response> {
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+
+    if let Some(CreatedId(id)) = response.extensions_mut().remove() {
+        let location = format!("{path}/{}", encoded_segment(&text(&id)));
+        response.headers_mut().insert(LOCATION, HeaderValue::try_from(location).map_err(Problem::internal)?);
+    }
+
+    Ok(response)
+}
+
+/// The value as the segment of a path: a text without its quotes.
+pub(crate) fn text(value: &Value) -> String {
+    value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
 
 impl<T: JsonSchema> Describe for Created<T> {
@@ -113,15 +177,13 @@ fn envelope(resource: &Value) -> Value {
 }
 
 /// The JSON of a resource in its envelope, as a `GET` answers it.
-pub(crate) fn enveloped<T: Serialize>(resource: &T) -> Result<Vec<u8>> {
-    encoded(&Envelope { resource })
-}
-
-fn encoded<T: Serialize>(body: &T) -> Result<Vec<u8>> {
-    serde_json::to_vec(body).map_err(Problem::internal)
+pub(crate) fn enveloped<T: Serialize>(resource: &T) -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec(&Envelope { resource })
 }
 
 /// A value as JSON. Unlike that of Axum, a value that cannot be written is a [`Problem`].
 pub(crate) fn json<T: Serialize>(body: &T) -> Result<impl IntoResponse + use<T>> {
-    encoded(body).map(|content| ([(CONTENT_TYPE, HeaderValue::from_static("application/json"))], content))
+    let encoded = serde_json::to_vec(body).map_err(Problem::internal);
+
+    encoded.map(|content| ([(CONTENT_TYPE, HeaderValue::from_static("application/json"))], content))
 }

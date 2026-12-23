@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 use crate::output::Failure;
 
@@ -20,16 +20,11 @@ pub(crate) fn write(folder: &Path, (path, code): &Source) -> Result<(), Failure>
 
 /// Lays the code out as the project asks.
 pub(crate) fn format(folder: &Path) -> Result<(), Failure> {
-    cargo(folder, &["fmt"])
-}
+    let done = Command::new("cargo").arg("fmt").current_dir(folder).output()?;
 
-/// Runs cargo in the project.
-pub(crate) fn cargo(folder: &Path, line: &[&str]) -> Result<(), Failure> {
-    let Output { status, stderr, .. } = Command::new("cargo").args(line).current_dir(folder).output()?;
-
-    if status.success() {
+    if done.status.success() {
         return Ok(());
     }
 
-    Err(Failure::new(format!("`cargo {}` failed: {}", line.join(" "), String::from_utf8_lossy(&stderr))))
+    Err(Failure::new(format!("`cargo fmt` failed: {}", String::from_utf8_lossy(&done.stderr))))
 }

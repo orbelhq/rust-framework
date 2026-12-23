@@ -9,7 +9,7 @@ mod patch;
 mod query;
 mod refusal;
 
-use std::any::TypeId;
+use std::any::{TypeId, type_name};
 use std::collections::HashMap;
 use std::slice;
 use std::sync::Arc;
@@ -55,11 +55,10 @@ impl Contracts {
         self.0.values().flat_map(|contract| contract.definitions())
     }
 
-    /// The contract of `T` for a request: compiled there when no route of the API describes `T`, such as in a router of
-    /// Axum alone.
+    /// The contract of `T` for a request.
     pub(crate) fn find<T: JsonSchema + 'static>(extensions: &Extensions) -> Result<Arc<Contract>> {
         let known = extensions.get::<Arc<Self>>().and_then(|contracts| contracts.0.get(&TypeId::of::<T>()));
 
-        known.map_or_else(Contract::of::<T>, |contract| Ok(Arc::clone(contract))).map_err(Problem::internal)
+        known.cloned().ok_or_else(|| Problem::internal(format!("no route declares the input `{}`", type_name::<T>())))
     }
 }

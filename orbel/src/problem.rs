@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::sync::Arc;
 use std::{fmt, iter};
 
@@ -58,9 +58,9 @@ impl Problem {
         Self::from_status(StatusCode::INTERNAL_SERVER_ERROR).with_cause(cause)
     }
 
-    /// The `507` of a storage without room for the change.
-    pub(crate) fn full(cause: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
-        Self::new(StatusCode::INSUFFICIENT_STORAGE, "The storage is full.").with_cause(cause)
+    /// The `422` with the messages of each wrong field, by its name.
+    pub(crate) fn invalid(errors: Value) -> Self {
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY, "The request is invalid.").with_extension("errors", errors)
     }
 
     fn from_status(status: StatusCode) -> Self {
@@ -179,18 +179,16 @@ impl Error for Problem {
     }
 }
 
-fn title(status: StatusCode) -> &'static str {
+/// The reason phrase of a status.
+pub(crate) fn title(status: StatusCode) -> &'static str {
     let renamed = TITLES.iter().find(|(renamed, _)| *renamed == status).map(|(_, title)| *title);
 
     renamed.or_else(|| status.canonical_reason()).unwrap_or("Error")
 }
 
-/// An unexpected error of the system: a `507` when the disk is full, a `500` otherwise, such as for a file that cannot
-/// be read.
+/// An unexpected error of the system, such as a file that cannot be read: a `500`.
 impl From<io::Error> for Problem {
     fn from(error: io::Error) -> Self {
-        let is_full = matches!(error.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded);
-
-        if is_full { Self::full(error) } else { Self::internal(error) }
+        Self::internal(error)
     }
 }

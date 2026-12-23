@@ -4,7 +4,8 @@ use serde_json::{Map, Value};
 use crate::literal::literal;
 
 /// What a JSON Schema says that is no rule, or that the type of the field or an attribute with a name says already.
-const SAID: [&str; 17] = [
+const SAID: [&str; 18] = [
+    "$comment",
     "default",
     "deprecated",
     "description",
@@ -30,6 +31,8 @@ pub(crate) struct Shape {
     /// Its type, such as `Vec<String>`.
     rust: String,
     pub(crate) nullable: bool,
+    /// The type of its column, `None` for a moment.
+    pub(crate) column: Option<String>,
     /// Whether a database keeps it as JSON.
     json: bool,
     /// Whether its type is `Copy`.
@@ -45,8 +48,9 @@ pub(crate) fn shape(schema: &Value) -> Result<Shape, String> {
     Ok(Shape {
         rust: rust(schema)?,
         nullable,
+        column: column(schema, kind),
         json: ["array", "object"].contains(&kind),
-        copy: ["integer", "number", "boolean"].contains(&kind),
+        copy: ["integer", "number", "boolean"].contains(&kind) || is_moment(schema),
         rules: rules(&members, kind),
     })
 }
@@ -64,8 +68,42 @@ pub(crate) fn kind(schema: &Value) -> Result<(&str, bool), String> {
     }
 }
 
+/// Whether the schema is that of a date with its hour.
+fn is_moment(schema: &Value) -> bool {
+    schema.get("format").and_then(Value::as_str) == Some("date-time")
+}
+
+/// The type of a column that keeps the values, `None` for a moment.
+fn column(schema: &Value, kind: &str) -> Option<String> {
+    let plain = [
+        ("integer", "BIGINT"),
+        ("number", "DOUBLE PRECISION"),
+        ("boolean", "BOOLEAN"),
+        ("array", "JSON"),
+        ("object", "JSON"),
+    ];
+    let plain = plain.iter().find_map(|(known, column)| (*known == kind).then(|| String::from(*column)));
+
+    plain.or_else(|| (!is_moment(schema)).then(|| text_column(schema)))
+}
+
+/// `VARCHAR` for a text that `MySQL` can index whole, `TEXT` for a longer one or one without a limit.
+fn text_column(schema: &Value) -> String {
+    let format = schema.get("format").and_then(Value::as_str);
+    let known =
+        [("date", 10), ("uuid", 36)].into_iter().find_map(|(name, length)| (format == Some(name)).then_some(length));
+    let listed = schema.get("enum").map(|_| 255);
+    let most = known.or(listed).or_else(|| schema.get("maxLength")?.as_u64()).filter(|most| *most <= 255);
+
+    most.map_or_else(|| String::from("TEXT"), |most| format!("VARCHAR({most})"))
+}
+
 /// The type in Rust of the values of the schema.
 fn rust(schema: &Value) -> Result<String, String> {
+    if is_moment(schema) {
+        return Ok(String::from("orbel::DateTime"));
+    }
+
     let (kind, _) = kind(schema)?;
     let plain = [
         ("string", "String"),
@@ -114,7 +152,7 @@ fn bound(members: &Map<String, Value>, rule: &str, [min, max]: [&str; 2]) -> Opt
 /// Whether the type of the field says it: the format of a number, such as `int64`, or the plain type of a list.
 fn is_in_type(name: &str, value: &Value, kind: &str) -> bool {
     match name {
-        "format" => kind != "string",
+        "format" => kind != "string" || value == "date-time",
         "items" => is_plain(value),
         _ => false,
     }

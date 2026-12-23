@@ -4,8 +4,13 @@
 //! use orbel::testing::Client;
 //! use orbel::{App, Config};
 //!
-//! # async fn health() -> Result<(), Box<dyn std::error::Error>> {
-//! let client = Client::new(App::new(Config::default()).build()?);
+//! fn api(config: Config) -> App {
+//!     App::new(config)
+//! }
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let client = Client::new(api).await?;
 //! let health = client.get("/health").await?;
 //!
 //! assert_eq!(health.status(), 200);
@@ -17,6 +22,7 @@ mod form;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::ConnectInfo;
@@ -25,9 +31,12 @@ use http::{Method, Request, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tempfile::TempDir;
 use tower::ServiceExt;
 
 use crate::api::Api;
+use crate::app::App;
+use crate::config::Config;
 pub use form::MultipartForm;
 
 /// A client of the API at 127.0.0.1.
@@ -35,6 +44,8 @@ pub use form::MultipartForm;
 pub struct Client {
     api: Api,
     headers: HeaderMap,
+    /// The folder of the files that the API writes, removed with the last clone of the client.
+    _folder: Option<Arc<TempDir>>,
 }
 
 /// What the API answered.
@@ -42,10 +53,38 @@ pub struct Client {
 pub struct Answer(http::Response<Bytes>);
 
 impl Client {
-    /// A client of `api`, which sends the header `Host: localhost`.
+    /// A client of the API that `api` declares, such as `app::api`, with nothing to set up nor to clean: its tables are
+    /// in a database in memory, where the migrations are applied, and its files in a folder of their own. No variable
+    /// of the environment is read.
+    ///
+    /// # Errors
+    ///
+    /// When a route can never answer as it is written, or a migration fails.
+    pub async fn new(api: impl FnOnce(Config) -> App) -> Result<Self, Box<dyn Error>> {
+        let folder = tempfile::tempdir()?;
+        let app = api(Config {
+            database_url: "sqlite::memory:".parse()?,
+            cache_path: folder.path().join("cache"),
+            upload_path: folder.path().join("uploads"),
+            ..Config::default()
+        });
+        app.migrate().await?;
+
+        Ok(Self { _folder: Some(Arc::new(folder)), ..Self::of(app.build()?) })
+    }
+
+    /// A client of an API that is already built, with its own settings.
     #[must_use]
-    pub fn new(api: Api) -> Self {
-        Self { api, headers: HeaderMap::from_iter([(HOST, HeaderValue::from_static("localhost"))]) }
+    pub fn of(api: Api) -> Self {
+        let headers = HeaderMap::from_iter([(HOST, HeaderValue::from_static("localhost"))]);
+
+        Self { api, headers, _folder: None }
+    }
+
+    /// The API itself, such as to read the tables behind an answer.
+    #[must_use]
+    pub const fn api(&self) -> &Api {
+        &self.api
     }
 
     /// The same client, which sends this header with every request.

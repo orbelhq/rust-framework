@@ -1,44 +1,89 @@
-use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::{fs, iter};
 
+use orbel::{Api, App, Endpoint, Pool};
 use serde_json::{Value, json};
 
-use crate::output::{Failure, Output, Row, aligned};
+use crate::command::Inspect;
+use crate::output::{Failure, Output, aligned};
 
-/// The routes of the document: their method, their path and what they do.
-pub(crate) fn routes(openapi: &Value) -> Output {
-    let paths = openapi.get("paths").and_then(Value::as_object).into_iter().flatten();
-    let routes: Vec<Row> = paths.flat_map(|(path, operations)| on_path(path, operations)).collect();
-    let listed: Vec<Value> = routes.iter().map(|route| described(route)).collect();
-    let head = ["METHOD", "PATH", "SESSION", "SUMMARY"].map(String::from).to_vec();
+/// Answers a question on the API.
+pub(crate) fn answer(question: Inspect, app: App, folder: &Path) -> Result<Output, Failure> {
+    let api = app.build()?;
 
-    Output { json: json!({ "routes": listed }), text: aligned(&[vec![head], routes].concat()) }
+    match question {
+        Inspect::Routes => Ok(routes(&api)),
+        Inspect::Openapi { output } => document(&api, output.map(|file| folder.join(file))),
+        Inspect::About => about(&api),
+    }
 }
 
-fn on_path(path: &str, operations: &Value) -> Vec<Row> {
-    let operations = operations.as_object().into_iter().flatten();
+fn about(api: &Api) -> Result<Output, Failure> {
+    let config = api.config();
+    let known = json!({
+        "orbel": env!("CARGO_PKG_VERSION"),
+        "rust": env!("CARGO_PKG_RUST_VERSION"),
+        "environment": config.variables.get::<String>("APP_ENV")?.unwrap_or_else(|| String::from("production")),
+        "debug": config.debug,
+        "database": driver(api.storage().pool()?),
+        "routes": api.endpoints().len(),
+    });
+    let rows = known.as_object().into_iter().flatten();
+    let rows: Vec<_> = rows.map(|(name, value)| vec![name.clone(), plain(value)]).collect();
+    let text = aligned(&rows);
 
-    operations.map(|(method, operation)| route(method, path, operation)).collect()
+    Ok(Output::new(known, text))
 }
 
-fn route(method: &str, path: &str, operation: &Value) -> Row {
-    let summary = operation.get("summary").and_then(Value::as_str).unwrap_or_default();
-    let session = if operation.get("security").is_some() { "required" } else { "" };
-
-    vec![method.to_uppercase(), path.to_owned(), session.to_owned(), summary.to_owned()]
+const fn driver(pool: &Pool) -> &'static str {
+    match pool {
+        Pool::Sqlite(_) => "sqlite",
+        Pool::Postgres(_) => "postgres",
+        Pool::MySql(_) => "mysql",
+    }
 }
 
-fn described(route: &[String]) -> Value {
-    let [method, path, session, summary] = route else { return Value::Null };
+/// The value as a person reads it: a text without its quotes, and nothing for a `null`.
+fn plain(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
 
-    json!({ "method": method, "path": path, "session": !session.is_empty(), "summary": summary })
+/// The routes by version, with their handler and what they do; with their input for a program.
+pub(crate) fn routes(api: &Api) -> Output {
+    let listed: Vec<Value> = api.endpoints().iter().map(described).collect();
+    let columns = ["method", "path", "version", "handler", "summary"];
+    let row = |route: &Value| columns.iter().filter_map(|column| route.get(*column)).map(plain).collect();
+    let rows = iter::once(columns.map(str::to_uppercase).to_vec()).chain(listed.iter().map(row));
+    let text = aligned(&rows.collect::<Vec<_>>());
+
+    Output::new(json!({ "routes": listed }), text)
+}
+
+fn described(endpoint: &Endpoint) -> Value {
+    let Endpoint { method, path, handler, summary, is_tool, input } = endpoint;
+    let version = path.split('/').nth(1).and_then(|part| part.strip_prefix('v')?.parse::<u32>().ok());
+
+    json!({
+        "method": method.as_str(),
+        "path": path,
+        "version": version,
+        // Without the name of the crate, which is the project.
+        "handler": handler.split_once("::").map_or(*handler, |(_, name)| name),
+        "summary": summary,
+        "tool": is_tool,
+        "input": input,
+    })
 }
 
 /// The document, printed or written to a file.
-pub(crate) fn document(openapi: &Value, file: Option<&Path>) -> Result<Output, Failure> {
-    let text = serde_json::to_string_pretty(openapi)?;
-    let Some(file) = file else { return Ok(Output { json: openapi.clone(), text }) };
-    fs::write(file, text + "\n")?;
+fn document(api: &Api, file: Option<PathBuf>) -> Result<Output, Failure> {
+    let text = serde_json::to_string_pretty(api.openapi())?;
+    let Some(file) = file else { return Ok(Output::new(api.openapi().clone(), text)) };
+    fs::write(&file, text + "\n")?;
 
-    Ok(Output { json: json!({ "written": file }), text: format!("Written: {}", file.display()) })
+    Ok(Output::new(json!({ "written": file }), format!("Written: {}", file.display())))
 }

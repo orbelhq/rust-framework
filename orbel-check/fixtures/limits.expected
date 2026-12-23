@@ -1,14 +1,14 @@
-1: `complex`: cyclomatic complexity 4 is over the limit of 3
-11: `guarded`: cyclomatic complexity 4 is over the limit of 3
-19: `looping`: cyclomatic complexity 4 is over the limit of 3
-19: `looping`: nesting depth 2 is over the limit of 1
-29: `crowded`: statements 9 is over the limit of 8
-41: `long`: lines 21 is over the limit of 20
-65: `blocks`: statements 12 is over the limit of 8
-65: `blocks`: nesting depth 2 is over the limit of 1
-78: `measured`: nesting depth 2 is over the limit of 1
-84: `CLASSIFY`: nesting depth 2 is over the limit of 1
-86: `asserted`: cyclomatic complexity 5 is over the limit of 3
-86: `asserted`: nesting depth 2 is over the limit of 1
-94: `MIXED`: nesting depth 2 is over the limit of 1
-98: `CLASS`: nesting depth 2 is over the limit of 1
+1: `complex`: cyclomatic complexity 6 is over the limit of 5
+14: `guarded`: cyclomatic complexity 7 is over the limit of 5
+24: `looping`: cyclomatic complexity 6 is over the limit of 5
+24: `looping`: nesting depth 4 is over the limit of 2
+36: `crowded`: statements 13 is over the limit of 12
+52: `long`: lines 21 is over the limit of 20
+76: `blocks`: statements 13 is over the limit of 12
+76: `blocks`: nesting depth 3 is over the limit of 2
+89: `measured`: nesting depth 3 is over the limit of 2
+95: `CLASSIFY`: nesting depth 3 is over the limit of 2
+97: `asserted`: cyclomatic complexity 6 is over the limit of 5
+97: `asserted`: nesting depth 3 is over the limit of 2
+105: `MIXED`: nesting depth 3 is over the limit of 2
+109: `CLASS`: nesting depth 3 is over the limit of 2

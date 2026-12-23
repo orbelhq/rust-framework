@@ -1,8 +1,0 @@
-use axum::Json;
-use crate::users::interface::Response;
-use http as transport;
-use std::collections::HashMap;
-
-pub fn render() -> hyper::Body {
-    tower::layer()
-}

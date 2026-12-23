@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::time::Duration;
 
-use orbel::{Database, DatabaseSessions, ExpiredDeletion, Secret, SessionStore};
+use orbel::{DatabaseSessions, ExpiredDeletion, Pool, SessionStore};
 use serde_json::json;
 use tempfile::TempDir;
 use time::OffsetDateTime;
@@ -20,11 +20,11 @@ fn sqlite(folder: &TempDir) -> String {
 
 /// The sessions of a new file, and those of each server that `TEST_DATABASES` names, as in `databases.rs`.
 async fn stores(folder: &TempDir) -> Outcome<Vec<DatabaseSessions>> {
-    let mut stores = vec![table::open(&Secret::new(sqlite(folder))).await?];
+    let mut stores = vec![table::open(&sqlite(folder)).await?];
 
     for server in std::env::var("TEST_DATABASES").unwrap_or_default().split_whitespace() {
         let (_name, url) = server.split_once('=').ok_or("no address")?;
-        stores.push(table::open(&Secret::new(url)).await?);
+        stores.push(table::open(url).await?);
     }
 
     Ok(stores)
@@ -133,7 +133,7 @@ async fn deletes_the_expired_records_alone() -> Outcome<()> {
 #[tokio::test]
 async fn fails_without_its_table() -> Outcome<()> {
     let folder = tempfile::tempdir()?;
-    let store = DatabaseSessions::new(Database::connect(&Secret::new(sqlite(&folder))).await?);
+    let store = DatabaseSessions::new(&table::storage(&sqlite(&folder))?);
     let mut record = record("Ada")?;
 
     assert!(store.create(&mut record).await.is_err());
@@ -143,9 +143,10 @@ async fn fails_without_its_table() -> Outcome<()> {
 }
 
 /// Writes something else than a session in every row.
-async fn damage(url: &Secret) -> Outcome<()> {
-    let Database::Sqlite(pool) = Database::connect(url).await? else { return Err("not SQLite".into()) };
-    sqlx::query("UPDATE sessions SET content = 'no JSON'").execute(&pool).await?;
+async fn damage(url: &str) -> Outcome<()> {
+    let storage = table::storage(url)?;
+    let Pool::Sqlite(pool) = storage.pool()? else { return Err("not SQLite".into()) };
+    sqlx::query("UPDATE sessions SET content = 'no JSON'").execute(pool).await?;
 
     Ok(())
 }
@@ -153,7 +154,7 @@ async fn damage(url: &Secret) -> Outcome<()> {
 #[tokio::test]
 async fn fails_on_a_row_that_holds_no_session() -> Outcome<()> {
     let folder = tempfile::tempdir()?;
-    let url = Secret::new(sqlite(&folder));
+    let url = sqlite(&folder);
     let (store, record) = (table::open(&url).await?, record("Ada")?);
     store.save(&record).await?;
     damage(&url).await?;
