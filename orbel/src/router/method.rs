@@ -18,7 +18,7 @@ where
     T: 'static,
     H: RouteHandler<T, S, D>,
 {
-    Route::new::<D, H>((Method::GET, path), routing::get(handler).route_layer(from_fn(conditional::answer)))
+    Route::new::<D, H>(Method::GET, path, routing::get(handler).route_layer(from_fn(conditional::answer)))
 }
 
 /// Answers `POST path`. The [`Created`](crate::Created) that it answers is under this path.
@@ -29,7 +29,7 @@ where
     T: 'static,
     H: RouteHandler<T, S, D>,
 {
-    Route::new::<D, H>((Method::POST, path), routing::post(handler).route_layer(from_fn(located)))
+    Route::new::<D, H>(Method::POST, path, routing::post(handler).route_layer(from_fn(located)))
 }
 
 /// Answers `PUT path`.
@@ -40,7 +40,7 @@ where
     T: 'static,
     H: RouteHandler<T, S, D>,
 {
-    Route::new::<D, H>((Method::PUT, path), routing::put(handler))
+    Route::new::<D, H>(Method::PUT, path, routing::put(handler))
 }
 
 /// Answers `PATCH path`.
@@ -51,7 +51,7 @@ where
     T: 'static,
     H: RouteHandler<T, S, D>,
 {
-    Route::new::<D, H>((Method::PATCH, path), routing::patch(handler))
+    Route::new::<D, H>(Method::PATCH, path, routing::patch(handler))
 }
 
 /// Answers `DELETE path`.
@@ -62,5 +62,5 @@ where
     T: 'static,
     H: RouteHandler<T, S, D>,
 {
-    Route::new::<D, H>((Method::DELETE, path), routing::delete(handler))
+    Route::new::<D, H>(Method::DELETE, path, routing::delete(handler))
 }

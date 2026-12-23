@@ -20,7 +20,7 @@ use crate::health::{Readiness, probes};
 use crate::idempotency::Keys;
 use crate::input::Contracts;
 #[cfg(feature = "mcp")]
-use crate::mcp;
+use crate::mcp::Toolbox;
 use crate::middleware::{Hosts, own_hosts_only};
 use crate::openapi::{Document, body_type, document, input, shows_resource};
 use crate::outgoing::{ApiService, finished, panicked};
@@ -145,7 +145,7 @@ impl App {
         let endpoints = self.routes.iter().map(|route| Endpoint::new(route, input(&openapi, route))).collect();
         let answered = self.careful(into_axum(&self.routes, &kinds));
         #[cfg(feature = "mcp")]
-        let (answered, paths) = mcp::beside(answered, &openapi, (&self.routes, paths))?;
+        let (answered, paths) = Toolbox::new(&openapi, &self.routes, paths)?.beside(answered);
         let (readiness, openapi) = (self.readiness(), Arc::new(openapi));
         let served = self.served(self.around(answered, Arc::new(inputs)), paths, &openapi);
 

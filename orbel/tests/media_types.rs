@@ -36,8 +36,9 @@ fn client() -> Result<Client, RouteError> {
     App::new(Config::default()).routes(|_| routes).build().map(Client::of)
 }
 
-/// The answer to a body of this type, in this coding.
-async fn send((method, path): (&str, &str), media: &str, coding: &str) -> Outcome<Answer> {
+/// The answer to a request, such as `POST /form`, whose body has this type and this coding.
+async fn send(line: &str, media: &str, coding: &str) -> Outcome<Answer> {
+    let (method, path) = line.split_once(' ').ok_or("a line has a method and a path")?;
     let content = if path == "/form" { "--a--\r\n" } else { "{}" };
     let request = http::Request::builder().method(method).uri(path);
     let request = request.header(CONTENT_TYPE, media).header(CONTENT_ENCODING, coding).body(content.into())?;
@@ -48,15 +49,15 @@ async fn send((method, path): (&str, &str), media: &str, coding: &str) -> Outcom
 #[tokio::test]
 async fn refuses_a_compressed_body() -> Outcome<()> {
     for (path, media) in [("/", "application/json"), ("/form", FORM)] {
-        let refused = send(("POST", path), media, "gzip").await?;
+        let refused = send(&format!("POST {path}"), media, "gzip").await?;
 
         assert_eq!(
             (refused.status(), refused.header("accept-encoding")),
             (StatusCode::UNSUPPORTED_MEDIA_TYPE, Some("identity"))
         );
         assert_eq!(refused.at("/detail")?, "Send the body without a Content-Encoding.");
-        assert_eq!(send(("POST", path), media, "Identity").await?.status(), StatusCode::NO_CONTENT, "{path}");
-        assert_eq!(send(("POST", path), media, "").await?.status(), StatusCode::NO_CONTENT, "{path}");
+        assert_eq!(send(&format!("POST {path}"), media, "Identity").await?.status(), StatusCode::NO_CONTENT, "{path}");
+        assert_eq!(send(&format!("POST {path}"), media, "").await?.status(), StatusCode::NO_CONTENT, "{path}");
     }
 
     Ok(())
@@ -65,14 +66,14 @@ async fn refuses_a_compressed_body() -> Outcome<()> {
 /// A list of changes is not the object that the route reads, and only a `PATCH` says what it takes.
 #[tokio::test]
 async fn says_what_a_patch_takes() -> Outcome<()> {
-    let changed = send(("PATCH", "/"), MERGE_PATCH, "").await?;
-    let created = send(("POST", "/"), MERGE_PATCH, "").await?;
-    let list = send(("PATCH", "/"), "application/json-patch+json", "").await?;
+    let changed = send("PATCH /", MERGE_PATCH, "").await?;
+    let created = send("POST /", MERGE_PATCH, "").await?;
+    let list = send("PATCH /", "application/json-patch+json", "").await?;
 
     assert_eq!(changed.header("accept-patch"), Some("application/json"));
     assert_eq!(created.header("accept-patch"), None);
     assert_eq!([changed, created, list].map(|answer| answer.status()), [StatusCode::UNSUPPORTED_MEDIA_TYPE; 3]);
-    assert_eq!(send(("PATCH", "/"), "application/json", "").await?.status(), StatusCode::NO_CONTENT);
+    assert_eq!(send("PATCH /", "application/json", "").await?.status(), StatusCode::NO_CONTENT);
     for (method, path, taken) in [
         ("OPTIONS", "/", Some("application/json")),
         ("PUT", "/", Some("application/json")),
@@ -80,7 +81,7 @@ async fn says_what_a_patch_takes() -> Outcome<()> {
         ("PATCH", "/form", Some("multipart/form-data")),
         ("OPTIONS", "/avatar", None),
     ] {
-        let answer = send((method, path), "text/plain", "").await?;
+        let answer = send(&format!("{method} {path}"), "text/plain", "").await?;
         assert_eq!(answer.header("accept-patch"), taken, "{method} {path}");
     }
 
@@ -99,10 +100,10 @@ async fn reads_utf_8_alone() -> Outcome<()> {
         ("/", "application/json; charset=us-ascii", StatusCode::NO_CONTENT),
         ("/", "application/json; profile=\"a; charset=latin1\"", StatusCode::NO_CONTENT),
     ] {
-        assert_eq!(send(("POST", path), media, "").await?.status(), status, "{media}");
+        assert_eq!(send(&format!("POST {path}"), media, "").await?.status(), status, "{media}");
     }
 
-    let answer = send(("POST", "/"), "application/json; charset=utf-16", "").await?;
+    let answer = send("POST /", "application/json; charset=utf-16", "").await?;
     assert_eq!(answer.at("/detail")?, "Send the body in UTF-8.");
     Ok(())
 }

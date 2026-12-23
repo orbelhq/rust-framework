@@ -9,7 +9,11 @@ then `cargo xtask check`, which names most of the lines to change.
 
 ## From 0.1.0-alpha.7 to the next version
 
-- Nothing changes in the code of a project. A client that was generated from the OpenAPI document finds the scheme
+- Copy the new `clippy.toml` of the skeleton: the strict rules alone count the lines and the parameters of a function.
+- Each element of a tuple is a parameter: a function of more than three groups what goes together in a type. The
+  extractors of a handler do not count: write `Path(id): Path<i64>, precondition: Precondition` in place of
+  `(Path(id), precondition): (Path<i64>, Precondition)`, which still compiles.
+- A client that was generated from the OpenAPI document finds the scheme
   `Session` instead of `bearer`, `PageMeta` instead of `Meta`, and no `tags`.
 - An email address without a dot in its domain is refused.
 

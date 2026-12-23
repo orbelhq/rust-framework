@@ -6,8 +6,16 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- A handler takes up to five extractors, each one an argument of its own.
+
 ### Changed
 
+- **Breaking:** the check counts each element of a tuple as a parameter: a tuple no longer hides one from the limit of
+  three.
+- The check no longer counts the extractors of a handler as parameters, nor the lines of a function that only lists
+  routes. `clippy.toml`, a pinned file, leaves both limits to the strict rules.
 - `page` goes up to 1000000000, `+1` and `01` are no pages, and the last `page` of a repeated key counts, as for the other
   parameters. `Paging::new` refuses a number beyond `Paging::MAX_NUMBER`.
 - An email address has a domain with a dot: `ada@localhost` is refused, and so is `Ada <ada@example.com>`.

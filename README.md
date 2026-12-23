@@ -74,9 +74,8 @@ pub(crate) struct CreateParams {
 }
 ```
 
-A handler is one of Axum: an async function of up to three extractors. `State` gives it the service of its domain, and
-what reads the body comes last. Two extractors can share an argument: `(Path(id), precondition): (Path<i64>,
-Precondition)`.
+A handler is one of Axum: an async function of up to five extractors. `State` gives it the service of its domain, and
+what reads the body comes last.
 
 ```rust
 pub(crate) async fn create(

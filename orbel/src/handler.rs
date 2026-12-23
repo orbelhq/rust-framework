@@ -30,7 +30,7 @@ use crate::openapi::{Describe, Operation};
             `schemars::JsonSchema`",
     note = "an answer is a type such as `Resource`, `Created`, `Page` or `NoContent`, alone or in an `orbel::Result`, \
             and the type inside derives `serde::Serialize` and `schemars::JsonSchema`",
-    note = "the handler is an `async fn` of up to three arguments, and `Json` or `Form` is the last one",
+    note = "the handler is an `async fn` of up to five arguments, and `Json` or `Form` is the last one",
     note = "it keeps nothing across an `.await` that is not `Send`, such as an `Rc` or the guard of a `Mutex`"
 )]
 pub trait RouteHandler<T, S, D>: Handler<T, S> + DescribeHandler<D> {}
@@ -40,8 +40,7 @@ impl<T, S, D, H: Handler<T, S> + DescribeHandler<D>> RouteHandler<T, S, D> for H
 
 /// What the `OpenAPI` document says of a handler, an async function of Axum: its arguments, then its answer.
 ///
-/// It exists for the functions of up to three arguments that all implement [`Describe`], and whose answer does. Three
-/// is the limit that the rules of Orbel set for a function: a tuple of two extractors is one argument.
+/// It exists for the functions of up to five arguments that all implement [`Describe`], and whose answer does.
 pub trait DescribeHandler<Arguments> {
     /// Tells whether an argument checks the `If-Match` of the request.
     const CHECKS_VERSION: bool = false;
@@ -104,6 +103,49 @@ where
         A::describe(operation);
         B::describe(operation);
         C::describe(operation);
+        Answer::Output::describe(operation);
+    }
+}
+
+impl<H, A, B, C, D, Answer> DescribeHandler<(A, B, C, D)> for H
+where
+    H: Fn(A, B, C, D) -> Answer,
+    A: Describe,
+    B: Describe,
+    C: Describe,
+    D: Describe,
+    Answer: Future<Output: Describe>,
+{
+    const CHECKS_VERSION: bool = A::CHECKS_VERSION || B::CHECKS_VERSION || C::CHECKS_VERSION || D::CHECKS_VERSION;
+
+    fn describe(operation: &mut Operation<'_>) {
+        A::describe(operation);
+        B::describe(operation);
+        C::describe(operation);
+        D::describe(operation);
+        Answer::Output::describe(operation);
+    }
+}
+
+impl<H, A, B, C, D, E, Answer> DescribeHandler<(A, B, C, D, E)> for H
+where
+    H: Fn(A, B, C, D, E) -> Answer,
+    A: Describe,
+    B: Describe,
+    C: Describe,
+    D: Describe,
+    E: Describe,
+    Answer: Future<Output: Describe>,
+{
+    const CHECKS_VERSION: bool =
+        A::CHECKS_VERSION || B::CHECKS_VERSION || C::CHECKS_VERSION || D::CHECKS_VERSION || E::CHECKS_VERSION;
+
+    fn describe(operation: &mut Operation<'_>) {
+        A::describe(operation);
+        B::describe(operation);
+        C::describe(operation);
+        D::describe(operation);
+        E::describe(operation);
         Answer::Output::describe(operation);
     }
 }

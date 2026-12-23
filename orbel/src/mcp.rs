@@ -48,7 +48,7 @@ const METHODS: [(&str, Method); 4] = [
 
 /// The tools of the API, and its name with its version.
 #[derive(Debug)]
-struct Toolbox {
+pub(crate) struct Toolbox {
     identity: Value,
     tools: Vec<Tool>,
     /// The paths of every route: no argument of a tool may lead to another one.
@@ -69,20 +69,10 @@ struct Endpoint {
     routes: axum::Router,
 }
 
-/// The routes with the endpoint that calls those of the tools, when there are some, and every path of the API.
-pub(crate) fn beside(
-    routes: axum::Router,
-    openapi: &Value,
-    (declared, mut paths): (&[Route], Paths),
-) -> std::result::Result<(axum::Router, Paths), RouteError> {
-    let tools = Toolbox::new(openapi, declared, &mut paths)?;
-
-    Ok((tools.beside(routes), paths))
-}
-
 async fn receive(
     State(endpoint): State<Endpoint>,
-    (Extension(guard), Extension(hosts)): (Extension<SessionGuard>, Extension<Hosts>),
+    Extension(guard): Extension<SessionGuard>,
+    Extension(hosts): Extension<Hosts>,
     request: Request,
 ) -> Result<Response> {
     let sender = Sender::of(&request, &hosts)?;
@@ -110,8 +100,9 @@ impl Endpoint {
 }
 
 impl Toolbox {
-    /// The routes marked as tools, for the API that the document describes. Their endpoint takes its path.
-    fn new(openapi: &Value, routes: &[Route], paths: &mut Paths) -> std::result::Result<Self, RouteError> {
+    /// The routes marked as tools, for the API that the document describes. Their endpoint takes its path among those
+    /// of the API.
+    pub(crate) fn new(openapi: &Value, routes: &[Route], mut paths: Paths) -> std::result::Result<Self, RouteError> {
         let identity = json!({ "name": openapi.pointer("/info/title"), "version": openapi.pointer("/info/version") });
         let tools = tool::marked(openapi, routes)?;
 
@@ -119,17 +110,21 @@ impl Toolbox {
             return Err(RouteError::Duplicate(format!("POST {PATH}")));
         }
 
-        Ok(Self { identity, tools, paths: paths.clone() })
+        Ok(Self { identity, tools, paths })
     }
 
-    /// The routes, with the endpoint that calls them when one is a tool.
-    fn beside(self, routes: axum::Router) -> axum::Router {
+    /// The routes, with the endpoint that calls them when one is a tool, and every path of the API.
+    pub(crate) fn beside(self, routes: axum::Router) -> (axum::Router, Paths) {
+        let paths = self.paths.clone();
+
         if self.tools.is_empty() {
-            return routes;
+            return (routes, paths);
         }
 
         let endpoint = Endpoint { toolbox: Arc::new(self), routes: routes.clone() };
-        routes.route(PATH, routing::post(receive).fallback(refuse_method).with_state(endpoint))
+        let endpoint = routing::post(receive).fallback(refuse_method).with_state(endpoint);
+
+        (routes.route(PATH, endpoint), paths)
     }
 
     /// Answers a message, unless it calls a tool. A tool that needs a session exists only for a signed-in sender.

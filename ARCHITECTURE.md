@@ -92,7 +92,7 @@ An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the tabl
 | `app.rs`, `api.rs` | `App`, which declares the versions, the middlewares, the migrations and the seeds; `Api`, the whole as one service of tower |
 | `server.rs`, `health.rs` | `Api::run` and `Api::serve`: `axum-server` with the timeouts that `axum::serve` cannot set, a graceful stop, and the log on the standard output; `/health` and `/ready` |
 | `router.rs`, `router/`, `version.rs` | `Routes<S>`, a list of `Route<S>` that `get`, `post`... write, and its groups; the check of their paths, whose types are those of the handler; `Accept-Version` |
-| `handler.rs`, `extract.rs` | `RouteHandler`, a handler of Axum of up to three extractors that Orbel describes, with what the compiler says of any other function; `Path`, `Query`, `Json`, `Form`, `Paging`, whose rejections are a `Problem` |
+| `handler.rs`, `extract.rs` | `RouteHandler`, a handler of Axum of up to five extractors that Orbel describes, with what the compiler says of any other function; `Path`, `Query`, `Json`, `Form`, `Paging`, whose rejections are a `Problem` |
 | `input.rs` | The contract of an input: its JSON Schema, compiled at start, the text of a query string as JSON, the messages of the `422`; the form that serde reads with its files; `Patch<T>` |
 | `reply.rs`, `reply/`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Accepted`, `Page`, `NoContent`, and the errors as `Problem` |
 | `domain.rs` | `StoreError`, the refusals of a table or of a flat domain, which know nothing of HTTP: refused, not found, taken; `Changed<E>`, which keeps the error of a rule apart |
@@ -118,7 +118,7 @@ An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the tabl
 | `task.rs`, `command.rs` | The tasks of `cargo xtask` and their steps, each a command, whose environment cannot quiet a lint |
 | `strict.rs`, `files.rs`, `violation.rs` | The strict rules on every file that git knows, and what they print |
 | `source.rs`, `source/`, `condition.rs` | The walk through the syntax tree of a Rust file: `rules.rs` says what is refused, `attributes.rs` which attributes, `condition.rs` which `cfg` |
-| `meter.rs`, `expansion.rs`, `syntax.rs` | The complexity, the statements, the lines and the nesting of a function; the code that a macro call holds; what a signature or a path is |
+| `meter.rs`, `signature.rs`, `expansion.rs`, `syntax.rs` | The complexity, the statements, the lines and the nesting of a function; its parameters, without the extractors of a handler, and whether it lists routes; the code that a macro call holds; what a path is |
 | `names.rs`, `place.rs`, `role.rs` | The vague names; the place of a file in its project; the role of each file of a domain, flat or in layers, and of `src/bootstrap/`, and what it may name |
 | `pins.rs`, `manifest.rs`, `versions.rs` | The files that must equal their copy in `orbel-check/config/`; what a `Cargo.toml` loosens; the versions of the `orbel` crates |
 

@@ -1,16 +1,17 @@
 use std::path::Path;
 
 use proc_macro2::Ident;
-use syn::{Attribute, Block, Expr, FnArg, Signature};
+use syn::{Attribute, Block, Expr, Signature};
 
 use super::Checker;
 use super::attributes::{derived, refusals};
 use crate::condition::is_without_feature;
 use crate::meter;
 use crate::names;
+use crate::signature;
 use crate::violation::Violation;
 
-/// Parameters of a function, `self` excluded.
+/// Parameters of a function, as [`signature::parameters`] counts them.
 const MAX_PARAMETERS: usize = 3;
 /// Macros whose content the strict rules cannot read.
 const OPAQUE_MACROS: [&str; 2] = ["macro_rules", "include"];
@@ -80,9 +81,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn function(&mut self, signature: &Signature, body: &Block) {
-        let name = &signature.ident;
-
-        self.breaches(name, &meter::breaches(body));
+        self.breaches(&signature.ident, &meter::breaches(signature, body));
     }
 
     /// The value of a constant, whose closures are functions.
@@ -98,7 +97,7 @@ impl Checker<'_> {
 
     /// The parameters of a function. Those of an `impl` of a trait are imposed.
     pub(super) fn parameters(&mut self, signature: &Signature) {
-        let count = signature.inputs.iter().filter(|input| matches!(input, FnArg::Typed(_))).count();
+        let count = signature::parameters(signature);
 
         if count > MAX_PARAMETERS && !self.trait_impl {
             let name = &signature.ident;

@@ -98,7 +98,8 @@ async fn show(State(members): State<MemberService>, Path(id): Path<i64>) -> Resu
 
 async fn update(
     State(members): State<MemberService>,
-    (Path(id), precondition): (Path<i64>, Precondition),
+    Path(id): Path<i64>,
+    precondition: Precondition,
     Json(params): Json<MemberParams>,
 ) -> Result<Resource<MemberResponse>> {
     let member = members.rename(id, params.name, precondition.on(MemberResponse::from)).await?;
