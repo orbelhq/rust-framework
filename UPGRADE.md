@@ -3,9 +3,13 @@
 Each version that requires a change in your code has a section here, newest first. The complete list of what changed is
 in [CHANGELOG.md](CHANGELOG.md).
 
-Before 1.0, any version may need a change. The three crates move together: write the new version after the `=` of
+The three crates move together: write the new version after the `=` of
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
+
+## From 0.1.0-alpha.10 to 1.0.0
+
+Nothing to change in the code.
 
 ## From 0.1.0-alpha.9 to 0.1.0-alpha.10
 

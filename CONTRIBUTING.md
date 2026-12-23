@@ -10,19 +10,19 @@ You need no access to the organization: work on your own fork.
 # 1. Fork orbelhq/rust-framework on GitHub, then:
 git clone https://github.com/<you>/rust-framework.git && cd rust-framework
 git remote add upstream https://github.com/orbelhq/rust-framework.git
-git switch -c fix/route-slug upstream/0.x   # one branch per change, from the default branch
+git switch -c fix/route-slug upstream/1.x   # one branch per change, from the default branch
 
 # 2. Install the git hooks once, work, then check
 cargo xtask hooks
 cargo xtask check
 
-# 3. One commit, then open the pull request against 0.x
+# 3. One commit, then open the pull request against 1.x
 git commit -m "fix(router): accept dashes in slug parameters"
 git push -u origin fix/route-slug
 ```
 
-Keep your branch up to date with `git fetch upstream && git rebase upstream/0.x`, then
-`git push --force-with-lease`. Never merge `0.x` into your branch.
+Keep your branch up to date with `git fetch upstream && git rebase upstream/1.x`, then
+`git push --force-with-lease`. Never merge `1.x` into your branch.
 
 ## Before you code
 

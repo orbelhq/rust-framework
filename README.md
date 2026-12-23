@@ -29,8 +29,6 @@ idioms of each language.
 In Rust, it stands on [Axum](https://github.com/tokio-rs/axum) and [tower](https://github.com/tower-rs/tower): a handler
 is one of Axum, a middleware is a layer of tower.
 
-> **Warning:** Version 0.x is an alpha: its API may still change. It is not ready for production.
-
 ## Getting Started
 
 You need Git and [rustup](https://rustup.rs), which installs the right version of Rust by itself:
@@ -42,8 +40,7 @@ cp .env.example .env
 cargo run
 ```
 
-Your API answers on http://localhost:8000. To add the crate to a project of yours, name the pre-release, since Cargo
-never picks one by itself: `cargo add orbel@0.1.0-alpha.10`.
+Your API answers on http://localhost:8000. To add the crate to a project of yours: `cargo add orbel`.
 
 ## A Quick Example
 
@@ -140,7 +137,7 @@ The guide on [orbelhq.com](https://orbelhq.com) covers PHP and Go today. For Rus
 
 - the [README of the skeleton](https://github.com/orbelhq/rust#readme) is the guide: the forms of a domain,
   the versions of a resource, the retries, the databases, the features and the log;
-- its [skills](https://github.com/orbelhq/rust/tree/0.x/.ai/skills) explain each task, step by step, for you and your
+- its [skills](https://github.com/orbelhq/rust/tree/1.x/.ai/skills) explain each task, step by step, for you and your
   coding agent;
 - `cargo doc --open -p orbel` shows the documentation of every public item.
 
@@ -150,9 +147,9 @@ Rust 1.97 or later.
 
 ## Versions and Support
 
-Orbel follows [Semantic Versioning](https://semver.org); before 1.0, a minor version may break the API. The default
-branch is `0.x`. [UPGRADE.md](UPGRADE.md) says what to change for each version, and [RELEASES.md](RELEASES.md) how one is
-released.
+Orbel follows [Semantic Versioning](https://semver.org): no version 1.x breaks the API of an earlier one. The default
+branch `1.x` holds the current version and `main` the next major one. The support policy is in
+[RELEASES.md](RELEASES.md), and the upgrade notes are in [UPGRADE.md](UPGRADE.md).
 
 ## Contributing
 

@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-23
+
+The first stable version: no version 1.x breaks its public API. [RELEASES.md](RELEASES.md) says what the API holds and how
+long a version gets fixes. The code is the one of 0.1.0-alpha.10.
+
 ## [0.1.0-alpha.10] - 2026-12-23
 
 ### Changed
