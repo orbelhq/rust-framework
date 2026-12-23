@@ -210,6 +210,19 @@ async fn keeps_the_promises_in_sqlite() -> Test {
     keep_the_promises(&database(&url, "INTEGER PRIMARY KEY AUTOINCREMENT").await?).await
 }
 
+#[tokio::test]
+async fn writes_in_a_task_that_may_change_threads() -> Test {
+    let lots = Table::<Lot>::new(&database("sqlite::memory:", "INTEGER PRIMARY KEY AUTOINCREMENT").await?);
+    let id = lots.create(Lot { id: 0, stock: 1 }).await?.id;
+    let writes = async move {
+        let refused = lots.change(id, empty_and_refuse).await;
+        lots.delete(id, Check::default()).await.map(|()| refused)
+    };
+
+    assert!(matches!(tokio::spawn(writes).await??, Err(Changed::Refused(_))));
+    Ok(())
+}
+
 /// `TEST_DATABASES` names each server, as in `databases.rs`. Without it, this test checks nothing.
 #[tokio::test]
 async fn keeps_the_promises_in_a_server() -> Test {

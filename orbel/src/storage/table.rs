@@ -3,7 +3,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use super::check::Check;
-use super::records::{Result, missing, records};
+use super::records::{Change, Result, missing, records};
 use super::selection::Selection;
 use super::{Model, Storage};
 use crate::domain::Changed;
@@ -175,11 +175,9 @@ impl<T: Model> Table<T> {
         id: impl Into<T::Id> + Send,
         rule: impl FnOnce(&mut T) -> std::result::Result<(), E> + Send,
     ) -> std::result::Result<T, Changed<E>> {
-        let mut refusal = None;
-        let accept = Box::new(|stored: &mut T| rule(stored).map_err(|error| refusal = Some(error)).is_ok());
-        let changed = records(&self.storage).change(id.into(), accept).await;
+        let id = id.into();
 
-        refusal.map_or_else(|| Ok(changed?), |refusal| Err(Changed::Refused(refusal)))
+        ruled(rule, async |accept| records(&self.storage).change(id, accept).await).await
     }
 
     /// Deletes the row of the id, when it passes the check: `Check::default()` accepts every row.
@@ -188,12 +186,24 @@ impl<T: Model> Table<T> {
     ///
     /// The refusal of the check, [`NotFound`](crate::StoreError::NotFound), or when the table cannot be written.
     pub async fn delete(&self, id: impl Into<T::Id> + Send, check: Check<T>) -> Result<()> {
-        let mut refusal = None;
-        let accept = Box::new(|stored: &mut T| check.pass(stored).map_err(|error| refusal = Some(error)).is_ok());
-        let deleted = records(&self.storage).delete(id.into(), accept).await;
+        let id = id.into();
+        let rule = |stored: &mut T| check.pass(stored);
 
-        refusal.map_or(deleted, Err)
+        Ok(ruled(rule, async |accept| records(&self.storage).delete(id, accept).await).await?)
     }
+}
+
+/// Writes a row that the rule accepts. The databases only learn whether it does, as they know no error of a domain: the
+/// refusal waits here until they have answered.
+async fn ruled<T, A, E: Send>(
+    rule: impl FnOnce(&mut T) -> std::result::Result<(), E> + Send,
+    write: impl AsyncFnOnce(Change<'_, T>) -> Result<A>,
+) -> std::result::Result<A, Changed<E>> {
+    let mut refusal = None;
+    let accept = Box::new(|stored: &mut T| rule(stored).map_err(|error| refusal = Some(error)).is_ok());
+    let written = write(accept).await;
+
+    refusal.map_or_else(|| Ok(written?), |refusal| Err(Changed::Refused(refusal)))
 }
 
 impl<T: Model> fmt::Debug for Table<T> {

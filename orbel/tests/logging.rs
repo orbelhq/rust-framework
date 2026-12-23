@@ -5,7 +5,7 @@ use std::fmt;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use orbel::testing::Client;
+use orbel::testing::{Answer, Client};
 use orbel::{App, Config, NoContent, Problem, Resource, Result, Routes, State, get};
 use tracing::Level;
 use tracing_subscriber::fmt::MakeWriter;
@@ -82,20 +82,29 @@ async fn log_as(
     parents: &[&str],
     path: &str,
 ) -> std::result::Result<String, Box<dyn Error + Send + Sync>> {
-    let log = Log::default();
-    let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(Level::TRACE);
-    let _guard = tracing::subscriber::set_default(subscriber.with_writer(log.clone()).finish());
-    let router = Routes::new([get("/user", show), get("/fail", fail)]).with_state("Ada");
-    let client = Client::of(App::new(config).routes(|_| router).build()?);
-    let mut request = http::Request::get(path).header("x-request-id", "req-1").body(bytes::Bytes::new())?;
+    let mut request = http::Request::get(path).body(bytes::Bytes::new())?;
 
     for parent in parents {
         request.headers_mut().append("traceparent", parent.parse()?);
     }
 
-    client.send(request).await?;
+    Ok(sent(config, request).await?.0)
+}
 
-    Ok(log.text())
+/// What an API with these settings writes to its log for the request, whose id is `req-1`, and its answer.
+async fn sent(
+    config: Config,
+    mut request: http::Request<bytes::Bytes>,
+) -> std::result::Result<(String, Answer), Box<dyn Error + Send + Sync>> {
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(Level::TRACE);
+    let _guard = tracing::subscriber::set_default(subscriber.with_writer(log.clone()).finish());
+    let router = Routes::new([get("/user", show), get("/fail", fail).summary("Fail").mcp()]).with_state("Ada");
+    let client = Client::of(App::new(config).routes(|_| router).build()?);
+    request.headers_mut().insert("x-request-id", http::HeaderValue::from_static("req-1"));
+    let answer = client.send(request).await?;
+
+    Ok((log.text(), answer))
 }
 
 #[tokio::test]
@@ -125,7 +134,27 @@ async fn logs_the_cause_of_an_internal_error() -> Test {
     let log = log_of("/fail").await?;
 
     assert!(log.contains("ERROR request{id=\"req-1\""), "{log}");
-    assert!(log.contains(r#"Internal Server Error status=500 cause="price not read: disk\nfull""#), "{log}");
+    let line = r#"Internal Server Error status=500 cause="price not read: disk\nfull""#;
+    assert_eq!(log.matches(line).count(), 1, "{log}");
+    Ok(())
+}
+
+/// The agent reads the body alone, in a `200`: the error is logged before it is lost.
+#[tokio::test]
+async fn logs_the_cause_of_an_error_that_an_agent_meets() -> Test {
+    let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_fail","_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#;
+    let request = http::Request::post("/mcp")
+        .header("content-type", "application/json")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", "get_fail")
+        .body(bytes::Bytes::from_static(call.as_bytes()))?;
+    let (log, answer) = sent(Config { debug: true, ..Config::default() }, request).await?;
+    let result = answer.at("/result")?.to_string();
+
+    assert_eq!(log.matches(r#"cause="price not read: disk\nfull""#).count(), 1, "{log}");
+    assert!(result.contains("price not read") && result.contains("urn:orbel:request:req-1"), "{result}");
     Ok(())
 }
 

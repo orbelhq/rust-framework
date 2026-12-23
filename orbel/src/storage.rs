@@ -32,10 +32,10 @@ use current::Current;
 use row::FromAnyRow;
 
 pub use check::Check;
+#[cfg(feature = "sqlite")]
+pub(crate) use engine::Engine;
 pub(crate) use engine::on_engine;
 pub use error::StorageError;
-#[cfg(feature = "sqlite")]
-pub(crate) use error::is_busy;
 pub use fake::Fake;
 pub use id::Id;
 pub use seeder::Seed;

@@ -19,9 +19,15 @@ use crate::openapi::Operation;
 /// It is a value, that the list of a domain holds: see [`Routes`](crate::Routes).
 #[derive(Clone)]
 pub struct Route<S = ()> {
+    pub(super) service: MethodRouter<S>,
+    pub(super) contract: Contract,
+}
+
+/// What a route declares, whatever the state of its handler.
+#[derive(Clone)]
+pub(super) struct Contract {
     method: Method,
     path: Template,
-    pub(super) service: MethodRouter<S>,
     describe: fn(&mut Operation<'_>),
     /// The middlewares, the first one outermost.
     pub(super) layers: Vec<Wrap>,
@@ -37,7 +43,7 @@ pub struct Route<S = ()> {
     pub(super) version: VersionCheck,
     pub(super) write: Write,
     /// The media type of the body that it reads.
-    pub(super) body: Option<HeaderValue>,
+    body: Option<HeaderValue>,
     /// How long a client uses its answer without asking again.
     pub(super) max_age: Option<Duration>,
 }
@@ -53,10 +59,9 @@ pub(super) struct Write {
 
 impl<S: Clone + Send + Sync + 'static> Route<S> {
     pub(super) fn new<D, H: DescribeHandler<D>>(method: Method, path: &str, service: MethodRouter<S>) -> Self {
-        Self {
+        let contract = Contract {
             method,
             path: Template::new(path),
-            service,
             describe: H::describe,
             layers: Vec::new(),
             summary: None,
@@ -67,13 +72,16 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
             write: Write::default(),
             body: None,
             max_age: None,
-        }
+        };
+
+        Self { service, contract }
     }
 
     /// Says what the route does, for the `OpenAPI` document and the AI agents: `summary("List the users")`.
     #[must_use]
-    pub fn summary(self, summary: &str) -> Self {
-        Self { summary: Some(summary.to_owned()), ..self }
+    pub fn summary(mut self, summary: &str) -> Self {
+        self.contract.summary = Some(summary.to_owned());
+        self
     }
 
     /// Makes the route a tool of `POST /mcp`, for AI agents, which read its [`summary`](Self::summary): expose only
@@ -83,8 +91,9 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     /// the `Authorization` of the agent. Those of the application have run around the message.
     #[cfg(feature = "mcp")]
     #[must_use]
-    pub fn mcp(self) -> Self {
-        Self { is_tool: true, ..self }
+    pub const fn mcp(mut self) -> Self {
+        self.contract.is_tool = true;
+        self
     }
 
     /// Answers only a client that has a session, with `Authorization: Bearer <token>` or, with `SESSION_COOKIE=true`,
@@ -93,15 +102,17 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     /// The handler reads the [`Session`](crate::Session). A request of the cookie that changes something sends the CSRF
     /// token of the session in `X-CSRF-Token`, `403` otherwise. An agent sees the tool only when it has a session.
     #[must_use]
-    pub fn require_session(self) -> Self {
-        Self { is_private: true, ..self }
+    pub const fn require_session(mut self) -> Self {
+        self.contract.is_private = true;
+        self
     }
 
     /// Answers `428` to a request without `If-Match`, so that no client changes a version that it has not read. The
     /// handler takes a [`Precondition`](crate::Precondition), or the API does not start.
     #[must_use]
-    pub fn require_precondition(self) -> Self {
-        Self { version: VersionCheck { is_required: true, ..self.version }, ..self }
+    pub const fn require_precondition(mut self) -> Self {
+        self.contract.version.is_required = true;
+        self
     }
 
     /// Runs a `POST` or a `PATCH` once, however many times its client sends it with the same `Idempotency-Key`: the
@@ -136,8 +147,9 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     /// after its process was killed, to the second, one at least. A handler that lasts longer keeps its key to its end.
     /// Call it without `idempotent`, which sets the minute again when it comes after.
     #[must_use]
-    pub fn idempotency_lease(self, lease: Duration) -> Self {
-        Self { write: Write { idempotency: Some(Lease::new(lease)), ..self.write }, ..self }
+    pub fn idempotency_lease(mut self, lease: Duration) -> Self {
+        self.contract.write.idempotency = Some(Lease::new(lease));
+        self
     }
 
     /// Lets a client, and the caches between, use the `200` of a `GET` for this time without asking again:
@@ -145,14 +157,15 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     ///
     /// Without it, a client keeps the answer but asks each time whether its `ETag` is still the same.
     #[must_use]
-    pub fn cache(self, max_age: Duration) -> Self {
-        Self { max_age: Some(max_age), ..self }
+    pub const fn cache(mut self, max_age: Duration) -> Self {
+        self.contract.max_age = Some(max_age);
+        self
     }
 
     /// Runs a middleware around the route, inside those of its groups. The first one declared is the outermost.
     #[must_use]
     pub fn layer(mut self, layer: impl Middleware) -> Self {
-        self.layers.push(wrap(layer));
+        self.contract.layers.push(wrap(layer));
         self
     }
 
@@ -164,103 +177,92 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     }
 
     /// The route inside the guards of its list.
-    pub(super) fn guarded(self, layers: &[Wrap], is_private: bool) -> Self {
-        let layers = layers.iter().chain(&self.layers).cloned().collect();
-
-        Self { layers, is_private: is_private || self.is_private, ..self }
+    pub(super) fn guarded(mut self, layers: &[Wrap], is_private: bool) -> Self {
+        self.contract.layers = layers.iter().chain(&self.contract.layers).cloned().collect();
+        self.contract.is_private |= is_private;
+        self
     }
 
     /// Runs a middleware around the route, outside all the others.
     pub(crate) fn inside(mut self, layer: impl Middleware) -> Self {
-        self.layers.insert(0, wrap(layer));
+        self.contract.layers.insert(0, wrap(layer));
         self
     }
 
-    pub(crate) fn under(self, prefix: &str) -> Self {
-        Self { path: self.path.under(prefix), ..self }
+    pub(crate) fn under(mut self, prefix: &str) -> Self {
+        self.contract.path = self.contract.path.under(prefix);
+        self
     }
 
     pub(super) fn with_state<T>(self, state: S) -> Route<T> {
-        Route {
-            method: self.method,
-            path: self.path,
-            service: self.service.with_state(state),
-            describe: self.describe,
-            layers: self.layers,
-            summary: self.summary,
-            handler: self.handler,
-            is_tool: self.is_tool,
-            is_private: self.is_private,
-            version: self.version,
-            write: self.write,
-            body: self.body,
-            max_age: self.max_age,
-        }
+        Route { service: self.service.with_state(state), contract: self.contract }
     }
 }
 
 impl<S> Route<S> {
     pub(crate) const fn method(&self) -> &Method {
-        &self.method
+        &self.contract.method
     }
 
     pub(crate) const fn path(&self) -> &Template {
-        &self.path
+        &self.contract.path
     }
 
     pub(crate) const fn handler(&self) -> &'static str {
-        self.handler
+        self.contract.handler
     }
 
     pub(crate) fn summary_text(&self) -> Option<&str> {
-        self.summary.as_deref()
+        self.contract.summary.as_deref()
     }
 
     pub(crate) const fn is_tool(&self) -> bool {
-        self.is_tool
+        self.contract.is_tool
     }
 
     #[cfg(feature = "mcp")]
     pub(crate) const fn is_private(&self) -> bool {
-        self.is_private
+        self.contract.is_private
     }
 
     pub(crate) const fn is_idempotent(&self) -> bool {
-        self.write.idempotency.is_some()
+        self.contract.write.idempotency.is_some()
     }
 
     /// The route, whose handler reads a body of this type.
-    pub(crate) fn taking(self, body: Option<HeaderValue>) -> Self {
-        Self { body, ..self }
+    pub(crate) fn taking(mut self, body: Option<HeaderValue>) -> Self {
+        self.contract.body = body;
+        self
     }
 
     /// The media type of the body, for a `PATCH`.
     pub(super) fn patch_type(&self) -> Option<HeaderValue> {
-        self.body.clone().filter(|_| self.method == Method::PATCH)
+        self.contract.body.clone().filter(|_| self.contract.method == Method::PATCH)
     }
 
     /// The route, which gives its answers the `ETag` of the resource that they show.
-    pub(crate) fn showing_resource(self) -> Self {
-        Self { write: Write { shows_resource: true, ..self.write }, ..self }
+    pub(crate) const fn showing_resource(mut self) -> Self {
+        self.contract.write.shows_resource = true;
+        self
     }
 
     /// The name of the operation and of its tool, which no other route has: `get_v1_users_id` for
     /// `GET /v1/users/{id}`.
     pub(crate) fn name(&self) -> String {
-        let spelled = format!("{}{}", self.method, self.path).to_ascii_lowercase();
+        let spelled = format!("{}{}", self.contract.method, self.contract.path).to_ascii_lowercase();
         let words = spelled.split(|letter: char| !letter.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
 
         words.collect::<Vec<_>>().join("_")
     }
 
     pub(crate) fn describe(&self, operation: &mut Operation<'_>) {
-        (self.describe)(operation);
+        (self.contract.describe)(operation);
 
-        if self.is_private {
+        if self.contract.is_private {
             operation.secured();
         }
 
-        if self.version.is_required {
+        if self.contract.version.is_required {
             operation.requires_version();
         }
 
@@ -273,7 +275,7 @@ impl<S> Route<S> {
 /// `GET /v1/users/{id}`.
 impl<S> fmt::Display for Route<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{} {}", self.method, self.path)
+        write!(formatter, "{} {}", self.contract.method, self.contract.path)
     }
 }
 

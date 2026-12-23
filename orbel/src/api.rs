@@ -2,8 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::middleware::{from_fn, map_request, map_response};
-use axum::response::Response;
+use axum::middleware::{from_fn, map_request};
 use http::Method;
 use serde_json::Value;
 use tower::ServiceBuilder;
@@ -24,7 +23,7 @@ use crate::mcp::Toolbox;
 use crate::middleware::{Hosts, own_hosts_only};
 use crate::openapi::{Document, body_type, document, input, shows_resource};
 use crate::outgoing::{ApiService, finished, panicked};
-use crate::problem::{explained, with_shown_cause};
+use crate::problem::explained;
 use crate::router::{Paths, Route, RouteError, into_axum, refuse_method};
 use crate::session::SessionGuard;
 use crate::storage::{Seeds, Storage, seed};
@@ -143,9 +142,9 @@ impl App {
         let Document { openapi, inputs, kinds } = document(&self.config, &self.routes)?;
         self.routes = self.routes.into_iter().map(|route| completed(&openapi, route)).collect();
         let endpoints = self.routes.iter().map(|route| Endpoint::new(route, input(&openapi, route))).collect();
-        let answered = self.careful(into_axum(&self.routes, &kinds));
+        let answered = careful(into_axum(&self.routes, &kinds));
         #[cfg(feature = "mcp")]
-        let (answered, paths) = Toolbox::new(&openapi, &self.routes, paths)?.beside(answered);
+        let (answered, paths) = Toolbox::new(&openapi, &self.routes, paths)?.beside(answered, self.config.debug);
         let (readiness, openapi) = (self.readiness(), Arc::new(openapi));
         let served = self.served(self.around(answered, Arc::new(inputs)), paths, &openapi);
 
@@ -170,13 +169,6 @@ impl App {
         Keys::new(&self.storage, self.config.idempotency_lifetime)
     }
 
-    /// The routes, whose panics are answered, and whose errors show their cause in debug.
-    fn careful(&self, routes: axum::Router) -> axum::Router {
-        let caught = routes.layer(CatchPanicLayer::custom(panicked));
-
-        if self.config.debug { caught.layer(map_response(show_cause)) } else { caught }
-    }
-
     /// The routes behind the middlewares of the API, and those that every API has.
     fn around(&self, routes: axum::Router, inputs: Arc<Contracts>) -> axum::Router {
         let layered = self.layers.iter().rev().fold(routes, |routes, layer| layer(routes));
@@ -189,17 +181,17 @@ impl App {
             .layer(Extension(self.keys()))
             .layer(Extension(inputs));
 
-        self.careful(known)
+        careful(known)
     }
 
     /// The routes, with those that answer before the middlewares and the check of the host: a load balancer calls the
     /// API by its address.
     fn served(&self, routes: axum::Router, paths: Paths, openapi: &Arc<Value>) -> axum::Router {
-        let (trusted, debug) = (self.config.trusted_proxies.clone(), self.config.debug);
+        let trusted = self.config.trusted_proxies.clone();
         let versions = ServiceBuilder::new()
             .map_request(move |request| identified(request, &trusted))
             .map_request(move |request| versioned(request, &paths))
-            .map_response(move |response| explained(response, debug))
+            .map_response(explained)
             .service(routes);
 
         axum::Router::new()
@@ -210,6 +202,11 @@ impl App {
     }
 }
 
+/// The routes, whose panics are answered.
+fn careful(routes: axum::Router) -> axum::Router {
+    routes.layer(CatchPanicLayer::custom(panicked))
+}
+
 /// The route, that knows the type of its body, and whose write answers the `ETag` that a `GET` gives when both show the
 /// same resource.
 fn completed(openapi: &Value, route: Route) -> Route {
@@ -217,10 +214,6 @@ fn completed(openapi: &Value, route: Route) -> Route {
     let route = route.taking(body);
 
     if shows_resource(openapi, &route) { route.showing_resource() } else { route }
-}
-
-async fn show_cause(response: Response) -> Response {
-    with_shown_cause(response)
 }
 
 impl fmt::Debug for Api {

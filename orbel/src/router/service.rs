@@ -86,21 +86,22 @@ impl Route {
     /// The handler behind what the route declares, then behind its session and its middlewares.
     pub(super) fn service(&self) -> MethodRouter {
         let declared = self.declared(self.service.clone());
-        let declared = match self.max_age {
+        let declared = match self.contract.max_age {
             Some(max_age) => declared.route_layer(from_fn_with_state(max_age, kept)),
             None => declared,
         };
-        let guarded = if self.is_private { declared.route_layer(from_fn(session::require)) } else { declared };
+        let guarded = if self.contract.is_private { declared.route_layer(from_fn(session::require)) } else { declared };
 
-        self.layers.iter().rev().fold(guarded, |service, layer| layer(service))
+        self.contract.layers.iter().rev().fold(guarded, |service, layer| layer(service))
     }
 
     /// The handler, which runs once for each `Idempotency-Key` when the route says so, unless its `If-Match` refuses
     /// the request first.
     fn declared(&self, service: MethodRouter) -> MethodRouter {
-        let compared = if self.version.is_made { service.route_layer(from_fn(compared)) } else { service };
-        let tagged = if self.write.shows_resource { compared.route_layer(from_fn(tagged_write)) } else { compared };
-        let once = match self.write.idempotency {
+        let compared = if self.contract.version.is_made { service.route_layer(from_fn(compared)) } else { service };
+        let tagged =
+            if self.contract.write.shows_resource { compared.route_layer(from_fn(tagged_write)) } else { compared };
+        let once = match self.contract.write.idempotency {
             Some(lease) => tagged.route_layer(from_fn_with_state(lease, idempotency::once)),
             None => tagged,
         };
@@ -109,7 +110,7 @@ impl Route {
             return once;
         }
 
-        once.route_layer(from_fn_with_state(self.version, check_version))
+        once.route_layer(from_fn_with_state(self.contract.version, check_version))
     }
 }
 

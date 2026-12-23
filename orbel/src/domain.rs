@@ -1,10 +1,6 @@
 use std::borrow::Cow;
 use std::io;
 
-use http::StatusCode;
-use serde_json::json;
-
-use crate::problem::Problem;
 use crate::storage::StorageError;
 
 /// Why a use case fails, without a word of HTTP: a model, a service and a [`Table`](crate::Table) return it.
@@ -73,8 +69,8 @@ impl StoreError {
 /// Why a [`Table::change`](crate::Table::change) stored nothing: the rule refused with an error of its own, or the
 /// table did.
 ///
-/// `?` turns it into the [`StoreError`] of a flat domain, whose rules refuse with it too, and into a [`Problem`] when
-/// the error of the rule has one.
+/// `?` turns it into the [`StoreError`] of a flat domain, whose rules refuse with it too, and into a
+/// [`Problem`](crate::Problem) when the error of the rule has one.
 #[derive(Debug, thiserror::Error)]
 pub enum Changed<E> {
     /// The rule refused, with this error.
@@ -93,61 +89,8 @@ impl From<Changed<Self>> for StoreError {
     }
 }
 
-impl<E: Into<Self>> From<Changed<E>> for Problem {
-    fn from(error: Changed<E>) -> Self {
-        match error {
-            Changed::Refused(error) => error.into(),
-            Changed::Store(error) => error.into(),
-        }
-    }
-}
-
 impl From<sqlx::Error> for StoreError {
     fn from(error: sqlx::Error) -> Self {
         StorageError::from(error).into()
-    }
-}
-
-impl From<StoreError> for Problem {
-    fn from(error: StoreError) -> Self {
-        match error {
-            StoreError::File(error) => error.into(),
-            StoreError::Storage(error) => error.into(),
-            refusal => refused(&refusal),
-        }
-    }
-}
-
-/// The answer to what the client can correct, in the sentence of the error.
-fn refused(refusal: &StoreError) -> Problem {
-    let status = match refusal {
-        StoreError::Taken(field) => return invalid(field, &refusal.to_string()),
-        StoreError::NotFound { .. } => StatusCode::NOT_FOUND,
-        StoreError::Outdated(_) => StatusCode::PRECONDITION_FAILED,
-        _ => StatusCode::CONFLICT,
-    };
-
-    Problem::new(status, refusal.to_string())
-}
-
-/// The same answer as a field that breaks a rule of its input.
-fn invalid(field: &str, sentence: &str) -> Problem {
-    Problem::invalid(json!({ field: [sentence] }))
-}
-
-#[cfg(test)]
-mod tests {
-    use http::StatusCode;
-
-    use super::{Changed, StoreError};
-    use crate::problem::Problem;
-
-    #[test]
-    fn answers_a_change_as_the_error_that_it_holds() {
-        let missing = StoreError::NotFound { resource: String::from("user"), id: String::from("1") };
-        let refused = Changed::Refused(StoreError::refused("The user is already deactivated."));
-
-        assert_eq!(Problem::from(refused).status(), StatusCode::CONFLICT);
-        assert_eq!(Problem::from(Changed::<StoreError>::Store(missing)).status(), StatusCode::NOT_FOUND);
     }
 }
