@@ -1,7 +1,8 @@
-use syn::{Attribute, Expr, Lit, Meta};
+use syn::punctuated::Punctuated;
+use syn::{Attribute, Expr, Lit, Meta, Path, Token};
 
 use crate::condition;
-use crate::syntax::{attribute_words, last_name};
+use crate::syntax::{attribute_words, last_name, names};
 
 /// Attributes that quiet a lint, skip a test, the format or the coverage, or move a module out of sight.
 const SUPPRESSIONS: [&str; 7] = ["allow", "expect", "warn", "ignore", "path", "skip", "coverage"];
@@ -16,6 +17,14 @@ pub(super) fn refusals(attribute: &Attribute) -> Vec<String> {
         .then(|| String::from("an example marked `ignore` is refused: it is a test that never runs"));
 
     [quiet, hidden, skipped].into_iter().flatten().collect()
+}
+
+/// The paths of the traits that an attribute derives: `sqlx::FromRow`.
+pub(super) fn derived(meta: &Meta) -> Vec<Vec<String>> {
+    let Meta::List(list) = meta else { return Vec::new() };
+    let paths = list.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated).unwrap_or_default();
+
+    paths.iter().filter(|path| list.path.is_ident("derive") && path.segments.len() > 1).map(names).collect()
 }
 
 /// Tells whether a line of documentation starts an example that is not built.

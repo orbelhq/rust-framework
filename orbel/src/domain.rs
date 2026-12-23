@@ -45,7 +45,7 @@ pub enum DomainError {
         /// The name of the table.
         table: &'static str,
         /// The id that was asked.
-        id: i64,
+        id: String,
     },
     /// Another row has this value, which a `UNIQUE` constraint keeps for one: `422`, under the name of the field.
     #[error("The {0} field is already taken.")]

@@ -2,6 +2,7 @@
 
 use std::env::{args_os, current_exe};
 use std::error::Error;
+use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -26,12 +27,15 @@ fn api(config: Config) -> App {
     App::new(config).version(1, |_| Routes::new([get("/users", nothing)]))
 }
 
-/// Starts the server, and asks it everything that it answers.
+/// Starts the server from a folder of the project, and asks it everything that it answers.
 async fn agent() -> Test {
     // Out of a repository: the tool `check` has nothing to run.
     let folder = tempfile::tempdir()?;
+    let inside = folder.path().join("src");
+    fs::create_dir(&inside)?;
+    fs::write(folder.path().join(".env"), "APP_NAME=Shop")?;
     let mut command = Command::new(current_exe()?);
-    command.arg("mcp").current_dir(folder.path());
+    command.arg("mcp").current_dir(inside).env("CARGO_MANIFEST_DIR", folder.path());
     let server = ().serve(TokioChildProcess::new(command)?).await?;
     lists(server.peer()).await?;
     answers(server.peer(), folder.path()).await?;
@@ -51,7 +55,8 @@ async fn lists(server: &Peer<RoleClient>) -> Test {
 /// A tool answers what its command prints.
 async fn answers(server: &Peer<RoleClient>, folder: &Path) -> Test {
     for name in COMMANDS {
-        let printed = Console::new(api).call(folder, Config::default(), &[name, "--json"]).await;
+        let config = Config::load(&folder.join(".env"))?;
+        let printed = Console::new(api).call(folder, config, &[name, "--json"]).await;
         let answer = server.call_tool(CallToolRequestParams::new(name)).await?;
         let text = answer.content.first().and_then(ContentBlock::as_text).ok_or("no text")?;
 

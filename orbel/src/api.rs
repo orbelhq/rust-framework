@@ -1,14 +1,33 @@
 use std::fmt;
 use std::sync::Arc;
 
+use axum::Extension;
+use axum::middleware::{from_fn, map_request, map_response};
+use axum::response::Response;
 use http::Method;
 use serde_json::Value;
+use tower::ServiceBuilder;
+use tower_http::catch_panic::CatchPanicLayer;
 
+use crate::app::App;
+use crate::cache::Cache;
+use crate::client::identified;
 use crate::config::Config;
+use crate::docs::documentation;
 use crate::domain::DomainError;
-use crate::outgoing::ApiService;
-use crate::router::Route;
+use crate::extract::limited;
+use crate::health::probes;
+use crate::idempotency::Keys;
+use crate::input::Contracts;
+use crate::mcp::{Toolbox, input};
+use crate::middleware::{Hosts, own_hosts_only};
+use crate::openapi::{Document, document, shows_resource};
+use crate::outgoing::{ApiService, finished, panicked};
+use crate::problem::with_shown_cause;
+use crate::router::{Paths, Route, RouteError, into_axum, refuse_method};
+use crate::session::SessionGuard;
 use crate::storage::{Seeds, Storage, seed};
+use crate::version::versioned;
 
 /// A route that an [`Api`] answers, for a list of them such as that of `orbel routes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +67,8 @@ pub struct Api {
     pub(crate) openapi: Arc<Value>,
     pub(crate) endpoints: Arc<[Endpoint]>,
     pub(crate) storage: Storage,
+    /// The keys of the idempotent routes, when there is one.
+    keys: Option<Keys>,
     pub(crate) seeds: Arc<Seeds>,
 }
 
@@ -85,12 +106,109 @@ impl Api {
         seed(&self.storage, &self.seeds).await
     }
 
+    /// Deletes what has expired and that nothing reads again: the entries of the cache, then the answers of the
+    /// [`idempotent`](Route::idempotent) routes. [`run`](Self::run) does it every hour, and `orbel cache prune`
+    /// for an API that never stays up that long.
+    ///
+    /// # Errors
+    ///
+    /// When a file cannot be removed, or the database does not answer.
+    pub async fn prune(&self) -> Result<(), DomainError> {
+        let pruned = Cache::new(&self.config.cache_path).prune().await;
+
+        if let Some(keys) = &self.keys {
+            keys.delete_expired().await?;
+        }
+
+        Ok(pruned?)
+    }
+
     /// The API as a service of tower, for a server of your own. The server gives the address of the connection as
     /// [`ConnectInfo<SocketAddr>`](axum::extract::ConnectInfo). [`run`](Self::run) does both.
     #[must_use]
     pub fn into_service(self) -> ApiService {
         self.service
     }
+}
+
+impl App {
+    /// Checks the routes, and makes the API ready to answer.
+    ///
+    /// # Errors
+    ///
+    /// The first route that can never answer as it is written, or the first version whose deprecation makes no sense.
+    pub fn build(mut self) -> Result<Api, RouteError> {
+        let mut paths = Paths::new(&self.routes)?;
+        self.routes.iter().try_for_each(Route::check)?;
+        self.routes = self.deprecations.announce(self.routes)?;
+        let Document { openapi, inputs, kinds } = document(&self.config, &self.routes)?;
+        self.routes = self.routes.into_iter().map(|route| tagged(&openapi, route)).collect();
+        let openapi = Arc::new(openapi);
+        let endpoints = self.routes.iter().map(|route| Endpoint::new(route, input(&openapi, route))).collect();
+        let tools = Toolbox::new(&openapi, &self.routes, &mut paths)?;
+        let answered = tools.beside(self.careful(into_axum(&self.routes, &kinds)));
+        let service = finished(self.served(self.around(answered, Arc::new(inputs)), paths, &openapi));
+
+        Ok(Api {
+            service,
+            keys: self.routes.iter().any(Route::is_idempotent).then(|| self.keys()),
+            config: Arc::new(self.config),
+            openapi,
+            endpoints,
+            storage: self.storage,
+            seeds: self.seeds.into(),
+        })
+    }
+
+    fn keys(&self) -> Keys {
+        Keys::new(&self.storage, self.config.idempotency_lifetime)
+    }
+
+    /// The routes, whose panics are answered, and whose errors show their cause in debug.
+    fn careful(&self, routes: axum::Router) -> axum::Router {
+        let caught = routes.layer(CatchPanicLayer::custom(panicked));
+
+        if self.config.debug { caught.layer(map_response(show_cause)) } else { caught }
+    }
+
+    /// The routes behind the middlewares of the API, and those that every API has.
+    fn around(&self, routes: axum::Router, inputs: Arc<Contracts>) -> axum::Router {
+        let layered = self.layers.iter().rev().fold(routes, |routes, layer| layer(routes));
+        let known = layered
+            .layer(from_fn(own_hosts_only))
+            .layer(Extension(Hosts::new(&self.config)))
+            .layer(map_request(limited))
+            .layer(Extension(SessionGuard::new(self.sessions(), self.config.session_cookie)))
+            .layer(Extension(self.keys()))
+            .layer(Extension(inputs));
+
+        self.careful(known)
+    }
+
+    /// The routes, with those that answer before the middlewares and the check of the host: a load balancer calls the
+    /// API by its address.
+    fn served(&self, routes: axum::Router, paths: Paths, openapi: &Arc<Value>) -> axum::Router {
+        let trusted = self.config.trusted_proxies.clone();
+        let versions = ServiceBuilder::new()
+            .map_request(move |request| identified(request, &trusted))
+            .map_request(move |request| versioned(request, &paths))
+            .service(routes);
+
+        axum::Router::new()
+            .merge(probes(&self.storage))
+            .merge(documentation(&self.config, openapi))
+            .method_not_allowed_fallback(refuse_method)
+            .fallback_service(versions)
+    }
+}
+
+/// The route, whose write answers the `ETag` that a `GET` gives when both show the same resource.
+fn tagged(openapi: &Value, route: Route) -> Route {
+    if shows_resource(openapi, &route) { route.showing_resource() } else { route }
+}
+
+async fn show_cause(response: Response) -> Response {
+    with_shown_cause(response)
 }
 
 impl fmt::Debug for Api {

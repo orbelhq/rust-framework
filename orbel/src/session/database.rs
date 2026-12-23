@@ -1,17 +1,12 @@
 use async_trait::async_trait;
-use sea_query::{
-    Expr, ExprTrait, InsertStatement, MysqlQueryBuilder, OnConflict, PostgresQueryBuilder, Query, SelectStatement,
-    SqliteQueryBuilder,
-};
-use sea_query_sqlx::{SqlxBinder, SqlxValues};
+use sea_query::{Expr, ExprTrait, InsertStatement, OnConflict, Query};
+use sea_query_sqlx::SqlxBinder;
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, Executor, FromRow, IntoArguments, query_as_with, query_with};
 use time::OffsetDateTime;
 use tower_sessions_core::session::{Id, Record};
 use tower_sessions_core::session_store::{Error, Result};
 use tower_sessions_core::{ExpiredDeletion, SessionStore};
 
-use crate::database::Pool;
 use crate::storage::{Storage, StorageError};
 
 const TABLE: &str = "sessions";
@@ -71,34 +66,14 @@ impl DatabaseSessions {
     /// Inserts the record, and tells whether its id was free: the key of the table lets one insertion succeed, whatever
     /// the servers that try at once.
     async fn insert(&self, record: &Record) -> Result<bool> {
-        match self.execute(&insertion(record)).await {
+        match self.0.execute(&insertion(record)).await {
             Err(StorageError::Duplicate(_)) => Ok(false),
             inserted => inserted.map(|()| true).map_err(|error| failure(&error)),
         }
     }
 
     async fn change(&self, statement: &(impl SqlxBinder + Sync)) -> Result<()> {
-        self.execute(statement).await.map_err(|error| failure(&error))
-    }
-
-    async fn execute(&self, statement: &(impl SqlxBinder + Sync)) -> std::result::Result<(), StorageError> {
-        let executed = match self.0.pool()? {
-            Pool::Sqlite(pool) => execute(pool, statement.build_sqlx(SqliteQueryBuilder)).await,
-            Pool::Postgres(pool) => execute(pool, statement.build_sqlx(PostgresQueryBuilder)).await,
-            Pool::MySql(pool) => execute(pool, statement.build_sqlx(MysqlQueryBuilder)).await,
-        };
-
-        Ok(executed?)
-    }
-
-    async fn select(&self, statement: &SelectStatement) -> std::result::Result<Option<Row>, StorageError> {
-        let selected = match self.0.pool()? {
-            Pool::Sqlite(pool) => select(pool, statement.build_sqlx(SqliteQueryBuilder)).await,
-            Pool::Postgres(pool) => select(pool, statement.build_sqlx(PostgresQueryBuilder)).await,
-            Pool::MySql(pool) => select(pool, statement.build_sqlx(MysqlQueryBuilder)).await,
-        };
-
-        Ok(selected?)
+        self.0.execute(statement).await.map_err(|error| failure(&error))
     }
 }
 
@@ -122,7 +97,7 @@ impl SessionStore for DatabaseSessions {
     async fn load(&self, id: &Id) -> Result<Option<Record>> {
         let mut statement = Query::select();
         statement.columns([CONTENT, EXPIRES_AT]).from(TABLE).and_where(is(id)).and_where(expired().not());
-        let found = self.select(&statement).await.map_err(|error| failure(&error))?;
+        let found = self.0.first::<Row>(&statement).await.map_err(|error| failure(&error))?;
 
         found.map(|row| record(*id, &row)).transpose().map_err(|error| Error::Decode(error.to_string()))
     }
@@ -175,24 +150,4 @@ fn key(Id(number): &Id) -> String {
 
 fn failure(error: &StorageError) -> Error {
     Error::Backend(error.to_string())
-}
-
-async fn execute<D: sqlx::Database>(pool: &sqlx::Pool<D>, (sql, values): (String, SqlxValues)) -> sqlx::Result<()>
-where
-    SqlxValues: IntoArguments<D>,
-    for<'connection> &'connection mut D::Connection: Executor<'connection, Database = D>,
-{
-    query_with(AssertSqlSafe(sql), values).execute(pool).await.map(drop)
-}
-
-async fn select<D: sqlx::Database>(
-    pool: &sqlx::Pool<D>,
-    (sql, values): (String, SqlxValues),
-) -> sqlx::Result<Option<Row>>
-where
-    Row: for<'row> FromRow<'row, D::Row>,
-    SqlxValues: IntoArguments<D>,
-    for<'connection> &'connection mut D::Connection: Executor<'connection, Database = D>,
-{
-    query_as_with(AssertSqlSafe(sql), values).fetch_optional(pool).await
 }

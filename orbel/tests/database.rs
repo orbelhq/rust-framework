@@ -194,3 +194,13 @@ async fn refuses_a_file_that_is_no_database() -> Outcome<()> {
     assert!(matches!(storage(&folder)?.pool()?.ping().await, Err(StorageError::Database(_))));
     Ok(())
 }
+
+#[test]
+fn needs_the_address_of_a_known_database() {
+    let wrong =
+        ["redis://localhost", "", "postgres://localhost/api?sslmode=wrong", "mysql://localhost/api?ssl-mode=no"];
+
+    for url in wrong {
+        assert_eq!(url.parse::<orbel::DatabaseUrl>().err(), Some(orbel::DatabaseUrlError), "{url}");
+    }
+}

@@ -18,7 +18,13 @@ struct Visit {
 }
 
 impl Model for Visit {
+    type Id = i64;
+
     const TABLE: &'static str = "visits";
+
+    fn id(&self) -> &i64 {
+        &self.id
+    }
 
     fn values(&self) -> Values {
         vec![("at", self.at.into()), ("left_at", self.left.into())]

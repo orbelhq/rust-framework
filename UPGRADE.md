@@ -7,7 +7,7 @@ Before 1.0, any version may need a change. The three crates move together: write
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
-## From 0.1.0-alpha.5 to the next version
+## From 0.1.0-alpha.5 to 0.1.0-alpha.6
 
 An application is written another way, simpler, and the same one in every language of Orbel. The former names have no
 alias: start from the [skeleton](https://github.com/orbelhq/rust) of this version, then move your domains into it one
@@ -30,7 +30,13 @@ but a taken value answers `422` with its field instead of `409`.
 `src/context.rs` goes away: a service opens its tables from `app.storage()`, and the cache, the uploads and the
 sessions come from `app.cache()`, `app.uploads()` and `app.sessions()`.
 
+A domain with many rules may have layers instead: `domain`, `application`, `infrastructure`, `http` and `module.rs`. Its
+`domain` imports nothing of Orbel, and `impl From<OrderError> for Problem`, in `http`, answers its errors.
+
 ### Routes
+
+`src/bootstrap/` replaces `src/routes/api.rs`: `app.rs` holds what every version shares, the middlewares and the
+migrations, and `routes.rs` the versions, their domains and the seeds, in `pub fn api(config: Config) -> App`.
 
 | Before | After |
 | --- | --- |
@@ -48,6 +54,13 @@ sessions come from `app.cache()`, `app.uploads()` and `app.sessions()`.
 
 The middlewares of the application, of a group and of a route all run in the order of their declaration: the first one
 is the outermost.
+
+Three answers change for the clients:
+
+- `Throttle` writes `RateLimit-Policy: "60-per-60s";q=60;w=60` and `RateLimit: "60-per-60s";a=59;w=42`, in place of
+  `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`.
+- An `If-Match` on a write whose handler takes no `Precondition` answers `412`: it was ignored.
+- A `201`, a `PUT` and a `PATCH` carry the `ETag` of the resource, when a `GET` shows the same output.
 
 A handler takes three extractors at most. Two of them can share an argument, `(Path<i64>, Precondition)`.
 
@@ -67,13 +80,14 @@ with `cargo orbel migrate`: the API no longer does it at start.
 | `table.try_delete(id, allow).await??` | `table.delete(id, check).await?`, with a `Check<T>` |
 | `precondition.check(stored)` given to the use case | `precondition.on(UserResponse::from)`, a `Check<User>` that the use case passes to the row it holds |
 | `select().filter_range(...)`, `.take(10)`, `.count()` | `paginate(paging)`, `find_many(ids)`, or your own query on `app.storage().pool()?` |
-| `Model::id_mut`, `Model::UNIQUE` | Nothing: the table reads the id, and a `UNIQUE` constraint of the migration names the taken field |
+| `Model::id_mut` | `type Id = i64;` and `fn id(&self) -> &i64`. With `type Id = String`, the domain gives the id, such as a UUID |
+| `Model::UNIQUE` | Nothing: a `UNIQUE` constraint of the migration names the taken field |
 | An error of your own for each domain, and its status | `DomainError::refused("...")`, `NotFound`, `Taken` |
 
 ### Commands and tests
 
 - `src/bin/orbel.rs` is `Console::new(api).run().await`, and `.cargo/config.toml` lets you write `cargo orbel routes`.
-  The options `--folder` and the command `cache prune` are gone.
+  The option `--folder` is gone.
 - A seed is `pub async fn users(seeder: &mut Seeder) -> Result<(), DomainError>`, given to `App::seeds`:
   `seeder.add("users", 20, |fake, number| ...)` creates each row through the service. A test runs them with
   `client.api().seed()`.

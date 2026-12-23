@@ -3,12 +3,12 @@ use std::path::Path;
 use time::{Date, UtcDateTime};
 
 use crate::command::VersionChange;
-use crate::edit::{Call, calls, end_of_app, inserted};
+use crate::edit::{Call, calls, end_of_api, inserted};
 use crate::output::{Failure, Output};
 use crate::project::{format, read, write};
 
 /// The file of the project that declares the domains of each version.
-pub(crate) const API: &str = "src/routes/api.rs";
+pub(crate) const API: &str = "src/bootstrap/routes.rs";
 
 pub(crate) fn change(folder: &Path, change: VersionChange) -> Result<Output, Failure> {
     let code = read(folder, API)?;
@@ -32,8 +32,8 @@ pub(crate) fn last(code: &str) -> Result<u32, Failure> {
 pub(crate) fn served(code: &str, version: u32, routes: &str) -> Result<String, Failure> {
     let calls = calls(code, "version")?;
     let after = calls.iter().rfind(|call| call.version == version).or_else(|| calls.last());
-    let missing = || Failure::new(format!("{API} declares no API: write it as `App::new(config)`."));
-    let place = after.map_or_else(|| end_of_app(code), |call| Ok(Some(call.place.end)))?.ok_or_else(missing)?;
+    let missing = || Failure::new(format!("{API} declares no API: its function `api` returns the `App`."));
+    let place = after.map_or_else(|| end_of_api(code), |call| Ok(Some(call.place.end)))?.ok_or_else(missing)?;
 
     Ok(inserted(code, place, &format!("\n.version({version}, {routes})")))
 }

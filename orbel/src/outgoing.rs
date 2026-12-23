@@ -9,7 +9,7 @@ use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use http::header::{
-    AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, COOKIE, HeaderName, HeaderValue,
+    AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, COOKIE, HeaderMap, HeaderName, HeaderValue,
     REFERRER_POLICY, SET_COOKIE, VARY, X_CONTENT_TYPE_OPTIONS,
 };
 use tower::util::BoxCloneSyncService;
@@ -59,8 +59,32 @@ fn fixed(name: HeaderName, value: &'static str) -> SetResponseHeaderLayer<Header
 /// The span of a request. Its query string stays out of the log, as it may hold a secret.
 fn span(request: &Request) -> Span {
     let id = request.headers().get(REQUEST_ID).map(tracing::field::debug);
+    let trace_id = trace_id(request.headers());
 
-    tracing::info_span!("request", id, method = %request.method(), path = request.uri().path())
+    tracing::info_span!("request", id, trace_id, method = %request.method(), path = request.uri().path())
+}
+
+/// The trace that a request belongs to, which a valid `traceparent` names (W3C Trace Context): a version, a trace of 16
+/// bytes, a parent of 8 and the flags.
+fn trace_id(headers: &HeaderMap) -> Option<&str> {
+    let mut sent = headers.get_all("traceparent").iter();
+    let parent = sent.next()?.to_str().ok().filter(|_| sent.next().is_none())?;
+    let parts: Vec<&str> = parent.split('-').collect();
+    let [version, trace, span, flags, more @ ..] = parts.as_slice() else { return None };
+    let is_whole = [(version, 2), (trace, 32), (span, 16), (flags, 2)].iter().all(|(id, length)| is_id(id, *length));
+    let is_set = [trace, span].iter().all(|id| id.contains(|digit| digit != '0'));
+
+    (is_whole && is_set && is_known(version, more)).then_some(*trace)
+}
+
+/// Tells whether the version is one that this reads: only one after the first may add something at the end.
+fn is_known(version: &str, more: &[&str]) -> bool {
+    version != "ff" && (version != "00" || more.is_empty())
+}
+
+/// Tells whether the text has this many digits, in hexadecimal and in lower case.
+fn is_id(text: &str, length: usize) -> bool {
+    text.len() == length && text.bytes().all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn log<B>(response: &http::Response<B>, duration: Duration, _: &Span) {

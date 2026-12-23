@@ -63,6 +63,13 @@ impl<'document> Operation<'document> {
         self.responses.insert(status.as_str().to_owned(), response);
     }
 
+    /// Describes a header of an answer that was added before, such as `ETag`: a text.
+    pub fn header(&mut self, status: StatusCode, name: &str, description: &str) {
+        if let Some(response) = self.responses.get_mut(status.as_str()) {
+            describe_header(response, name, description);
+        }
+    }
+
     /// Adds an answer without a body.
     pub fn empty_answer(&mut self, status: StatusCode) {
         self.responses.insert(status.as_str().to_owned(), json!({ "description": title(status) }));
@@ -79,6 +86,30 @@ impl<'document> Operation<'document> {
     pub(crate) fn secured(&mut self) {
         self.members.insert(String::from("security"), json!([{ "bearer": [] }]));
         self.refusal(StatusCode::UNAUTHORIZED);
+    }
+
+    /// Asks for the `If-Match` that a [`Precondition`](crate::Precondition) describes.
+    pub(crate) fn requires_version(&mut self) {
+        let sent = self.parameters.iter_mut().filter(|parameter| parameter.get("name") == Some(&json!("If-Match")));
+
+        sent.filter_map(Value::as_object_mut)
+            .for_each(|members| drop(members.insert(String::from("required"), true.into())));
+        self.refusal(StatusCode::PRECONDITION_REQUIRED);
+    }
+
+    /// Asks for an `Idempotency-Key`.
+    pub(crate) fn idempotent(&mut self) {
+        let description =
+            "A new UUID for each operation, and the same one to try it again: the answer is then the first one.";
+
+        self.parameter(json!({
+            "name": "Idempotency-Key", "in": "header", "required": true, "description": description,
+            "schema": { "type": "string" }
+        }));
+
+        for status in [StatusCode::BAD_REQUEST, StatusCode::CONFLICT, StatusCode::UNPROCESSABLE_ENTITY] {
+            self.refusal(status);
+        }
     }
 
     /// Sets the parameters of the path: the fields of a struct, the values of a tuple, or a single value.
@@ -193,6 +224,15 @@ fn resolved<'schema>(schema: &'schema Value, definitions: &'schema Map<String, V
     let name = schema.get("$ref").and_then(Value::as_str).and_then(|reference| reference.rsplit('/').next());
 
     name.and_then(|name| definitions.get(name)).unwrap_or(schema)
+}
+
+/// Adds a header to a Response Object.
+pub(super) fn describe_header(response: &mut Value, name: &str, description: &str) {
+    let headers = response.as_object_mut().map(|members| members.entry("headers").or_insert_with(|| json!({})));
+
+    if let Some(headers) = headers.and_then(Value::as_object_mut) {
+        headers.insert(name.to_owned(), json!({ "description": description, "schema": { "type": "string" } }));
+    }
 }
 
 /// The parameters of a query string of this schema, one for each field.

@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
-use std::{env, iter};
+use std::{env, io, iter};
 
 use clap::Parser;
 use orbel::{Api, App, Config, ConfigError};
@@ -36,6 +36,11 @@ pub struct Console {
 /// The folder of the project, and its settings.
 type Project<'a> = (&'a Path, Result<Config, ConfigError>);
 
+/// Goes to the root of the project that Cargo runs, where its paths start.
+fn enter() -> io::Result<()> {
+    env::var_os("CARGO_MANIFEST_DIR").map_or(Ok(()), env::set_current_dir)
+}
+
 impl Console {
     /// The commands of the API that `api` declares from the settings.
     #[must_use]
@@ -43,10 +48,11 @@ impl Console {
         Self { api }
     }
 
-    /// Runs the command that this process was started with, in the project of the current folder, with the settings of
-    /// `.env` and of the environment.
+    /// Runs the command that this process was started with, with the settings of `.env` and of the environment. The
+    /// project is the one that Cargo runs, from any of its folders, or that of the current folder without Cargo.
     pub async fn run(&self) -> ExitCode {
-        let settings = Config::load(Path::new(".env"));
+        let entered = enter().map_err(Into::into).map_err(ConfigError::File);
+        let settings = entered.and_then(|()| Config::load(Path::new(".env")));
 
         self.answer(env::args_os().collect(), (Path::new("."), settings)).await.print()
     }
@@ -108,6 +114,7 @@ async fn ask(app: App, asked: Asked, folder: &Path) -> Result<Output, Failure> {
 async fn store(app: App, change: Stored) -> Result<Output, Failure> {
     match change {
         Stored::Cache(CacheChange::Clear) => clear(&app).await,
+        Stored::Cache(CacheChange::Prune) => prune(&app.build()?).await,
         Stored::Db(Db::Seed) => seed(&app.build()?).await,
         Stored::Migrate { instead } => migration::run(&app, instead).await,
     }
@@ -124,12 +131,18 @@ async fn clear(app: &App) -> Result<Output, Failure> {
     Ok(Output::new(json!({ "cleared": true }), "Cache cleared."))
 }
 
+async fn prune(api: &Api) -> Result<Output, Failure> {
+    api.prune().await?;
+
+    Ok(Output::new(json!({ "pruned": true }), "Expired entries deleted."))
+}
+
 async fn seed(api: &Api) -> Result<Output, Failure> {
     let seeded = api.seed().await?;
     let counts: Vec<String> = seeded.iter().map(|(name, count)| format!("{name}: {count} rows")).collect();
     let text = format!("Seeded {}", counts.join(", "));
     let counted: Map<_, _> = seeded.into_iter().map(|(name, count)| (name, count.into())).collect();
-    let nothing = "Nothing to seed: add a seed with `.seeds(...)` in src/routes/api.rs.";
+    let nothing = "Nothing to seed: add a seed with `.seeds(...)` in src/bootstrap/routes.rs.";
 
     Ok(Output::new(json!({ "seeded": counted }), if counts.is_empty() { nothing } else { &text }))
 }

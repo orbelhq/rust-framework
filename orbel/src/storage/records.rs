@@ -15,13 +15,13 @@ pub(super) type Answer<'call, T> = BoxFuture<'call, Result<T>>;
 pub(super) type Change<'call, T> = Box<dyn FnOnce(&mut T) -> Result<()> + Send + 'call>;
 
 /// What the databases, each with its own type of connection, do for the models of one table.
-pub(super) trait Records<T>: Send + Sync {
+pub(super) trait Records<T: Model>: Send + Sync {
     fn page(&self, query: Query, paging: Paging) -> Answer<'_, Page<T>>;
     fn first(&self, query: Query) -> Answer<'_, Option<T>>;
-    fn find(&self, ids: Vec<i64>) -> Answer<'_, HashMap<i64, T>>;
+    fn find(&self, ids: Vec<T::Id>) -> Answer<'_, HashMap<T::Id, T>>;
     fn create(&self, model: T) -> Answer<'_, T>;
-    fn change<'call>(&'call self, id: i64, change: Change<'call, T>) -> Answer<'call, T>;
-    fn delete<'call>(&'call self, id: i64, allow: Change<'call, T>) -> Answer<'call, ()>;
+    fn change<'call>(&'call self, id: T::Id, change: Change<'call, T>) -> Answer<'call, T>;
+    fn delete<'call>(&'call self, id: T::Id, allow: Change<'call, T>) -> Answer<'call, ()>;
 }
 
 /// The models to read: those that every filter keeps, in the order of a column.
@@ -44,6 +44,11 @@ impl Sort {
 
         Self { column: descending.unwrap_or(text).to_owned(), descending: descending.is_some() }
     }
+}
+
+/// The refusal of an id that the table does not have.
+pub(super) fn missing<T: Model>(id: &T::Id) -> DomainError {
+    DomainError::NotFound { table: T::TABLE, id: id.to_string() }
 }
 
 /// The table of the model in this storage.

@@ -15,7 +15,7 @@ use syn::{
 };
 
 use crate::expansion::{attributes, expressions};
-use crate::role::Place;
+use crate::place::Place;
 use crate::syntax::{is_crate_root, last_name, names, plain, use_paths};
 use crate::violation::Violation;
 
@@ -27,7 +27,7 @@ pub(crate) fn violations(root: &Path, path: &str) -> Vec<Violation> {
     }
 }
 
-/// The violations of the Rust source `text`, read from `path`, at its place in a domain.
+/// The violations of the Rust source `text`, read from `path`, at its place in the project.
 fn check(path: &str, place: Option<Place>, text: &str) -> Vec<Violation> {
     let mut checker = Checker::new(path, place);
     checker.layout(text);
@@ -261,5 +261,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     }
 }
 
+#[cfg(test)]
+mod role_tests;
 #[cfg(test)]
 mod tests;

@@ -21,7 +21,7 @@ async fn lists_the_files_that_it_writes() -> Test {
         "tests/feature/product_lines.rs",
         "database/migrations/0001_create_product_lines.sql",
         "src/lib.rs",
-        "src/routes/api.rs",
+        "src/bootstrap/routes.rs",
         "tests/feature/main.rs",
     ];
     let files = [&[String::from("src/product_lines.rs")], domain.as_slice(), &others.map(String::from)].concat();
@@ -78,11 +78,11 @@ async fn adds_each_domain_to_the_last_version() -> Test {
     let project = project()?;
     make(&project, &["Category", "name:string"]).await;
     make(&project, &["Address", "city:string"]).await;
-    let api = read(&project, "src/routes/api.rs")?;
+    let api = read(&project, "src/bootstrap/routes.rs")?;
 
-    assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod categories;\nmod routes {\n"));
-    assert!(api.contains("use crate::addresses;\nuse crate::categories;\n"), "{api}");
-    assert!(api.contains("        .version(1, categories::routes)\n        .version(1, addresses::routes)\n"), "{api}");
+    assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod bootstrap;\nmod categories;\n"));
+    assert!(api.contains("\n\nuse crate::addresses;\nuse crate::categories;\n\nuse super::app::app;\n"), "{api}");
+    assert!(api.contains("    app(config).version(1, categories::routes).version(1, addresses::routes)\n}"), "{api}");
     assert!(read(&project, "tests/feature/main.rs")?.ends_with("\n\nmod addresses;\nmod categories;\n"));
     Ok(())
 }
@@ -146,15 +146,15 @@ async fn made_with(path: &str, code: &str) -> Result<(String, bool), Box<dyn Err
 #[tokio::test]
 async fn writes_nothing_in_a_project_laid_out_otherwise() -> Test {
     let unnamed = made_with("Cargo.toml", "[package]\n").await?;
-    let otherwise = made_with("src/routes/api.rs", "fn api() { app(1); (app)(1) }\n").await?;
+    let otherwise = made_with("src/bootstrap/routes.rs", "fn app() { api(1) }\nfn api() { app(1); }\n").await?;
     let nothing = make(&tempfile::tempdir()?, &["Product", "name:string"]).await;
 
     assert_eq!(unnamed, (String::from("Cargo.toml names no package.\n"), false));
     assert_eq!(
         otherwise,
-        (String::from("src/routes/api.rs declares no API: write it as `App::new(config)`.\n"), false)
+        (String::from("src/bootstrap/routes.rs declares no API: its function `api` returns the `App`.\n"), false)
     );
-    assert!(nothing.errors.starts_with("src/routes/api.rs: No such file"));
+    assert!(nothing.errors.starts_with("src/bootstrap/routes.rs: No such file"));
     Ok(())
 }
 

@@ -108,6 +108,8 @@ pub(crate) enum Stored {
 pub(crate) enum CacheChange {
     /// Remove every entry of the cache, the sessions included.
     Clear,
+    /// Delete the expired entries of the cache and idempotency keys, for cron.
+    Prune,
 }
 
 #[derive(Debug, Clone, Copy, Subcommand)]

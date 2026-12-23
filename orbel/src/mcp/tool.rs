@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use http::header::{
-    ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue, IF_MATCH, IF_NONE_MATCH, TRANSFER_ENCODING,
+    ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue, IF_MATCH, IF_NONE_MATCH,
+    TRANSFER_ENCODING,
 };
 use http::{Method, StatusCode, Uri};
 use serde_json::{Map, Value, json};
@@ -15,8 +16,8 @@ use crate::reply::text;
 use crate::router::{Route, RouteError, Segment, Template};
 
 /// The headers of the message that say nothing of the request of its tool.
-const OWN_HEADERS: [http::HeaderName; 6] =
-    [ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH, TRANSFER_ENCODING];
+const OWN_HEADERS: [http::HeaderName; 7] =
+    [ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH, TRANSFER_ENCODING];
 
 /// How a schema refers to one that the document keeps in its components.
 const DEFINITIONS: &str = "\"#/components/schemas/";

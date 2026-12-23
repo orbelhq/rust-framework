@@ -19,10 +19,6 @@ impl Folder {
         Self(path.into())
     }
 
-    pub(super) fn path(&self) -> &Path {
-        &self.0
-    }
-
     /// The entry of the key: `None` when its file is missing or damaged. It removes nothing, so that it cannot remove
     /// what another request has just written.
     pub(super) fn read(&self, key: &str) -> io::Result<Option<Entry>> {

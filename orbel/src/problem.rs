@@ -31,6 +31,8 @@ pub struct Problem(Box<Details>);
 #[derive(Debug)]
 struct Details {
     status: StatusCode,
+    /// The URI that names the problem, and what it is in a few words.
+    kind: Option<(String, String)>,
     detail: Option<String>,
     extensions: Map<String, Value>,
     headers: HeaderMap,
@@ -64,11 +66,23 @@ impl Problem {
     }
 
     fn from_status(status: StatusCode) -> Self {
-        Self(Box::new(Details { status, detail: None, extensions: Map::new(), headers: HeaderMap::new(), cause: None }))
+        let (extensions, headers) = (Map::new(), HeaderMap::new());
+
+        Self(Box::new(Details { status, kind: None, detail: None, extensions, headers, cause: None }))
     }
 
     fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.0.detail = Some(detail.into());
+        self
+    }
+
+    /// Names the problem, for a client that tells several of one status apart: a URI, such as
+    /// `https://example.com/problems/order-closed`, and what it is in a few words (RFC 9457).
+    ///
+    /// Without it, the type is `about:blank` and the title the reason phrase of the status.
+    #[must_use]
+    pub fn with_type(mut self, uri: impl Into<String>, title: impl Into<String>) -> Self {
+        self.0.kind = Some((uri.into(), title.into()));
         self
     }
 
@@ -122,9 +136,11 @@ impl Problem {
 
     fn document(&self, debug: bool) -> Map<String, Value> {
         let detail = self.shown_detail(debug).map(|detail| ("detail", Value::from(detail)));
+        let blank = ("about:blank", title(self.0.status));
+        let (kind, title) = self.0.kind.as_ref().map_or(blank, |(kind, title)| (kind, title));
         let standard = [
-            ("type", Value::from("about:blank")),
-            ("title", Value::from(title(self.0.status))),
+            ("type", Value::from(kind)),
+            ("title", Value::from(title)),
             ("status", Value::from(self.0.status.as_u16())),
         ];
         let standard = standard.into_iter().chain(detail).map(|(name, value)| (name.to_owned(), value));

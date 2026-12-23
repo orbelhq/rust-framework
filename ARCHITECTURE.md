@@ -35,7 +35,9 @@ Api::run (server.rs)               the connection: timeouts, graceful stop; each
       └─ the router of Axum        404, 405 with Allow, 204 to OPTIONS, HEAD from the GET (router.rs)
          ├─ the layers of the route   those of its groups, then its own; require_session (401, 403); the headers of a
          │                            version that ends (deprecation.rs)
-         ├─ answer (conditional.rs)   on a GET: the ETag, and 304 to a matching If-None-Match
+         ├─ answer (conditional.rs)   on a GET: the ETag, and 304 to a matching If-None-Match; on a write: 412 when
+         │                            the handler takes no Precondition, 428 when the route requires If-Match
+         ├─ once (idempotency.rs)     on a route that is idempotent: 400 without a key, or the answer that it got
          ├─ the extractors         in the order of the arguments: 400, 401, 404, 408, 413, 415 or 422, each a Problem
          └─ the handler            its answer, or a Problem; a refusal of `DomainError` is a 409, a 404 or a 422, and a
                                    Precondition checks the If-Match on the row that the service holds: 412
@@ -46,6 +48,22 @@ call of a tool, with the headers of the agent: guard a part of the API with its 
 
 An error is a `Problem`, written as `application/problem+json`. A status of 500 or more is logged with its causes, which
 the client reads only in debug.
+
+## A request sent twice
+
+A route with `.idempotent()` keeps its answers in the table `idempotency_keys` (`idempotency/keys.rs`), inside its layers
+and its session: a client is signed in before it gets an answer kept for it. The row is named by a hash of the account of
+the session (or else of the `Actor`, or of `Authorization`), the method, the path and the key.
+
+1. The claim stores the row, committed at once, for a lease of 60 seconds: the same request answers `409`.
+2. The handler runs in a transaction that holds the row. The answer is written there, beside what the handler writes: a
+   crash leaves both or none.
+3. An error or a `5xx` rolls all of it back and gives the key up. After a crash, the end of the lease does.
+
+The transaction is in a `task_local` of Tokio (`storage/current.rs`): a table that was opened when the application started
+writes in the transaction of the request that uses it. A task that the handler spawns does not see it, and writes
+outside. A handler that outlasts its lease still holds its row: another request waits for it on the lock, then reads its
+answer.
 
 ## Modules of `orbel`
 
@@ -59,6 +77,7 @@ the client reads only in debug.
 | `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |
 | `domain.rs` | `DomainError`, the refusals of a business rule, which know nothing of HTTP: refused, not found, taken |
 | `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the layers of tower-http around every request: id, log, headers |
+| `idempotency.rs`, `idempotency/` | The routes that run once for each `Idempotency-Key`: `received.rs` reads the request, `keys.rs` claims its row, `kept.rs` is the answer kept; `Actor` |
 | `gzip.rs`, `deprecation.rs`, `docs.rs` | The compression of tower-http and the tag of a compressed body; the headers of a version that ends; the page of `/docs`, which comes from the Go core |
 | `middleware.rs` | `cors` on tower-http, `Throttle` and its `RateCounter`, in memory unless servers share one, the `Host` names that the API answers |
 | `config.rs`, `client.rs` | `Config` from `.env` and the environment, whose `Variables` hold the settings of the project; `ClientIp`, behind the trusted proxies |
@@ -80,7 +99,7 @@ the client reads only in debug.
 | `strict.rs`, `files.rs`, `violation.rs` | The strict rules on every file that git knows, and what they print |
 | `source.rs`, `source/`, `condition.rs` | The walk through the syntax tree of a Rust file: `rules.rs` says what is refused, `attributes.rs` which attributes, `condition.rs` which `cfg` |
 | `meter.rs`, `expansion.rs`, `syntax.rs` | The complexity, the statements, the lines and the nesting of a function; the code that a macro call holds; what a signature or a path is |
-| `names.rs`, `role.rs` | The vague names; the role of each file of a domain, and what it may name |
+| `names.rs`, `place.rs`, `role.rs` | The vague names; the place of a file in its project; the role of each file of a domain, flat or in layers, and of `src/bootstrap/`, and what it may name |
 | `pins.rs`, `manifest.rs`, `versions.rs` | The files that must equal their copy in `orbel-check/config/`; what a `Cargo.toml` loosens; the versions of the `orbel` crates |
 
 ## Modules of `orbel-console`

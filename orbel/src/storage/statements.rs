@@ -2,14 +2,14 @@
 
 use sea_query::{
     Asterisk, DeleteStatement, Expr, ExprTrait, InsertStatement, LockType, Order, Query as Sql, SelectStatement,
-    UpdateStatement,
+    UpdateStatement, Value,
 };
 
 use super::records::Query;
-use super::{Model, Values};
+use super::{Id, Model, Values};
 
 /// The key of every table.
-const ID: &str = "id";
+pub(super) const ID: &str = "id";
 
 /// The models of the query, in its order.
 pub(super) fn select<T: Model>(query: &Query) -> SelectStatement {
@@ -45,14 +45,14 @@ fn filtered<T: Model>(query: &Query) -> SelectStatement {
 }
 
 /// The model of the id, that no other transaction changes before the end of this one.
-pub(super) fn select_to_change<T: Model>(id: i64) -> SelectStatement {
-    let mut statement = select_one::<T>(id);
+pub(super) fn select_to_change<T: Model>(id: &T::Id) -> SelectStatement {
+    let mut statement = select_one::<T>(value(id));
     statement.lock(LockType::Update);
 
     statement
 }
 
-pub(super) fn select_one<T: Model>(id: impl Into<Expr>) -> SelectStatement {
+pub(super) fn select_one<T: Model>(id: Expr) -> SelectStatement {
     let mut statement = Sql::select();
     statement.column(Asterisk).from(T::TABLE).and_where(is(id));
 
@@ -60,9 +60,9 @@ pub(super) fn select_one<T: Model>(id: impl Into<Expr>) -> SelectStatement {
 }
 
 /// The models of the ids that exist.
-pub(super) fn select_many<T: Model>(ids: Vec<i64>) -> SelectStatement {
+pub(super) fn select_many<T: Model>(ids: Vec<T::Id>) -> SelectStatement {
     let mut statement = Sql::select();
-    statement.column(Asterisk).from(T::TABLE).and_where(Expr::col(ID).is_in(ids));
+    statement.column(Asterisk).from(T::TABLE).and_where(Expr::col(ID).is_in(ids.into_iter().map(Into::<Value>::into)));
 
     statement
 }
@@ -76,21 +76,26 @@ pub(super) fn insert<T: Model>(values: Values) -> InsertStatement {
     statement
 }
 
-pub(super) fn update<T: Model>(id: i64, values: Values) -> UpdateStatement {
+pub(super) fn update<T: Model>(id: &T::Id, values: Values) -> UpdateStatement {
     let values = values.into_iter().map(|(column, value)| (column, value.into()));
     let mut statement = Sql::update();
-    statement.table(T::TABLE).values(values).and_where(is(id));
+    statement.table(T::TABLE).values(values).and_where(is(value(id)));
 
     statement
 }
 
-pub(super) fn delete<T: Model>(id: i64) -> DeleteStatement {
+pub(super) fn delete<T: Model>(id: &T::Id) -> DeleteStatement {
     let mut statement = Sql::delete();
-    statement.from_table(T::TABLE).and_where(is(id));
+    statement.from_table(T::TABLE).and_where(is(value(id)));
 
     statement
 }
 
-fn is(id: impl Into<Expr>) -> Expr {
+/// The id as a value of a statement.
+pub(super) fn value(id: &impl Id) -> Expr {
+    Expr::val(id.clone())
+}
+
+fn is(id: Expr) -> Expr {
     Expr::col(ID).eq(id)
 }

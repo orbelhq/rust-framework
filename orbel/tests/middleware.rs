@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use orbel::axum::Extension;
+use orbel::axum::body::Body;
 use orbel::axum::extract::{ConnectInfo, Request, State};
 use orbel::axum::middleware::{Next, from_fn, from_fn_with_state};
 use orbel::axum::response::Response;
@@ -91,37 +92,45 @@ async fn limits_the_requests_of_a_client() -> Test {
     let client = Client::of(api(app().layer(Throttle::new(1, Duration::from_hours(1_000_000))))?);
     let first = client.get("/trail").await?;
     let second = client.get("/trail").await?;
+    let left = format!("\"1-per-3600000000s\";a=0;w={}", second.header("retry-after").unwrap_or_default());
 
-    assert_eq!((first.header("ratelimit-limit"), first.header("ratelimit-remaining")), (Some("1"), Some("0")));
     assert_eq!((first.status(), second.status()), (StatusCode::OK, StatusCode::TOO_MANY_REQUESTS));
-    assert_eq!(second.header("retry-after"), second.header("ratelimit-reset"));
-    assert_eq!(second.header("ratelimit-remaining"), Some("0"));
+    assert_eq!(first.header("ratelimit-policy"), Some("\"1-per-3600000000s\";q=1;w=3600000000"));
+    assert_eq!(second.header("ratelimit-policy"), first.header("ratelimit-policy"));
+    assert_eq!(second.header("ratelimit"), Some(left.as_str()));
     Ok(())
 }
 
-fn limits(answer: &Answer) -> Vec<Option<String>> {
-    ["ratelimit-limit", "ratelimit-remaining"].map(|name| answer.header(name).map(str::to_owned)).to_vec()
+/// The quota of each limit that an answer lists, then what is left of it.
+fn limits(answer: &http::HeaderMap) -> String {
+    let listed = |name| answer.get_all(name).iter().filter_map(|limit| limit.to_str().ok()?.split(';').nth(1));
+
+    listed("ratelimit-policy").chain(listed("ratelimit")).collect::<Vec<_>>().join(" ")
 }
 
-/// The limit that two answers show, of an API that lets `outer` requests in, and `inner` ones to its route.
-async fn shown(outer: u32, inner: u32) -> Result<[Vec<Option<String>>; 2], Box<dyn Error>> {
+/// The limits that two answers list, of an API that lets `outer` requests in, and `inner` ones to its route.
+async fn shown(outer: u32, inner: u32) -> Result<[String; 2], Box<dyn Error>> {
     let window = Duration::from_hours(1_000_000);
     let routes = Routes::new([get("/", async || NoContent).layer(Throttle::new(inner, window))]);
-    let client = Client::of(app().routes(|_| routes).layer(Throttle::new(outer, window)).build()?);
+    let api = app().routes(|_| routes).layer(Throttle::new(outer, window)).build()?;
+    let ask = || async {
+        let request = Request::get("/").extension(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 4000))));
 
-    let first = client.get("/").await?;
-    let second = client.get("/").await?;
+        Ok::<_, Box<dyn Error>>(limits(
+            api.clone().into_service().oneshot(request.body(Body::empty())?).await?.headers(),
+        ))
+    };
 
-    Ok([limits(&first), limits(&second)])
+    let first = ask().await?;
+
+    Ok([first, ask().await?])
 }
 
 #[tokio::test]
-async fn shows_the_limit_that_the_client_reaches_first() -> Test {
-    let texts = |limit: &str, remaining: &str| vec![Some(limit.to_owned()), Some(remaining.to_owned())];
-
-    assert_eq!(shown(9, 1).await?, [texts("1", "0"), texts("1", "0")]);
-    assert_eq!(shown(1, 9).await?, [texts("1", "0"), texts("1", "0")]);
-    assert_eq!(shown(9, 3).await?, [texts("3", "2"), texts("3", "1")]);
+async fn lists_every_limit_of_a_route() -> Test {
+    assert_eq!(shown(9, 1).await?, ["q=1 q=9 a=0 a=8", "q=1 q=9 a=0 a=7"]);
+    assert_eq!(shown(1, 9).await?, ["q=9 q=1 a=8 a=0", "q=1 a=0"]);
+    assert_eq!(shown(3, 3).await?, ["q=3 a=2", "q=3 a=1"]);
     Ok(())
 }
 

@@ -3,19 +3,19 @@
 use std::collections::HashMap;
 
 use futures_util::FutureExt;
-use sea_query::{SelectStatement, Values};
+use sea_query::{Expr, SelectStatement, Values};
 use sea_query_sqlx::{SqlxBinder, SqlxValues};
 use sqlx::{
     AssertSqlSafe, ColumnIndex, Decode, Executor, FromRow, IntoArguments, Type, query_as_with, query_scalar_with,
     query_with,
 };
 
-use super::Model;
 use super::connection::{Connected, Source};
 use super::engine::Engine;
 use super::error::refused;
-use super::records::{Answer, Change, Query, Records, Result};
-use super::statements::{count, delete, insert, select, select_many, select_one, select_to_change, update};
+use super::records::{Answer, Change, Query, Records, Result, missing};
+use super::statements::{ID, count, delete, insert, select, select_many, select_one, select_to_change, update, value};
+use super::{Id as _, Model};
 use crate::domain::DomainError;
 use crate::page::{Page, Paging};
 
@@ -30,7 +30,6 @@ where
     for<'connection> &'connection mut E::Connection: Executor<'connection, Database = E>,
     for<'row> i64: Decode<'row, E> + Type<E>,
     usize: ColumnIndex<E::Row>,
-    &'static str: ColumnIndex<E::Row>,
 {
     async fn select_page<T: Row<E>>(&self, query: Query, paging: Paging) -> Result<Page<T>> {
         let mut connected = self.0.to_read().await?;
@@ -49,47 +48,48 @@ where
         connected.finish(models.pop()).await
     }
 
-    async fn select_many<T: Row<E>>(&self, ids: Vec<i64>) -> Result<HashMap<i64, T>> {
+    async fn select_many<T: Row<E>>(&self, ids: Vec<T::Id>) -> Result<HashMap<T::Id, T>> {
         let mut connected = self.0.to_read().await?;
-        let (sql, values) = build::<E>(&select_many::<T>(ids));
-        let found: Vec<Identified<T>> =
-            query_as_with(AssertSqlSafe(sql), values).fetch_all(connected.connection()).await?;
+        let found: Vec<T> = rows(connected.connection(), &select_many::<T>(ids)).await?;
 
-        connected.finish(found.into_iter().map(|Identified(id, model)| (id, model)).collect()).await
+        connected.finish(found.into_iter().map(|model| (model.id().clone(), model)).collect()).await
     }
 
     async fn insert<T: Row<E>>(&self, model: T) -> Result<T> {
         let mut connected = self.0.to_write().await?;
-        let written = write(connected.connection(), &insert::<T>(model.values())).await;
+        let given = model.id().given();
+        let values = given.clone().map(|id| (ID, id)).into_iter().chain(model.values()).collect();
+        let written = write(connected.connection(), &insert::<T>(values)).await;
         written.map_err(|error| refused(&model, error))?;
-        let created = one(connected.connection(), &select_one::<T>(E::last_id(T::TABLE))).await?;
+        let id = given.map_or_else(|| E::last_id(T::TABLE), Expr::from);
+        let created = one(connected.connection(), &select_one::<T>(id)).await?;
 
         connected.finish(created).await
     }
 
-    async fn change<T: Row<E>>(&self, id: i64, change: Change<'_, T>) -> Result<T> {
+    async fn change<T: Row<E>>(&self, id: T::Id, change: Change<'_, T>) -> Result<T> {
         let mut connected = self.0.to_write().await?;
 
-        let model = match row_to_change(connected.connection(), id, change).await? {
+        let model = match row_to_change(connected.connection(), &id, change).await? {
             Ok(model) => model,
             Err(refusal) => return refuse(connected, refusal).await,
         };
 
-        let written = write(connected.connection(), &update::<T>(id, model.values())).await;
+        let written = write(connected.connection(), &update::<T>(&id, model.values())).await;
         written.map_err(|error| refused(&model, error))?;
-        let stored = one(connected.connection(), &select_one::<T>(id)).await?;
+        let stored = one(connected.connection(), &select_one::<T>(value(&id))).await?;
 
         connected.finish(stored).await
     }
 
-    async fn remove<T: Row<E>>(&self, id: i64, allow: Change<'_, T>) -> Result<()> {
+    async fn remove<T: Row<E>>(&self, id: T::Id, allow: Change<'_, T>) -> Result<()> {
         let mut connected = self.0.to_write().await?;
 
-        if let Err(refusal) = row_to_change(connected.connection(), id, allow).await? {
+        if let Err(refusal) = row_to_change(connected.connection(), &id, allow).await? {
             return refuse(connected, refusal).await;
         }
 
-        write(connected.connection(), &delete::<T>(id)).await?;
+        write(connected.connection(), &delete::<T>(&id)).await?;
         connected.finish(()).await
     }
 }
@@ -118,7 +118,7 @@ where
 /// or because the model does not exist, is the inner error.
 async fn row_to_change<'connection, E: Engine, T: Row<E>>(
     connection: impl Executor<'connection, Database = E>,
-    id: i64,
+    id: &T::Id,
     change: Change<'_, T>,
 ) -> sqlx::Result<Result<T>>
 where
@@ -126,20 +126,20 @@ where
 {
     let found = rows::<E, T>(connection, &select_to_change::<T>(id)).await?.pop();
 
-    let found = found.ok_or(DomainError::NotFound { table: T::TABLE, id });
+    let found = found.ok_or_else(|| missing::<T>(id));
 
     Ok(found.and_then(|mut model| change(&mut model).map(|()| model)))
 }
 
 /// The statement in the SQL of the database, and its values.
-fn build<E: Engine>(statement: &impl SqlxBinder) -> (String, SqlxValues) {
+pub(super) fn build<E: Engine>(statement: &impl SqlxBinder) -> (String, SqlxValues) {
     let (sql, SqlxValues(Values(values))) = statement.build_sqlx(E::Builder::default());
 
     (sql, SqlxValues(Values(values.into_iter().map(E::value).collect())))
 }
 
 /// Runs a statement that changes rows.
-async fn write<'connection, E: Engine>(
+pub(super) async fn write<'connection, E: Engine>(
     connection: impl Executor<'connection, Database = E>,
     statement: &(impl SqlxBinder + Sync),
 ) -> sqlx::Result<()>
@@ -155,19 +155,6 @@ where
 pub(super) trait Row<E: Engine>: Model + for<'row> FromRow<'row, E::Row> {}
 
 impl<E: Engine, T: Model + for<'row> FromRow<'row, E::Row>> Row<E> for T {}
-
-/// A model with the id of its row, which only the model itself knows otherwise.
-struct Identified<T>(i64, T);
-
-impl<'row, R: sqlx::Row, T: FromRow<'row, R>> FromRow<'row, R> for Identified<T>
-where
-    i64: Decode<'row, R::Database> + Type<R::Database>,
-    &'static str: ColumnIndex<R>,
-{
-    fn from_row(row: &'row R) -> sqlx::Result<Self> {
-        Ok(Self(row.try_get("id")?, T::from_row(row)?))
-    }
-}
 
 /// The models that the statement selects.
 async fn rows<'connection, E: Engine, T: Row<E>>(
@@ -199,7 +186,6 @@ where
     for<'connection> &'connection mut E::Connection: Executor<'connection, Database = E>,
     for<'row> i64: Decode<'row, E> + Type<E>,
     usize: ColumnIndex<E::Row>,
-    &'static str: ColumnIndex<E::Row>,
 {
     fn page(&self, query: Query, paging: Paging) -> Answer<'_, Page<T>> {
         self.select_page(query, paging).boxed()
@@ -209,7 +195,7 @@ where
         self.select_first(query).boxed()
     }
 
-    fn find(&self, ids: Vec<i64>) -> Answer<'_, HashMap<i64, T>> {
+    fn find(&self, ids: Vec<T::Id>) -> Answer<'_, HashMap<T::Id, T>> {
         self.select_many(ids).boxed()
     }
 
@@ -217,11 +203,11 @@ where
         self.insert(model).boxed()
     }
 
-    fn change<'call>(&'call self, id: i64, change: Change<'call, T>) -> Answer<'call, T> {
+    fn change<'call>(&'call self, id: T::Id, change: Change<'call, T>) -> Answer<'call, T> {
         self.change(id, change).boxed()
     }
 
-    fn delete<'call>(&'call self, id: i64, allow: Change<'call, T>) -> Answer<'call, ()> {
+    fn delete<'call>(&'call self, id: T::Id, allow: Change<'call, T>) -> Answer<'call, ()> {
         self.remove(id, allow).boxed()
     }
 }

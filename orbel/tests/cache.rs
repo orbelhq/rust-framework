@@ -4,8 +4,9 @@ use std::error::Error;
 use std::time::Duration;
 use std::{fs, io};
 
-use orbel::{Cache, Problem, StatusCode};
+use orbel::{App, Cache, Config, Problem, StatusCode};
 use tempfile::TempDir;
+use tokio::time::timeout;
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -133,5 +134,17 @@ async fn keeps_its_files_for_the_api_alone() -> Test {
     let of_file = files(&folder)?.first().ok_or("no file")?.metadata()?.permissions().mode();
 
     assert_eq!((of_folder & 0o777, of_file & 0o777), (0o700, 0o600));
+    Ok(())
+}
+
+/// A cache that is no folder does not stop the API that deletes its expired entries.
+#[tokio::test]
+async fn serves_when_it_cannot_delete_what_expired() -> Test {
+    let file = tempfile::NamedTempFile::new()?;
+    let database_url = "sqlite::memory:".parse()?;
+    let config =
+        Config { address: "127.0.0.1:0".parse()?, cache_path: file.path().into(), database_url, ..Config::default() };
+
+    assert!(timeout(Duration::from_millis(300), App::new(config).run()).await.is_err());
     Ok(())
 }

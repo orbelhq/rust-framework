@@ -2,14 +2,17 @@
 
 mod check;
 mod connection;
+mod current;
 mod dates;
 mod engine;
 mod error;
 mod fake;
+mod id;
 mod records;
 mod seeder;
 mod selection;
 mod sql;
+mod statement;
 mod statements;
 mod table;
 mod transaction;
@@ -26,11 +29,13 @@ use sqlx::sqlite::SqliteRow;
 use crate::config::Config;
 use crate::database::{DatabaseUrl, Pool};
 use connection::{Link, Place};
+use current::Current;
 
 pub use check::Check;
 pub use error::StorageError;
 pub(crate) use error::is_busy;
 pub use fake::Fake;
+pub use id::Id;
 pub use seeder::Seed;
 pub use seeder::Seeder;
 pub(crate) use seeder::{Seeds, seed};
@@ -54,7 +59,13 @@ pub type Values = Vec<(&'static str, Value)>;
 /// }
 ///
 /// impl Model for User {
+///     type Id = i64;
+///
 ///     const TABLE: &'static str = "users";
+///
+///     fn id(&self) -> &i64 {
+///         &self.id
+///     }
 ///
 ///     fn values(&self) -> Values {
 ///         // A new field is an error here until its column is written.
@@ -74,10 +85,16 @@ pub trait Model:
     + Unpin
     + 'static
 {
-    /// The name of its table, such as `users`, that a migration creates with a key `id` that the database increments.
+    /// The type of its id: `i64` when the database increments it, or `String` when the model gives it, such as a UUID.
+    type Id: Id;
+
+    /// The name of its table, such as `users`, that a migration creates with a key `id`.
     const TABLE: &'static str;
 
-    /// The value of each column, but the id, which the table alone gives.
+    /// Its id. The one that the database increments is only known once the row is stored: give 0 before.
+    fn id(&self) -> &Self::Id;
+
+    /// The value of each column, but the id.
     fn values(&self) -> Values;
 }
 
@@ -93,7 +110,7 @@ enum Source {
 }
 
 /// The pool of a database, made with the first query: an application is declared without the runtime that a pool needs.
-struct Lazy {
+pub(crate) struct Lazy {
     url: DatabaseUrl,
     most: u32,
     pool: OnceLock<Pool>,
@@ -119,26 +136,39 @@ impl Storage {
     /// # Errors
     ///
     /// [`StorageError::InTransaction`] in the tables of a [`Transaction`], which has one connection of its own: a query
-    /// of the pool would not be part of it.
+    /// of the pool would not be part of it. So it is in the handler of an [`idempotent`](crate::Route::idempotent)
+    /// route.
     pub fn pool(&self) -> Result<&Pool, StorageError> {
         match &self.0 {
-            Source::Database(database) => Ok(database.pool()),
-            Source::Transaction(_) => Err(StorageError::InTransaction),
+            Source::Database(database) if Current::of(database).is_none() => Ok(database.pool()),
+            _ => Err(StorageError::InTransaction),
         }
     }
 
     /// Starts several changes that are all stored, or none of them.
     ///
+    /// In the handler of an [`idempotent`](crate::Route::idempotent) route, they join the transaction of the request:
+    /// its end stores them. Dropped there without a commit, they make the request answer `500`, unless it answers an
+    /// error, and nothing of it is stored.
+    ///
     /// # Errors
     ///
     /// When the database does not answer, or [`StorageError::InTransaction`] in the tables of a [`Transaction`].
     pub async fn begin(&self) -> Result<Transaction, StorageError> {
-        Transaction::begin(self.pool()?).await
+        match &self.0 {
+            Source::Database(database) => match Current::of(database) {
+                Some(current) => Transaction::join(current),
+                None => Transaction::begin(database).await,
+            },
+            Source::Transaction(_) => Err(StorageError::InTransaction),
+        }
     }
 
     fn link(&self) -> Link {
         match &self.0 {
-            Source::Database(database) => Link::to(database.pool()),
+            Source::Database(database) => {
+                Current::of(database).map_or_else(|| Link::to(database.pool()), |current| current.place.into())
+            }
             Source::Transaction(place) => place.clone().into(),
         }
     }

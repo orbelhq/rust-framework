@@ -43,7 +43,7 @@ impl Claim {
     /// Tells whether the request has the CSRF token of the session, when it needs one. The time to compare two hashes
     /// says nothing of the token.
     pub(super) fn is_proven<T>(&self, session: &Session<T>) -> bool {
-        self.csrf.as_deref().is_none_or(|sent| sha256(sent) == sha256(&session.csrf_token()))
+        self.csrf.as_deref().is_none_or(|sent| sha256(sent) == sha256(session.csrf_token()))
     }
 }
 

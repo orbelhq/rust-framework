@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 
+use http::Method;
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
-use super::operation::Operation;
+use super::operation::{Operation, describe_header};
+use crate::conditional::TAG_ROLE;
 use crate::config::Config;
 use crate::input::Contracts;
 use crate::router::{Kind, Kinds, Route, RouteError, Segment};
@@ -35,17 +37,26 @@ pub(crate) fn document(config: &Config, routes: &[Route]) -> Result<Document, Ro
     let mut kinds = Kinds::new();
     let paths = paths(routes, &mut kinds, |route| operation(route, Operation::new(&mut schemas, &mut inputs)))?;
     let definitions: Map<String, Value> = inputs.definitions().chain(schemas.take_definitions(true)).collect();
-    let openapi = json!({
+    let mut openapi = whole(config, &paths, &definitions);
+
+    for route in routes {
+        describe_tag(&mut openapi, route);
+    }
+
+    Ok(Document { openapi, inputs, kinds })
+}
+
+/// The `OpenAPI` document of these paths.
+fn whole(config: &Config, paths: &BTreeMap<String, Map<String, Value>>, schemas: &Map<String, Value>) -> Value {
+    json!({
         "openapi": "3.1.1",
         "info": { "title": config.name, "version": config.version },
         "paths": paths,
         "components": {
-            "schemas": definitions,
+            "schemas": schemas,
             "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer" } }
         }
-    });
-
-    Ok(Document { openapi, inputs, kinds })
+    })
 }
 
 /// The operation of a route, and the kinds of the parameters of its path.
@@ -87,6 +98,47 @@ fn operation(route: &Route, mut operation: Operation<'_>) -> Result<Described, R
     members.insert(String::from("tags"), domain(route).into_iter().collect());
     members.extend(route.summary_text().map(|summary| (String::from("summary"), summary.into())));
     Ok((members, kinds))
+}
+
+/// Describes the `ETag` of a success that shows a resource.
+fn describe_tag(openapi: &mut Value, route: &Route) {
+    if route.method() != Method::GET && !shows_resource(openapi, route) {
+        return;
+    }
+
+    let method = route.method().as_str().to_ascii_lowercase();
+    let operation = openapi.get_mut("paths").and_then(|paths| paths.get_mut(route.path().to_string())?.get_mut(method));
+    let responses = operation.and_then(|operation| operation.get_mut("responses")?.as_object_mut());
+    let answers = responses.into_iter().flatten().filter(|(status, _)| ["200", "201"].contains(&status.as_str()));
+
+    answers.for_each(|(_, response)| describe_header(response, "ETag", TAG_ROLE));
+}
+
+/// Tells whether the success of a write shows the same resource as the `GET` of its path, or as that of what it
+/// creates.
+pub(crate) fn shows_resource(openapi: &Value, route: &Route) -> bool {
+    let of = |path: &str, method: &str, status: &str| resource(openapi.get("paths")?.get(path)?.get(method)?, status);
+    let (path, method) = (route.path().to_string(), route.method().as_str().to_ascii_lowercase());
+    let below = openapi.get("paths").and_then(Value::as_object).into_iter().flat_map(Map::keys);
+    let created = below.filter(|read| is_under(read, &path)).map(|read| (of(read, "get", "200"), "201"));
+    let changed = (of(&path, "get", "200"), "200");
+    let mut reads = created.chain([changed]).filter(|(read, _)| read.is_some());
+
+    route.method() != Method::GET && reads.any(|(read, status)| of(&path, &method, status) == read)
+}
+
+/// The name of the resource that an answer of an operation shows.
+fn resource<'document>(operation: &'document Value, status: &str) -> Option<&'document Value> {
+    let answer = operation.get("responses")?.get(status)?;
+
+    answer.pointer("/content/application~1json/schema/properties/data/$ref")
+}
+
+/// Tells whether the path is the other one, then a parameter.
+fn is_under(path: &str, folder: &str) -> bool {
+    let id = path.strip_prefix(folder.trim_end_matches('/')).and_then(|rest| rest.strip_prefix("/{"));
+
+    id.is_some_and(|id| !id.contains('/'))
 }
 
 /// The first word of the path after its version.

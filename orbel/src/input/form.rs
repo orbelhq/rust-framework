@@ -1,5 +1,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::extract::Request;
 
 use crate::upload::Upload;
 
@@ -9,6 +12,24 @@ pub(crate) struct Sent {
     pub(crate) texts: Vec<(String, String)>,
     /// The last file of each field.
     pub(crate) files: HashMap<String, Upload>,
+}
+
+/// A form that was read before the handler asked for it.
+#[derive(Debug, Clone)]
+pub(crate) struct SharedForm(Arc<Sent>);
+
+impl Sent {
+    /// The form, on its way to the extractor through the extensions of the request.
+    pub(crate) fn shared(self) -> SharedForm {
+        SharedForm(Arc::new(self))
+    }
+
+    /// The form that a middleware has read, once.
+    pub(crate) fn taken(request: &mut Request) -> Option<Self> {
+        let SharedForm(sent) = request.extensions_mut().remove()?;
+
+        Arc::into_inner(sent)
+    }
 }
 
 thread_local! {

@@ -121,7 +121,7 @@ async fn leaves_a_domain_that_exists() -> Test {
 async fn adds_each_domain_to_its_version() -> Test {
     let project = project()?;
     made_in(&project, &json!({ "/v2/pigs": named(), "/v1/dogs": named(), "/v2/cats": named() })).await?;
-    let api: String = read(&project, "src/routes/api.rs")?.split_whitespace().collect();
+    let api: String = read(&project, "src/bootstrap/routes.rs")?.split_whitespace().collect();
 
     assert!(api.contains(".version(2,pigs::routes).version(2,cats::routes).version(1,dogs::routes)"), "{api}");
     Ok(())
@@ -144,7 +144,7 @@ async fn tells_that_there_is_nothing_to_write() -> Test {
     let project = project()?;
     write(&project, "openapi.json", &json!({ "paths": { "/v1/cow": named() } }).to_string())?;
     let refused = orbel(&project, &["make", "api"]).await;
-    write(&project, "src/routes/api.rs", "")?;
+    write(&project, "src/bootstrap/routes.rs", "")?;
     let broken = made_in(&project, &json!({ "/v1/dogs": named() })).await?;
 
     assert!(refused.errors.starts_with("Not written: /v1/cow: "), "{refused:?}");

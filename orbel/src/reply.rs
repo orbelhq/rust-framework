@@ -1,13 +1,16 @@
+use std::fmt::Display;
+
 use axum::Extension;
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
-use http::header::{CONTENT_TYPE, HeaderValue, LOCATION};
+use http::header::{CONTENT_TYPE, ETAG, HeaderValue, LOCATION};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::conditional::{TAG_ROLE, version_tag};
 use crate::extract::encoded_segment;
 use crate::openapi::{Describe, Operation};
 use crate::page::{Meta, Page};
@@ -74,6 +77,46 @@ impl<T> Created<T> {
     }
 }
 
+/// An answer that shows a resource with a version of its own, such as an aggregate.
+///
+/// Its `ETag` is this version, `"3"`, and not the hash of its JSON.
+/// [`Precondition::version`](crate::Precondition::version) checks it.
+///
+/// ```
+/// use orbel::{Resource, Versioned};
+///
+/// async fn show() -> Versioned<Resource<&'static str>> {
+///     Versioned { version: 3, answer: Resource("Ada") }
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct Versioned<A, V = i64> {
+    /// The version of the resource: a number, or a text of visible ASCII without a quote.
+    pub version: V,
+    /// What shows the resource, such as [`Resource`] or [`Created`].
+    pub answer: A,
+}
+
+impl<A: IntoResponse, V: Display> IntoResponse for Versioned<A, V> {
+    fn into_response(self) -> Response {
+        let tag = version_tag(&self.version).ok_or_else(|| {
+            Problem::internal(format!("the version `{}` is not visible ASCII without a quote", self.version))
+        });
+
+        tag.map(|tag| ([(ETAG, tag)], self.answer)).into_response()
+    }
+}
+
+impl<A: Describe, V> Describe for Versioned<A, V> {
+    fn describe(operation: &mut Operation<'_>) {
+        A::describe(operation);
+
+        for status in [StatusCode::OK, StatusCode::CREATED] {
+            operation.header(status, "ETag", TAG_ROLE);
+        }
+    }
+}
+
 impl IntoResponse for NoContent {
     fn into_response(self) -> Response {
         StatusCode::NO_CONTENT.into_response()
@@ -120,11 +163,11 @@ fn created_at<T: Serialize>(location: &str, resource: &T) -> Result<Response> {
 
 /// The answer that waits for its `Location`, which only the route knows.
 fn created<T: Serialize>(resource: &T) -> Result<Response> {
-    let resource = serde_json::to_value(resource).map_err(Problem::internal)?;
-    let id = resource.get("id").cloned();
+    let shown = serde_json::to_value(resource).map_err(Problem::internal)?;
+    let id = shown.get("id").cloned();
     let id = id.ok_or_else(|| Problem::internal("a resource without an `id` needs `Created::at`"))?;
 
-    Ok((StatusCode::CREATED, Extension(CreatedId(id)), json(&Envelope { resource: &resource })?).into_response())
+    Ok((StatusCode::CREATED, Extension(CreatedId(id)), json(&Envelope { resource })?).into_response())
 }
 
 /// Adds to the answer of a `POST` route the address of the resource that it created, under the path of the request.
@@ -150,6 +193,7 @@ impl<T: JsonSchema> Describe for Created<T> {
         let schema = envelope(&operation.schema::<T>());
 
         operation.answer(StatusCode::CREATED, &schema);
+        operation.header(StatusCode::CREATED, "Location", "The path of what was created.");
     }
 }
 

@@ -49,8 +49,11 @@ fn server(whole: Throttle, route: Throttle) -> Outcome<Client> {
     Ok(Client::of(App::new(Config::default()).routes(|_| routes).layer(whole).build()?))
 }
 
+/// What is left of the first limit of an answer, the innermost.
 async fn remaining(client: &Client, path: &str) -> Outcome<Option<String>> {
-    Ok(client.get(path).await?.header("ratelimit-remaining").map(str::to_owned))
+    let answer = client.get(path).await?;
+
+    Ok(answer.header("ratelimit").and_then(|limit| limit.split(';').nth(1)).map(str::to_owned))
 }
 
 /// A server whose limits are both counted in the store.
@@ -65,10 +68,10 @@ async fn servers_that_share_a_counter_share_the_limit() -> Outcome<()> {
     let store = Arc::default();
     let (first, second) = (sharing(&store)?, sharing(&store)?);
 
-    assert_eq!(remaining(&first, "/login").await?.as_deref(), Some("1"));
-    assert_eq!(remaining(&second, "/login").await?.as_deref(), Some("0"));
+    assert_eq!(remaining(&first, "/login").await?.as_deref(), Some("a=1"));
+    assert_eq!(remaining(&second, "/login").await?.as_deref(), Some("a=0"));
     assert_eq!(first.get("/login").await?.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(remaining(&second, "/").await?.as_deref(), Some("5"));
+    assert_eq!(remaining(&second, "/").await?.as_deref(), Some("a=5"));
     Ok(())
 }
 

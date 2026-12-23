@@ -19,8 +19,18 @@ pub enum RouteError {
     /// reason.
     #[error("the route `{0}` reads an input whose JSON Schema is not valid: {1}")]
     Input(String, String),
-    /// The version has no route, a day is not written as `2026-12-20`, or the version stops answering before it is
-    /// deprecated.
-    #[error("version {0} has no route to deprecate, a day not written as 2026-12-20, or stops before it is deprecated")]
+    /// It requires an `If-Match` that its handler does not check.
+    #[error("the route `{0}` requires If-Match, but its handler takes no `Precondition`")]
+    Precondition(String),
+    /// It is idempotent but no `POST` nor `PATCH`, as HTTP says so of the others, or it is a tool: an AI agent sends no
+    /// `Idempotency-Key`.
+    #[error("the route `{0}` cannot be idempotent: it is neither a POST nor a PATCH, or it is a tool")]
+    Idempotent(String),
+    /// The version has no route, a day is not written as `2026-12-20`, the version stops answering before it is
+    /// deprecated, or its page is not written as `https://...`.
+    #[error(
+        "version {0} has no route to deprecate, a day not written as 2026-12-20, stops before it is deprecated, or \
+         links a page not written as https://..."
+    )]
     Deprecation(u32),
 }

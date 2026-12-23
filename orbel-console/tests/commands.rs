@@ -61,7 +61,7 @@ async fn shown(line: &[&str]) -> Result<String, Box<dyn Error>> {
     Ok(orbel(tempfile::tempdir()?.path(), line).await?.output)
 }
 
-const COMMANDS: [&str; 20] = [
+const COMMANDS: [&str; 21] = [
     "list",
     "check",
     "up",
@@ -79,6 +79,7 @@ const COMMANDS: [&str; 20] = [
     "mcp",
     "serve",
     "cache clear",
+    "cache prune",
     "db seed",
     "migrate",
     "migrate status",
@@ -189,6 +190,19 @@ async fn empties_the_cache() -> Test {
 }
 
 #[tokio::test]
+async fn deletes_what_has_expired() -> Test {
+    let folder = tempfile::tempdir()?;
+    let cache = App::new(settings(folder.path())?).cache();
+    cache.set("kept", &1, Duration::from_mins(1)).await?;
+    cache.set("expired", &1, Duration::ZERO).await?;
+
+    assert_eq!(orbel(folder.path(), &["cache", "prune"]).await?.output, "Expired entries deleted.\n");
+    assert_eq!((cache.get("kept").await?, folder.path().join("cache").read_dir()?.count()), (Some(1), 1));
+    assert_eq!(answer(&["cache", "prune"]).await?, json!({ "pruned": true }));
+    Ok(())
+}
+
+#[tokio::test]
 async fn creates_the_next_migration() -> Test {
     let folder = tempfile::tempdir()?;
     let make = async |name| orbel(folder.path(), &["make", "migration", name]).await;
@@ -220,7 +234,7 @@ async fn says_why_a_command_fails() -> Test {
         ("routes", "the route `GET users` has a malformed path: write it as `/users/{id}`"),
         ("serve", "the route `GET users` has a malformed path: write it as `/users/{id}`"),
         ("mcp", "the route `GET users` has a malformed path: write it as `/users/{id}`"),
-        ("migrate", "The API has no migrations: declare them with `.migrations(...)` in src/routes/api.rs."),
+        ("migrate", "The API has no migrations: declare them with `.migrations(...)` in src/bootstrap/app.rs."),
     ];
 
     for (command, reason) in expected {

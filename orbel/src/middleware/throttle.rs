@@ -19,13 +19,15 @@ use crate::reply::Result;
 /// The host bits of the address that counts for a client: a /64 in IPv6, the smallest network that a provider hands
 /// out, and the address itself in IPv4.
 const CLIENT_HOST_BITS: (u32, u32) = (64, 0);
-/// The header of the requests that the client has left.
-const REMAINING: HeaderName = HeaderName::from_static("ratelimit-remaining");
+/// The headers of a limit, and of what is left of it (draft-ietf-httpapi-ratelimit-headers).
+const POLICY: HeaderName = HeaderName::from_static("ratelimit-policy");
+const LEFT: HeaderName = HeaderName::from_static("ratelimit");
 
 /// Limits each client, by its IP address, to a number of requests per window: beyond it, `429` with `Retry-After`.
 ///
-/// Every answer carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`. The requests are counted in
-/// the memory of the process, so each instance of the API has its own count, unless they share one: see
+/// Every answer carries the limit in `RateLimit-Policy`, `"60-per-60s";q=60;w=60`, and what is left of it in
+/// `RateLimit`, `"60-per-60s";a=59;w=42`: 59 requests in the 42 seconds until the next window. The requests are
+/// counted in the memory of the process, so each instance of the API has its own count, unless they share one: see
 /// [`Throttle::shared`]. Behind a load balancer, set `TRUSTED_PROXIES`, or every client shares the address of the
 /// balancer. An IPv6 client is counted by its /64. That memory has an end: past 100,000 clients in a window, the new
 /// ones are counted by network. A flood from many networks is stopped in front of the API, not here.
@@ -36,8 +38,8 @@ const REMAINING: HeaderName = HeaderName::from_static("ratelimit-remaining");
 /// let throttle = orbel::Throttle::new(60, Duration::from_mins(1));
 /// ```
 ///
-/// Its clones share the same count, for one limit on two routes. A request that goes through several limits shows the
-/// one that has the fewest requests left. A window starts at a fixed time, not at the first request of the client, so
+/// Its clones share the same count, for one limit on two routes. The limit of a sign-in, inside that of the API, is
+/// listed beside it. A window starts at a fixed time, not at the first request of the client, so
 /// that the requests of two windows may follow each other.
 #[derive(Debug, Clone)]
 pub struct Throttle {
@@ -66,11 +68,11 @@ impl Throttle {
         let usage = self.hit(client).await?;
 
         if usage.count > usage.limit {
-            return Err(usage.refusal());
+            return Err(usage.refusal()?);
         }
 
         let mut response = next.run(request).await;
-        usage.show(response.headers_mut());
+        usage.show(response.headers_mut())?;
         Ok(response)
     }
 
@@ -81,7 +83,7 @@ impl Throttle {
         let reset = self.reset(now);
         let count = counter.hit(name, network(client, CLIENT_HOST_BITS), now + reset).await?;
 
-        Ok(Usage { limit: self.requests, count, reset })
+        Ok(Usage { limit: self.requests, seconds: self.seconds, count, reset })
     }
 
     /// The seconds until the next window at `now`, in seconds since the Unix epoch.
@@ -121,39 +123,48 @@ impl<S> Layer<S> for Throttle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Usage {
     limit: u32,
+    seconds: u64,
     count: u32,
     reset: u64,
 }
 
 impl Usage {
-    const fn remaining(self) -> u32 {
-        self.limit.saturating_sub(self.count)
-    }
+    /// Adds the limit to those of an answer, unless one inside it has the same numbers.
+    fn show(self, headers: &mut HeaderMap) -> Result<()> {
+        let [policy, left] = self.headers()?;
 
-    /// Shows the limit in the headers of an answer, unless they show one inside it that is as close or closer.
-    fn show(self, headers: &mut HeaderMap) {
-        let shown = headers.get(REMAINING).and_then(|shown| shown.to_str().ok()?.parse::<u32>().ok());
-
-        if shown.is_none_or(|shown| self.remaining() < shown) {
-            headers.extend(self.headers());
+        if !headers.get_all(POLICY).iter().any(|listed| listed == policy) {
+            headers.append(POLICY, policy);
+            headers.append(LEFT, left);
         }
+
+        Ok(())
     }
 
-    fn headers(self) -> HeaderMap {
-        HeaderMap::from_iter([
-            (HeaderName::from_static("ratelimit-limit"), HeaderValue::from(self.limit)),
-            (REMAINING, HeaderValue::from(self.remaining())),
-            (HeaderName::from_static("ratelimit-reset"), HeaderValue::from(self.reset)),
-        ])
+    /// The limit, then what is left of it.
+    fn headers(self) -> Result<[HeaderValue; 2]> {
+        let Self { limit, seconds, count, reset } = self;
+        let name = format!("\"{limit}-per-{seconds}s\"");
+        let left = limit.saturating_sub(count);
+        let [policy, left] = [format!("{name};q={limit};w={seconds}"), format!("{name};a={left};w={reset}")];
+
+        Ok([header(policy)?, header(left)?])
     }
 
-    fn refusal(self) -> Problem {
+    fn refusal(self) -> Result<Problem> {
         let detail = format!("Retry in {} seconds.", self.reset);
-        let problem =
-            Problem::new(StatusCode::TOO_MANY_REQUESTS, detail).with_header(RETRY_AFTER, HeaderValue::from(self.reset));
+        let [policy, left] = self.headers()?;
+        let problem = Problem::new(StatusCode::TOO_MANY_REQUESTS, detail);
 
-        self.headers().iter().fold(problem, |problem, (name, value)| problem.with_header(name.clone(), value.clone()))
+        Ok(problem
+            .with_header(RETRY_AFTER, HeaderValue::from(self.reset))
+            .with_header(POLICY, policy)
+            .with_header(LEFT, left))
     }
+}
+
+fn header(text: String) -> Result<HeaderValue> {
+    HeaderValue::try_from(text).map_err(Problem::internal)
 }
 
 fn unix_time() -> u64 {

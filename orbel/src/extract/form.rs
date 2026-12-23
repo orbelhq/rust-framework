@@ -7,7 +7,7 @@ use tempfile::{NamedTempFile, TempPath};
 use tokio::io::AsyncWriteExt;
 use tokio::task::spawn_blocking;
 
-use super::{FORM, in_time, media_type, too_large};
+use super::{in_time, is_form, too_large, uncompressed};
 use crate::input::{Contracts, Sent};
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
@@ -59,12 +59,13 @@ impl<T: DeserializeOwned + JsonSchema + 'static, S: Send + Sync> FromRequest<S> 
 
     async fn from_request(request: Request, _: &S) -> Result<Self> {
         let contract = Contracts::find::<T>(request.extensions())?;
+        uncompressed(request.headers())?;
 
-        if media_type(request.headers()).is_none_or(|media| media != FORM) {
+        if !is_form(request.headers()) {
             return Err(Problem::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send the body as multipart/form-data."));
         }
 
-        contract.read_form(in_time(read(request)).await?).map(Self)
+        contract.read_form(sent(request).await?).map(Self)
     }
 }
 
@@ -73,6 +74,19 @@ impl<T: JsonSchema + 'static> Describe for Form<T> {
         operation.form::<T>();
         operation.refusal(StatusCode::UNPROCESSABLE_ENTITY);
     }
+}
+
+/// The form that an idempotent route has read, or else that of the body.
+async fn sent(mut request: Request) -> Result<Sent> {
+    match Sent::taken(&mut request) {
+        Some(sent) => Ok(sent),
+        None => read_form(request).await,
+    }
+}
+
+/// The form of the body.
+pub(crate) async fn read_form(request: Request) -> Result<Sent> {
+    in_time(read(request)).await
 }
 
 async fn read(request: Request) -> Result<Sent> {

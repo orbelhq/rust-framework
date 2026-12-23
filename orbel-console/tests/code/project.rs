@@ -12,26 +12,40 @@ pub(crate) type Test = Result<(), Box<dyn Error>>;
 /// The lints of every project, which `orbel-check` pins with the first files.
 const LINTS: &str = include_str!("../../../orbel-check/config/lints.toml");
 
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 9] = [
     ("clippy.toml", include_str!("../../../orbel-check/config/clippy-config.toml")),
     ("rustfmt.toml", include_str!("../../../orbel-check/config/rustfmt-config.toml")),
     ("rust-toolchain.toml", include_str!("../../../orbel-check/config/toolchain.toml")),
     (".cargo/config.toml", include_str!("../../../orbel-check/config/cargo-config.toml")),
     ("xtask/src/main.rs", include_str!("../../../orbel-check/config/xtask.rs")),
     ("src/lib.rs", LIBRARY),
-    ("src/routes/api.rs", API),
+    ("src/bootstrap.rs", BOOTSTRAP),
+    ("src/bootstrap/app.rs", APP),
+    ("src/bootstrap/routes.rs", ROUTES),
 ];
 
-const LIBRARY: &str = "//! An API.\n\nmod routes {\n    pub(crate) mod api;\n}\n\npub use routes::api::api;\n";
+const LIBRARY: &str = "//! An API.\n\nmod bootstrap;\n\npub use bootstrap::api;\n";
 
-const API: &str = r#"use orbel::{App, Config};
+const BOOTSTRAP: &str = "//! What starts the API.\n\nmod app;\nmod routes;\n\npub use routes::api;\n";
 
-/// The API: its middlewares, the domains of each version, its migrations and its seeds.
-#[must_use]
-pub fn api(config: Config) -> App {
+const APP: &str = r#"use orbel::{App, Config};
+
+/// What every domain shares.
+pub(super) fn app(config: Config) -> App {
     App::new(config).migrations(sqlx::migrate!("database/migrations"))
 }
 "#;
+
+const ROUTES: &str = "use orbel::{App, Config};
+
+use super::app::app;
+
+/// The API: the domains of each version.
+#[must_use]
+pub fn api(config: Config) -> App {
+    app(config)
+}
+";
 
 /// A project named `my-api`, with the dependencies that the code of a domain needs.
 pub(crate) fn project() -> Result<TempDir, Box<dyn Error>> {

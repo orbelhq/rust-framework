@@ -34,6 +34,7 @@ const DEBUG_ENVIRONMENTS: [&str; 3] = ["local", "development", "testing"];
 /// | `UPLOAD_PATH` | `storage/uploads` | The folder of the uploads |
 /// | `SESSION_LIFETIME` | `7200` | How long a session lasts, in seconds, 400 days at most |
 /// | `SESSION_COOKIE` | `false` | Reads the session of a browser from its cookie too |
+/// | `IDEMPOTENCY_LIFETIME` | `86400` | How long an idempotent route keeps an answer, in seconds |
 /// | `DATABASE_URL` | `sqlite:storage/database.sqlite` | `sqlite:...`, `postgres://...` or `mysql://...` |
 /// | `DATABASE_MAX_CONNECTIONS` | `25` | The most connections open at once to the database |
 /// | `TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` names the client: `10.0.0.0/8,192.168.1.10` |
@@ -66,6 +67,8 @@ pub struct Config {
     pub session_lifetime: Duration,
     /// Reads the session of a browser from its cookie too, with a CSRF token on a request that changes something.
     pub session_cookie: bool,
+    /// How long a route that is [`idempotent`](crate::Route::idempotent) keeps its answer.
+    pub idempotency_lifetime: Duration,
     /// The proxies in front of the API.
     pub trusted_proxies: Vec<IpNet>,
     /// The variables themselves, where the project reads its own settings.
@@ -136,6 +139,7 @@ impl Default for Config {
             upload_path: PathBuf::from("storage/uploads"),
             session_lifetime: Duration::from_hours(2),
             session_cookie: false,
+            idempotency_lifetime: Duration::from_hours(24),
             trusted_proxies: Vec::new(),
             variables: Variables::default(),
         }
@@ -174,6 +178,7 @@ impl Config {
             upload_path: variables.get("UPLOAD_PATH")?.unwrap_or(defaults.upload_path),
             session_lifetime: variables.get("SESSION_LIFETIME")?.map_or(defaults.session_lifetime, seconds),
             session_cookie: variables.get("SESSION_COOKIE")?.unwrap_or(false),
+            idempotency_lifetime: variables.get("IDEMPOTENCY_LIFETIME")?.map_or(defaults.idempotency_lifetime, seconds),
             trusted_proxies: variables.list("TRUSTED_PROXIES", range)?,
             ..defaults
         })
@@ -197,7 +202,7 @@ fn address(variables: &Variables, default: SocketAddr) -> Result<SocketAddr, Con
     known.ok_or(ConfigError::Variable("HOST"))
 }
 
-/// A lifetime of 0 would open no session.
+/// A lifetime of 0 would open no session, and keep no answer.
 fn seconds(count: NonZeroU32) -> Duration {
     Duration::from_secs(count.get().into())
 }

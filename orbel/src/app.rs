@@ -2,38 +2,20 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use axum::Extension;
-use axum::middleware::{from_fn, map_request, map_response};
-use axum::response::Response;
-use serde_json::Value;
 use sqlx::migrate::Migrator;
-use tower::ServiceBuilder;
-use tower_http::catch_panic::CatchPanicLayer;
 use tower_sessions_core::SessionStore;
 
-use crate::api::{Api, Endpoint};
 use crate::cache::Cache;
-use crate::client::identified;
 use crate::config::Config;
-use crate::deprecation::Deprecation;
-use crate::docs::documentation;
-use crate::extract::limited;
-use crate::health::probes;
-use crate::input::Contracts;
-use crate::mcp::{Toolbox, input};
-use crate::middleware::{Hosts, own_hosts_only};
-use crate::openapi::{Document, document};
-use crate::outgoing::{finished, panicked};
-use crate::problem::with_shown_cause;
-use crate::router::{Middleware, Paths, Route, RouteError, Routes, into_axum, refuse_method};
+use crate::deprecation::{Deprecation, Deprecations};
+use crate::router::{Middleware, Route, Routes};
 use crate::server::log;
-use crate::session::{SessionGuard, Sessions};
+use crate::session::Sessions;
 use crate::storage::{Seed, Seeds, Storage, StorageError};
 use crate::upload::Uploads;
-use crate::version::versioned;
 
 /// A middleware put around the routes of an API.
-type Around = Box<dyn Fn(axum::Router) -> axum::Router + Send + Sync>;
+pub(crate) type Around = Box<dyn Fn(axum::Router) -> axum::Router + Send + Sync>;
 
 /// An API being declared: everything that it serves is read from here.
 ///
@@ -63,14 +45,14 @@ type Around = Box<dyn Fn(axum::Router) -> axum::Router + Send + Sync>;
 /// restarts the API on a failure would restart it in vain. No middleware runs around them: let the proxy keep these
 /// paths for the probes. In debug, `GET /docs` shows the routes and `GET /openapi.json` their document.
 pub struct App {
-    config: Config,
-    storage: Storage,
+    pub(crate) config: Config,
+    pub(crate) storage: Storage,
     session_store: Option<Arc<dyn SessionStore>>,
-    layers: Vec<Around>,
-    routes: Vec<Route>,
-    deprecations: Vec<Deprecation>,
+    pub(crate) layers: Vec<Around>,
+    pub(crate) routes: Vec<Route>,
+    pub(crate) deprecations: Deprecations,
     migrations: Option<Migrator>,
-    seeds: Seeds,
+    pub(crate) seeds: Seeds,
 }
 
 impl App {
@@ -83,7 +65,7 @@ impl App {
             session_store: None,
             layers: Vec::new(),
             routes: Vec::new(),
-            deprecations: Vec::new(),
+            deprecations: Deprecations::default(),
             migrations: None,
             seeds: Vec::new(),
         }
@@ -161,7 +143,15 @@ impl App {
     /// version goes on answering after this day, until you remove it.
     #[must_use]
     pub fn deprecate(mut self, version: u32, since: &'static str, sunset: Option<&'static str>) -> Self {
-        self.deprecations.push(Deprecation { version, since, sunset });
+        self.deprecations.add(Deprecation { version, since, sunset });
+        self
+    }
+
+    /// Links the page that explains the end of a deprecated version, in the header `Link` of its answers:
+    /// `deprecation_link(1, "https://example.com/changes/v2")`.
+    #[must_use]
+    pub fn deprecation_link(mut self, version: u32, page: &'static str) -> Self {
+        self.deprecations.link(version, page);
         self
     }
 
@@ -199,7 +189,8 @@ impl App {
     }
 
     /// Serves the API on the address of its configuration until an interrupt or, on Unix, a `SIGTERM`: see
-    /// [`Api::run`]. It writes the log on the standard output, unless the project has set a subscriber of `tracing`.
+    /// [`Api::run`](crate::Api::run). It writes the log on the standard output, unless the project has set a subscriber
+    /// of `tracing`.
     ///
     /// # Errors
     ///
@@ -211,71 +202,6 @@ impl App {
 
         Ok(api.run().await?)
     }
-
-    /// Checks the routes, and makes the API ready to answer.
-    ///
-    /// # Errors
-    ///
-    /// The first route that can never answer as it is written, or the first version whose deprecation makes no sense.
-    pub fn build(mut self) -> Result<Api, RouteError> {
-        let mut paths = Paths::new(&self.routes)?;
-        self.routes = self.deprecations.iter().try_fold(self.routes, |routes, policy| policy.announce(routes))?;
-        let Document { openapi, inputs, kinds } = document(&self.config, &self.routes)?;
-        let openapi = Arc::new(openapi);
-        let endpoints = self.routes.iter().map(|route| Endpoint::new(route, input(&openapi, route))).collect();
-        let toolbox = Toolbox::new(&openapi, &self.routes, &mut paths)?;
-        let answered = toolbox.beside(self.careful(into_axum(&self.routes, &kinds)));
-        let service = finished(self.served(self.around(answered, Arc::new(inputs)), paths, &openapi));
-
-        Ok(Api {
-            service,
-            config: Arc::new(self.config),
-            openapi,
-            endpoints,
-            storage: self.storage,
-            seeds: self.seeds.into(),
-        })
-    }
-
-    /// The routes, whose panics are answered, and whose errors show their cause in debug.
-    fn careful(&self, routes: axum::Router) -> axum::Router {
-        let caught = routes.layer(CatchPanicLayer::custom(panicked));
-
-        if self.config.debug { caught.layer(map_response(show_cause)) } else { caught }
-    }
-
-    /// The routes behind the middlewares of the API, and those that every API has.
-    fn around(&self, routes: axum::Router, inputs: Arc<Contracts>) -> axum::Router {
-        let layered = self.layers.iter().rev().fold(routes, |routes, layer| layer(routes));
-        let known = layered
-            .layer(from_fn(own_hosts_only))
-            .layer(Extension(Hosts::new(&self.config)))
-            .layer(map_request(limited))
-            .layer(Extension(SessionGuard::new(self.sessions(), self.config.session_cookie)))
-            .layer(Extension(inputs));
-
-        self.careful(known)
-    }
-
-    /// The routes, with those that answer before the middlewares and the check of the host: a load balancer calls the
-    /// API by its address.
-    fn served(&self, routes: axum::Router, paths: Paths, openapi: &Arc<Value>) -> axum::Router {
-        let trusted = self.config.trusted_proxies.clone();
-        let versions = ServiceBuilder::new()
-            .map_request(move |request| identified(request, &trusted))
-            .map_request(move |request| versioned(request, &paths))
-            .service(routes);
-
-        axum::Router::new()
-            .merge(probes(&self.storage))
-            .merge(documentation(&self.config, openapi))
-            .method_not_allowed_fallback(refuse_method)
-            .fallback_service(versions)
-    }
-}
-
-async fn show_cause(response: Response) -> Response {
-    with_shown_cause(response)
 }
 
 impl fmt::Debug for App {

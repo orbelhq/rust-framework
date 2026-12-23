@@ -24,7 +24,13 @@ struct Book {
 }
 
 impl Model for Book {
+    type Id = i64;
+
     const TABLE: &'static str = "books";
+
+    fn id(&self) -> &i64 {
+        &self.id
+    }
 
     fn values(&self) -> Values {
         let Self { id: _, title, isbn, pages, lent, added } = self;
@@ -123,7 +129,7 @@ async fn read_some(books: &Table<Book>) -> Outcome<()> {
     let found = books.find_many([2, 9, 2]).await?;
 
     assert_eq!(found, HashMap::from([(2, Book { id: 2, ..book("Dune", Some(612)) })]));
-    assert_eq!(books.find_many([]).await?, HashMap::new());
+    assert_eq!(books.find_many(Vec::<i64>::new()).await?, HashMap::new());
     assert_eq!(books.select().filter("pages", Some(None::<i64>)).first().await?, None);
     Ok(())
 }
@@ -243,16 +249,6 @@ async fn keeps_the_rows_in_a_server() -> Outcome<()> {
     }
 
     Ok(())
-}
-
-#[test]
-fn needs_the_address_of_a_known_database() {
-    let wrong =
-        ["redis://localhost", "", "postgres://localhost/api?sslmode=wrong", "mysql://localhost/api?ssl-mode=no"];
-
-    for url in wrong {
-        assert_eq!(url.parse::<orbel::DatabaseUrl>().err(), Some(orbel::DatabaseUrlError), "{url}");
-    }
 }
 
 /// A database in memory lives as long as its connection: a second one would not see its tables.

@@ -35,6 +35,10 @@ use super::Operation;
 /// }
 /// ```
 pub trait Describe {
+    /// Tells whether it checks the `If-Match` of the request, as [`Precondition`](crate::Precondition) does. A write
+    /// whose arguments do not refuses the header.
+    const CHECKS_VERSION: bool = false;
+
     /// Describes the value in the operation of its route.
     fn describe(_: &mut Operation<'_>) {}
 }
@@ -64,6 +68,8 @@ impl<T: Describe, E> Describe for Result<T, E> {
 /// Two extractors as one argument, `(Path(id), precondition): (Path<i64>, Precondition)`, for a handler that needs more
 /// than three; or an answer with more headers.
 impl<A: Describe, B: Describe> Describe for (A, B) {
+    const CHECKS_VERSION: bool = A::CHECKS_VERSION || B::CHECKS_VERSION;
+
     fn describe(operation: &mut Operation<'_>) {
         A::describe(operation);
         B::describe(operation);

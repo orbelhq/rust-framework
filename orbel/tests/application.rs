@@ -23,7 +23,13 @@ struct Member {
 }
 
 impl Model for Member {
+    type Id = i64;
+
     const TABLE: &'static str = "members";
+
+    fn id(&self) -> &i64 {
+        &self.id
+    }
 
     fn values(&self) -> Values {
         vec![("name", self.name.clone().into()), ("email", self.email.clone().into())]

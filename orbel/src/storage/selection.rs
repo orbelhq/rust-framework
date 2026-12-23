@@ -17,7 +17,7 @@ use crate::page::{Page, Paging};
 /// }
 /// ```
 #[must_use]
-pub struct Selection<T> {
+pub struct Selection<T: Model> {
     records: Box<dyn Records<T>>,
     query: Query,
 }
@@ -62,7 +62,7 @@ impl<T: Model> Selection<T> {
     }
 }
 
-impl<T> fmt::Debug for Selection<T> {
+impl<T: Model> fmt::Debug for Selection<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Selection").field("query", &self.query).finish_non_exhaustive()
     }

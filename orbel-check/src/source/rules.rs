@@ -4,7 +4,7 @@ use proc_macro2::Ident;
 use syn::{Attribute, Block, Expr, FnArg, Signature};
 
 use super::Checker;
-use super::attributes::refusals;
+use super::attributes::{derived, refusals};
 use crate::meter;
 use crate::names;
 use crate::violation::Violation;
@@ -110,6 +110,10 @@ impl Checker<'_> {
     pub(super) fn attribute(&mut self, attribute: &Attribute, line: usize) {
         for message in refusals(attribute) {
             self.flag(line, message);
+        }
+
+        for path in derived(&attribute.meta) {
+            self.used(&path, line);
         }
     }
 

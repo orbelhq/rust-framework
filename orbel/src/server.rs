@@ -8,11 +8,11 @@ use axum_server::{Handle, Server};
 use tokio::net::TcpListener;
 use tokio::signal;
 use tokio::task::JoinSet;
+use tokio::time::sleep;
 use tower::ServiceExt as _;
 use tracing::Level;
 
 use crate::api::Api;
-use crate::cache::Cache;
 
 /// How long a client may take to send the headers of a request, or to send the next request of its connection.
 const HEADERS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -21,12 +21,12 @@ const HEADERS_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEADERS_BYTES: usize = 64 * 1024;
 /// How long the requests in flight have to finish once the server stops.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often the expired entries of the cache, the sessions among them, are removed.
-const PRUNE_INTERVAL: Duration = Duration::from_mins(15);
+/// How often the expired entries of the cache, the sessions among them, and the expired answers are removed.
+const PRUNE_INTERVAL: Duration = Duration::from_hours(1);
 
 impl Api {
     /// Serves the API on the address of its configuration until an interrupt or, on Unix, a `SIGTERM`. Meanwhile, it
-    /// removes the expired files of `CACHE_PATH` every 15 minutes.
+    /// [prunes](Self::prune) what has expired every hour.
     ///
     /// # Errors
     ///
@@ -34,11 +34,19 @@ impl Api {
     pub async fn run(self) -> io::Result<()> {
         let listener = TcpListener::bind(self.config().address).await?;
         let stop = stop_signal()?;
-        let pruning = JoinSet::from_iter([Cache::new(&self.config().cache_path).prune_every(PRUNE_INTERVAL)]);
+        let pruning = JoinSet::from_iter([self.clone().prune_every(PRUNE_INTERVAL)]);
         let served = self.serve(listener, stop).await;
         drop(pruning);
 
         served
+    }
+
+    /// Prunes the API now, then after each `pause`, without end. When it cannot, it warns, and the API goes on.
+    async fn prune_every(self, pause: Duration) {
+        loop {
+            self.prune().await.unwrap_or_else(|error| tracing::warn!(%error, "what has expired could not be removed"));
+            sleep(pause).await;
+        }
     }
 
     /// Serves the API on `listener` until `stop` ends, then lets the requests in flight finish, for 10 seconds.
