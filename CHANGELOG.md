@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.0-alpha.10] - 2026-12-23
+
 ### Changed
 
 - **Breaking:** the migrations of a project are in `src/database/migrations/`, beside its seeds: one folder holds the
