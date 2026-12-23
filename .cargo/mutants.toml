@@ -4,3 +4,7 @@ cap_lints = true
 all_features = true
 # The tests of orbel-check read the repository.
 copy_vcs = true
+# A mutant that never ends is stopped after twice the time of the tests of the unchanged code, and two minutes at least:
+# these tests last about 15 seconds, or 100 when they also build a whole project. The default is five times.
+timeout_multiplier = 2.0
+minimum_test_timeout = 120.0
