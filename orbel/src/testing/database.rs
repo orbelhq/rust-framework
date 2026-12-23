@@ -26,7 +26,10 @@ impl TestDatabase {
         let url = project.of_tests();
         let lock: Option<Lock> = match Pool::new(&url.outside(), 1) {
             #[cfg(feature = "sqlite")]
-            Pool::Sqlite(_) => None,
+            Pool::Sqlite(pool) => {
+                pool.close().await;
+                None
+            }
             #[cfg(feature = "postgres")]
             Pool::Postgres(pool) => {
                 Some(Box::new(server::held(pool.acquire().await?.detach(), (&server::POSTGRES, url.name())).await?))
