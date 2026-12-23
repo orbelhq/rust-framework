@@ -47,16 +47,17 @@ impl Cache {
         Self(Folder::new(path.into()))
     }
 
-    /// The value of the key: `None` when it is missing, expired or damaged.
+    /// The value of the key: `None` when it is missing, expired, damaged, or of another type, such as the one that it
+    /// had before a deployment.
     ///
     /// # Errors
     ///
-    /// When its file cannot be read, or holds a value of another type.
+    /// When its file cannot be read.
     pub async fn get<T: DeserializeOwned>(&self, key: &str) -> io::Result<Option<T>> {
         let entry = self.blocking(key, |folder, key| folder.read(&key)).await?;
         let live = entry.filter(Entry::is_live);
 
-        Ok(live.map(|entry| serde_json::from_value(entry.value)).transpose()?)
+        Ok(live.and_then(|entry| serde_json::from_value(entry.value).ok()))
     }
 
     /// Keeps the value under the key for `lifetime`, or for ever with `None`.

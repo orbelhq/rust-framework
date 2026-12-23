@@ -64,11 +64,13 @@ async fn computes_a_missing_value_once() -> Test {
 }
 
 #[tokio::test]
-async fn refuses_a_value_of_another_type() -> Test {
+async fn computes_again_a_value_whose_type_changed() -> Test {
     let (_folder, cache) = cache()?;
-    cache.set("name", &"Ada", None).await?;
+    cache.set("total", &"Ada", None).await?;
 
-    assert_eq!(cache.get::<u8>("name").await.err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+    assert_eq!(cache.get::<u8>("total").await?, None);
+    assert_eq!(cache.remember("total", HOUR, async || Ok::<_, io::Error>(7)).await?, 7);
+    assert_eq!(cache.get("total").await?, Some(7));
     Ok(())
 }
 

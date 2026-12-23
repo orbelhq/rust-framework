@@ -22,6 +22,7 @@ use crate::problem::Problem;
 use crate::reply::Result;
 use crate::token::hexadecimal;
 
+use guard::session_over;
 use owner::Owner;
 
 pub use database::DatabaseSessions;
@@ -83,8 +84,16 @@ impl<T: DeserializeOwned, S: Sync> FromRequestParts<S> for Session<T> {
         let Session { token, owner, values } = found
             .ok_or_else(|| Problem::internal("a route whose handler takes a `Session` needs `.require_session()`"))?;
 
-        Ok(Self { token, owner, values: serde_json::from_value(values).map_err(Problem::internal)? })
+        Ok(Self { token, owner, values: serde_json::from_value(values).map_err(|error| outdated(&error))? })
     }
+}
+
+/// The answer to a session whose values have another type, such as the one that they had before a deployment: the
+/// client signs in again.
+fn outdated(error: &serde_json::Error) -> Problem {
+    tracing::warn!(%error, "a session does not hold the values that the handler reads");
+
+    session_over()
 }
 
 impl<T> Describe for Session<T> {}

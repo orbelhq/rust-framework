@@ -2,16 +2,24 @@ use axum::extract::Request;
 use http::Uri;
 use http::uri::PathAndQuery;
 
-/// Puts the request under the version that `Accept-Version` chose, when its path names none.
-pub(crate) fn versioned(mut request: Request) -> Request {
+use crate::router::Paths;
+
+/// Puts the request under the version that `Accept-Version` chose, when its path names none and leads to no route as it
+/// is.
+pub(crate) fn versioned(mut request: Request, paths: &Paths) -> Request {
     let chosen = request.headers().get("accept-version").and_then(|version| version.to_str().ok());
-    let number = chosen.and_then(number).filter(|_| !has_version(request.uri().path()));
+    let number = chosen.and_then(number).filter(|_| is_open(request.uri().path(), paths));
 
     if let Some(uri) = number.and_then(|number| under(request.uri(), number)) {
         *request.uri_mut() = uri;
     }
 
     request
+}
+
+/// Tells whether `Accept-Version` may choose the version of the path.
+fn is_open(path: &str, paths: &Paths) -> bool {
+    !has_version(path) && !paths.contain(path)
 }
 
 /// Tells whether the path names its version: `/v1` or `/v2/users`.
