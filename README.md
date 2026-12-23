@@ -43,7 +43,7 @@ cargo run
 ```
 
 Your API answers on http://localhost:8000. To add the crate to a project of yours, name the pre-release, since Cargo
-never picks one by itself: `cargo add orbel@0.1.0-alpha.6`.
+never picks one by itself: `cargo add orbel@0.1.0-alpha.7`.
 
 ## A Quick Example
 

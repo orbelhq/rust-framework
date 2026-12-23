@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.0-alpha.7] - 2026-12-23
+
 ### Added
 
 - `get("/rates", list).cache(Duration::from_hours(1))`: a client uses the answer for that time without asking again.
