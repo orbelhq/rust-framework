@@ -32,7 +32,7 @@ const APP: &str = r#"use orbel::{App, Config};
 
 /// What every domain shares.
 pub(super) fn app(config: Config) -> App {
-    App::new(config).migrations(sqlx::migrate!("database/migrations"))
+    App::new(config).migrations(sqlx::migrate!("src/database/migrations"))
 }
 "#;
 

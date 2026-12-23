@@ -16,7 +16,7 @@ pub fn api(config: Config) -> App {
         .deprecate(2, "2026-01-01", None)
         .version(3, people::routes)
         .version(3, orders::routes)
-        .migrations(sqlx::migrate!("database/migrations"))
+        .migrations(sqlx::migrate!("src/database/migrations"))
 }
 "#;
 
