@@ -29,6 +29,30 @@ async fn post(headers: &[(&str, &str)], message: &Value) -> std::result::Result<
     client()?.send(request.body(message.to_string().into())?).await
 }
 
+#[tokio::test]
+async fn answers_a_body_that_is_no_message_with_an_error_of_the_protocol() -> Test {
+    for (body, code) in [("{", -32700), ("", -32700), ("[]", -32600), ("null", -32600), ("{}", -32600)] {
+        let request = Request::post("/mcp").header("content-type", "application/json").body(body.into())?;
+
+        assert_eq!(refusal(&client()?.send(request).await?)?, (400, json!(code)), "{body}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn takes_a_text_or_an_integer_as_the_id_of_a_message() -> Test {
+    for id in [json!(null), json!(true), json!(1.5), json!({})] {
+        let refused = post(&[], &json!({ "jsonrpc": "2.0", "id": id, "method": "ping" })).await?;
+
+        assert_eq!(refusal(&refused)?, (400, json!(-32600)), "{id}");
+    }
+
+    let named = post(&[], &json!({ "jsonrpc": "2.0", "id": "a", "method": "ping" })).await?;
+    assert_eq!(named.at("/id")?, "a");
+    Ok(())
+}
+
 /// The status, and the code of the JSON-RPC error.
 fn refusal(answer: &Answer) -> serde_json::Result<(u16, Value)> {
     Ok((answer.status().as_u16(), answer.at("/error/code")?))

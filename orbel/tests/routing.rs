@@ -126,12 +126,15 @@ async fn ignores_one_slash_at_the_end() -> Test {
 }
 
 /// What no route of the version takes, or whose value is not of the type of its parameter.
-const MISSING: [&str; 7] = [
+const MISSING: [&str; 10] = [
     "/v1",
     "/v1/users/ada",
     "/v1/users//avatar",
     "/v1/users/%FF",
     "/v1/posts/a%2Fb/comments/3",
+    "/v1/posts/..%5C../comments/3",
+    "/v1/posts/%zz/comments/3",
+    "/v1/posts/%4/comments/3",
     "/v1/posts/%2E%2E/comments/3",
     "/v1/users/7/avatar/large",
 ];

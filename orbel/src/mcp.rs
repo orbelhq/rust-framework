@@ -14,10 +14,10 @@ use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing;
 use http::{HeaderMap, StatusCode};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::extract::read_object;
+use crate::extract::{parsed, read_content};
 use crate::middleware::Hosts;
 use crate::problem::Problem;
 use crate::reply::Result;
@@ -87,7 +87,7 @@ async fn receive(
 ) -> Result<Response> {
     let sender = Sender::of(&request, &hosts)?;
     let signed_in = guard.knows(guard.claim(&request)).await?;
-    let message = match checked(read_object(request).await?, &sender.headers) {
+    let message = match checked(&read_content(request).await?, &sender.headers) {
         Ok(message) => message.signed(signed_in),
         Err(answer) => return Ok(*answer),
     };
@@ -156,7 +156,20 @@ impl Toolbox {
         let tool = self.tools.iter().find(|tool| tool.name == name && tool.is_open(message));
         let call = tool.and_then(|tool| self.request(tool, message, sender));
 
-        call.map_or_else(|| Received::Answered(unusable(tool, name).answer(message.id.as_ref())), Received::Call)
+        call.map_or_else(|| Received::Answered(self.unusable(tool.is_some(), message)), Received::Call)
+    }
+
+    /// The answer to the call of a tool that does not exist, or whose path has a parameter without a value, or a value
+    /// that leads to another route: a mistake that the agent reads.
+    fn unusable(&self, is_known: bool, message: &Message) -> Response {
+        if !is_known {
+            return Refusal::unknown_tool(message.text("name").unwrap_or_default()).answer(message.id.as_ref());
+        }
+
+        let text = "Send a valid value for each parameter of the path.";
+        let mistake = json!({ "content": [{ "type": "text", "text": text }], "isError": true });
+
+        message::result(message.id.as_ref(), &self.signed(mistake))
     }
 
     /// The request of a tool; `None` when its arguments lead to no route, or to another one.
@@ -206,17 +219,12 @@ fn discovery() -> Value {
 }
 
 /// The message of a body, or the answer to one that does not follow the protocol.
-fn checked(body: Map<String, Value>, headers: &HeaderMap) -> std::result::Result<Message, Box<Response>> {
-    let message = Message::parse(body).map_err(|refusal| refusal.answer(None))?;
+fn checked(content: &[u8], headers: &HeaderMap) -> std::result::Result<Message, Box<Response>> {
+    let body = parsed(content).map_err(|_| Refusal::unreadable());
+    let message = body.and_then(Message::parse).map_err(|refusal| refusal.answer(None))?;
 
     match version::check(headers, &message) {
         Ok(()) => Ok(message),
         Err(refusal) => Err(refusal.answer(message.id.as_ref()).into()),
     }
-}
-
-/// Why a tool cannot be called: it does not exist, or its path has a parameter without a value, or a value that leads
-/// to another route.
-fn unusable(tool: Option<&Tool>, name: &str) -> Refusal {
-    if tool.is_some() { Refusal::arguments() } else { Refusal::unknown_tool(name) }
 }

@@ -79,12 +79,17 @@ impl Hosts {
     }
 }
 
-/// Answers `421` to a request to another host than those of the API.
+/// Answers `421` to a request to another host than those of the API, and `400` to one that names two.
 pub(crate) async fn own_hosts_only(
     Extension(hosts): Extension<Hosts>,
     request: Request,
     next: Next,
 ) -> Result<Response> {
+    // Of two hosts, a proxy could have checked one and the API read the other (RFC 9112 §3.2).
+    if request.headers().get_all(HOST).iter().nth(1).is_some() {
+        return Err(Problem::new(StatusCode::BAD_REQUEST, "Send one Host header."));
+    }
+
     if hosts.are_checked && !called(&request).is_some_and(|authority| hosts.include(&authority)) {
         return Err(Problem::new(StatusCode::MISDIRECTED_REQUEST, "This API does not answer this host."));
     }

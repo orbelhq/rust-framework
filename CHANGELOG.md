@@ -6,6 +6,25 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- `page` goes up to 1000000000, `+1` and `01` are no pages, and the last `page` of a repeated key counts, as for the other
+  parameters. `Paging::new` refuses a number beyond `Paging::MAX_NUMBER`.
+- An email address has a domain with a dot: `ada@localhost` is refused, and so is `Ada <ada@example.com>`.
+- The OpenAPI document reads as the ones of the other languages: `3.1.0`, the scheme `Session` and the schema `PageMeta`,
+  the `400` of a route with a body and the `404` of one with a path parameter, and no `tags`.
+
+### Fixed
+
+- A space around a number of a query string, `?age=+36`, is refused.
+- A body of `/mcp` that is not JSON, or no message, gets the error of the protocol. The `id` of a message is a text or an
+  integer, and a tool call whose path argument is missing gets a result that the agent reads.
+
+### Security
+
+- A request with two `Host` headers answers `400`: a proxy could have checked the other one.
+- A path parameter never holds a backslash, nor a `%` that encodes nothing: it answers `404`.
+
 ## [0.1.0-alpha.7] - 2026-12-23
 
 ### Added

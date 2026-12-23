@@ -38,7 +38,10 @@ impl Contract {
 
     /// The contract of a schema, where a type that contains itself refers to its definition.
     fn compiled(schema: Value) -> std::result::Result<Arc<Self>, ValidationError<'static>> {
-        let options = jsonschema::options().should_validate_formats(true).with_format("uri", is_web_url);
+        let options = jsonschema::options()
+            .should_validate_formats(true)
+            .with_format("uri", is_web_url)
+            .with_format("email", is_email);
         let validator = options.build(&schema)?;
 
         Ok(Arc::new(Self { schema, validator }))
@@ -120,6 +123,29 @@ fn refer<'form>(form: &mut Value, files: impl Iterator<Item = &'form String>) {
 /// The value as its Rust type, or the 422 of the first field that the type refuses.
 fn typed<T: DeserializeOwned>(sent: Value) -> Result<T> {
     serde_path_to_error::deserialize(sent).map_err(|error| refusal::of_type(&error))
+}
+
+/// Tells whether the text is an address that a mail server of the Internet can have: without a name, nor quotes, on a
+/// domain with a dot.
+fn is_email(text: &str) -> bool {
+    let (user, domain) = text.split_once('@').unwrap_or_default();
+    let (names, last) = domain.rsplit_once('.').unwrap_or_default();
+
+    user.split('.').all(is_atom)
+        && names.split('.').chain([last]).all(is_label)
+        && last.starts_with(|letter: char| letter.is_ascii_alphabetic())
+}
+
+/// A part of the user of an address, between two dots (RFC 5322 §3.2.3).
+fn is_atom(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~".contains(&byte))
+}
+
+/// A part of a domain, between two dots.
+fn is_label(text: &str) -> bool {
+    let is_whole = !text.is_empty() && !text.starts_with('-') && !text.ends_with('-');
+
+    is_whole && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 /// Tells whether the text is an absolute `http` or `https` URL: another scheme, such as `javascript`, is a danger in

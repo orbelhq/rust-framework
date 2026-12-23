@@ -24,7 +24,7 @@ pub(crate) use form::read_form;
 pub use json::Json;
 pub(crate) use json::read_bytes;
 #[cfg(feature = "mcp")]
-pub(crate) use json::read_object;
+pub(crate) use json::{parsed, read_content};
 pub use query::Query;
 
 /// The largest body read, 128 KiB.
@@ -73,6 +73,7 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T>
 impl<T: JsonSchema> Describe for Path<T> {
     fn describe(operation: &mut Operation<'_>) {
         operation.path_parameters::<T>();
+        operation.refusal(StatusCode::NOT_FOUND);
     }
 }
 

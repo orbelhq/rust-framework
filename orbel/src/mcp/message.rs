@@ -21,13 +21,13 @@ pub(super) struct Refusal {
 }
 
 impl Message {
-    pub(super) fn parse(mut body: Map<String, Value>) -> Result<Self, Refusal> {
+    pub(super) fn parse(mut body: Value) -> Result<Self, Refusal> {
         let method = body.get("method").and_then(Value::as_str).map(str::to_owned);
-        let known = body.get("jsonrpc").is_some_and(|version| version == "2.0");
-        let params = body.remove("params").as_mut().and_then(Value::as_object_mut).map(std::mem::take);
+        let known = body.get("jsonrpc").is_some_and(|version| version == "2.0") && body.get("id").is_none_or(is_id);
+        let params = body.get_mut("params").and_then(Value::as_object_mut).map(std::mem::take);
 
         let message = method.map(|method| Self {
-            id: body.remove("id"),
+            id: body.get("id").cloned(),
             method,
             params: params.unwrap_or_default(),
             signed_in: false,
@@ -77,13 +77,18 @@ impl Refusal {
         refusal(StatusCode::OK, -32602, &format!("Unknown tool: {name}"))
     }
 
-    pub(super) fn arguments() -> Self {
-        refusal(StatusCode::OK, -32602, "Invalid arguments: send a valid value for each parameter of the path")
+    pub(super) fn unreadable() -> Self {
+        refusal(StatusCode::BAD_REQUEST, -32700, "Parse error")
     }
 
     pub(super) fn answer(self, id: Option<&Value>) -> Response {
         (self.status, Json(json!({ "jsonrpc": "2.0", "id": id, "error": self.error }))).into_response()
     }
+}
+
+/// Tells whether the id of a message is one of the protocol, a text or an integer.
+fn is_id(id: &Value) -> bool {
+    id.is_string() || id.is_i64() || id.is_u64()
 }
 
 /// A JSON-RPC error of this code, sent with this HTTP status.
