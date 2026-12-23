@@ -137,11 +137,10 @@ Every release is listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Documentation
 
-The guide on [orbelhq.com](https://orbelhq.com) covers PHP and Go today; the one for Rust is not written yet. Until
-then:
+The guide on [orbelhq.com](https://orbelhq.com) covers PHP and Go today. For Rust, until it is there:
 
-- the [README of the skeleton](https://github.com/orbelhq/rust#readme) shows how to add a domain, use a database and find a
-  bug with the log;
+- the [README of the skeleton](https://github.com/orbelhq/rust#readme) is the guide: the forms of a domain,
+  the versions of a resource, the retries, the databases, the features and the log;
 - its [skills](https://github.com/orbelhq/rust/tree/0.x/.ai/skills) explain each task, step by step, for you and your
   coding agent;
 - `cargo doc --open -p orbel` shows the documentation of every public item.

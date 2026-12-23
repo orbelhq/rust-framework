@@ -94,6 +94,63 @@ jobs:
               --features "orbel/$database,orbel-console/$database" --locked -- -D warnings
           done
 
+  # The first projects of a core: the skeleton and its examples hold with this one before it is published. On a pull
+  # request only: the branch of the skeleton follows once the core is on crates.io.
+  skeleton:
+    name: Skeleton
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      SKELETON: https://github.com/orbelhq/rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: rustup toolchain install
+
+      # A change that breaks the skeleton comes with a branch of the same name there.
+      - name: The skeleton
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          found=$(git ls-remote --heads "$SKELETON" "refs/heads/$BRANCH")
+          if [ -n "$found" ]; then
+            git clone --depth 1 --branch "$BRANCH" "$SKELETON" "$RUNNER_TEMP/skeleton"
+          else
+            echo "The skeleton has no branch $BRANCH: this is its default one."
+            git clone --depth 1 "$SKELETON" "$RUNNER_TEMP/skeleton"
+          fi
+
+      # The settings of Cargo on this machine give the crates of this repository: a manifest that did would be refused.
+      - name: The core of this repository in the skeleton
+        run: |
+          printf '[patch.crates-io]\n' >> "$HOME/.cargo/config.toml"
+          for crate in orbel orbel-check orbel-console; do
+            printf '%s = { path = "%s" }\n' "$crate" "$GITHUB_WORKSPACE/$crate" >> "$HOME/.cargo/config.toml"
+          done
+          version=$(cargo pkgid --package orbel | sed 's/.*[#@]//')
+          cd "$RUNNER_TEMP/skeleton"
+          sed -i -E "/^orbel/s/\"=[^\"]+\"/\"=$version\"/" Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ runner.temp }}/skeleton
+
+      - name: The skeleton with this core
+        working-directory: ${{ runner.temp }}/skeleton
+        run: |
+          cargo xtask fast
+          cargo test --workspace --locked
+
+      - name: Its examples with this core
+        working-directory: ${{ runner.temp }}/skeleton
+        run: sh scripts/examples.sh fast
+
   duplication:
     name: Duplication
     runs-on: ubuntu-latest
