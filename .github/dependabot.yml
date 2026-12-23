@@ -3,7 +3,7 @@ updates:
   # The workflows pin each action to a commit SHA; Dependabot moves the pins forward.
   - package-ecosystem: github-actions
     directory: /
-    target-branch: 0.x
+    target-branch: 1.x
     schedule:
       interval: weekly
     groups:
@@ -14,7 +14,7 @@ updates:
 
   - package-ecosystem: cargo
     directory: /
-    target-branch: 0.x
+    target-branch: 1.x
     schedule:
       interval: weekly
     groups:
@@ -29,7 +29,7 @@ updates:
   # jscpd, for the Duplication job. Dependabot may not change a file under .github/ but the workflows.
   - package-ecosystem: npm
     directory: /tools/jscpd
-    target-branch: 0.x
+    target-branch: 1.x
     schedule:
       interval: weekly
     commit-message:

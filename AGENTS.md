@@ -8,7 +8,7 @@ This is the core of the Orbel framework for Rust: the library crate `orbel`, the
 Application code never lives here: it lives in a project started from the skeleton `orbelhq/rust`, whose
 `cargo xtask check` runs the same `orbel-check`.
 
-Work starts from the branch of the version, `0.x`, and pull requests target it. Add a module only when a task asks for
+Work starts from the branch of the version, `1.x`, and pull requests target it. Add a module only when a task asks for
 it: no placeholder, no empty layer.
 
 ## Verify
@@ -40,7 +40,7 @@ On a pull request, the CI also refuses:
 - a copy of 5 lines and 70 tokens in the code of the crates (`Duplication`, with jscpd): `npm ci --prefix tools/jscpd`,
   then the command of `.github/workflows/ci.yml`;
 - tests that miss more than 15 % of the mutants of the lines changed (`Mutation`, with cargo-mutants 27.1.0):
-  `git diff origin/0.x...HEAD > /tmp/changes.diff`, then `cargo mutants --in-diff /tmp/changes.diff`, with the two
+  `git diff origin/1.x...HEAD > /tmp/changes.diff`, then `cargo mutants --in-diff /tmp/changes.diff`, with the two
   servers above.
 
 ## Limits (blocking)
