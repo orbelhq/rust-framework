@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.0-alpha.8] - 2026-12-23
+
 ### Added
 
 - A handler takes up to five extractors, each one an argument of its own.

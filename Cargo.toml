@@ -3,7 +3,7 @@ members = ["orbel", "orbel-check", "orbel-console", "xtask"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
@@ -13,9 +13,9 @@ authors = ["Orbel contributors"]
 
 [workspace.dependencies]
 # crates.io reads the version, this repository the path: change it with that of the workspace.
-orbel = { version = "=0.1.0-alpha.7", path = "orbel", default-features = false }
-orbel-console = { version = "=0.1.0-alpha.7", path = "orbel-console" }
-orbel-check = { version = "=0.1.0-alpha.7", path = "orbel-check" }
+orbel = { version = "=0.1.0-alpha.8", path = "orbel", default-features = false }
+orbel-console = { version = "=0.1.0-alpha.8", path = "orbel-console" }
+orbel-check = { version = "=0.1.0-alpha.8", path = "orbel-check" }
 async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false, features = ["json", "multipart", "tokio"] }
 axum-server = { version = "0.9.2", default-features = false }
