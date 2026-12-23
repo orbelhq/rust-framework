@@ -218,7 +218,7 @@ pub(crate) async fn tagged_write(request: Request, next: Next) -> Result<Respons
     let (path, is_change) = (request.uri().path().to_owned(), is_change(request.method()));
     let response = next.run(request).await;
 
-    if shows_resource(&response, (&path, is_change)) { tagged(response, false).await } else { Ok(response) }
+    if shows_resource(&response, &path, is_change) { tagged(response, false).await } else { Ok(response) }
 }
 
 /// Tells whether the method writes the resource that a `GET` of the same path shows.
@@ -226,7 +226,7 @@ pub(crate) fn is_change(method: &Method) -> bool {
     [Method::PUT, Method::PATCH].contains(method)
 }
 
-fn shows_resource(response: &Response, (path, is_change): (&str, bool)) -> bool {
+fn shows_resource(response: &Response, path: &str, is_change: bool) -> bool {
     let location = response.headers().get(LOCATION).and_then(|location| location.to_str().ok()?.rsplit_once('/'));
 
     match response.status() {

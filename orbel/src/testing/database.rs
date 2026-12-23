@@ -32,11 +32,11 @@ impl TestDatabase {
             }
             #[cfg(feature = "postgres")]
             Pool::Postgres(pool) => {
-                Some(Box::new(server::held(pool.acquire().await?.detach(), (&server::POSTGRES, url.name())).await?))
+                Some(Box::new(server::held(pool.acquire().await?.detach(), &server::POSTGRES, url.name()).await?))
             }
             #[cfg(feature = "mysql")]
             Pool::MySql(pool) => {
-                Some(Box::new(server::held(pool.acquire().await?.detach(), (&server::MYSQL, url.name())).await?))
+                Some(Box::new(server::held(pool.acquire().await?.detach(), &server::MYSQL, url.name()).await?))
             }
         };
 

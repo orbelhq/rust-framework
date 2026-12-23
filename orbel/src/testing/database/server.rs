@@ -26,7 +26,7 @@ pub(super) const MYSQL: Server = Server {
 };
 
 /// The connection, which holds the lock of its database, emptied.
-pub(super) async fn held<C>(mut connection: C, (server, name): (&Server, &str)) -> sqlx::Result<C>
+pub(super) async fn held<C>(mut connection: C, server: &Server, name: &str) -> sqlx::Result<C>
 where
     C: Connection,
     for<'own> &'own mut C: Executor<'own, Database = C::Database>,

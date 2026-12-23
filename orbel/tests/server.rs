@@ -85,7 +85,7 @@ async fn serves_until_it_is_stopped() -> Test {
 }
 
 /// The status line of the answer to a target, sent with this `Host`.
-async fn asked(address: SocketAddr, (target, host): (&str, &str)) -> io::Result<String> {
+async fn asked(address: SocketAddr, target: &str, host: &str) -> io::Result<String> {
     let request = format!("{target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
     let answer = exchange(address, &request).await?;
 
@@ -103,7 +103,7 @@ async fn answers_a_target_that_is_no_path() -> Test {
         ("GET http://api.example.com/slow", "evil.example", "200 OK"),
         ("GET http://evil.example/slow", "api.example.com", "421 Misdirected Request"),
     ] {
-        assert_eq!(asked(server.address, (target, host)).await?, format!("HTTP/1.1 {status}"), "{target}");
+        assert_eq!(asked(server.address, target, host).await?, format!("HTTP/1.1 {status}"), "{target}");
     }
 
     Ok(())

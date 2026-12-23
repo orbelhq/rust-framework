@@ -73,13 +73,14 @@ async fn log_of(path: &str) -> std::result::Result<String, Box<dyn Error + Send 
 
 /// The log of `GET path`, sent with the request id `req-1` in the traces of these parents.
 async fn log_with(parents: &[&str], path: &str) -> std::result::Result<String, Box<dyn Error + Send + Sync>> {
-    log_as(Config::default(), (parents, path)).await
+    log_as(Config::default(), parents, path).await
 }
 
 /// The log of an API with these settings.
 async fn log_as(
     config: Config,
-    (parents, path): (&[&str], &str),
+    parents: &[&str],
+    path: &str,
 ) -> std::result::Result<String, Box<dyn Error + Send + Sync>> {
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(Level::TRACE);
@@ -110,7 +111,7 @@ async fn logs_each_request_without_its_query_string() -> Test {
 #[tokio::test]
 async fn writes_the_line_of_a_request_at_its_level() -> Test {
     for level in [Level::ERROR, Level::WARN, Level::INFO, Level::DEBUG, Level::TRACE] {
-        let log = log_as(Config { access_log_level: level, ..Config::default() }, (&[], "/user")).await?;
+        let log = log_as(Config { access_log_level: level, ..Config::default() }, &[], "/user").await?;
 
         assert!(log.contains(&format!("{level} request{{id=\"req-1\"")), "{log}");
     }

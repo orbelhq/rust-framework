@@ -96,7 +96,8 @@ impl Sessions {
     async fn open<T: Serialize + Send + Sync>(&self, owner: Owner, values: T) -> io::Result<Session<T>> {
         let session = Session { token: token::random()?, owner, values };
         let kept = serde_json::to_value((&session.owner, &session.values))?;
-        let mut record = record(&session.token, (SESSION, kept), self.lifetime);
+        let mut record = record(&session.token, self.lifetime);
+        record.data.insert(SESSION.to_owned(), kept);
         self.store.create(&mut record).await.map_err(io::Error::other)?;
 
         Ok(session)
@@ -122,7 +123,8 @@ impl Sessions {
     /// When the store cannot be read or written: the sessions may then go on.
     pub async fn end_all(&self, account: &str) -> io::Result<()> {
         let key = owner::key(account);
-        let mut record = record(&key, (MARK, token::random()?.into()), MARK_LIFETIME);
+        let mut record = record(&key, MARK_LIFETIME);
+        record.data.insert(MARK.to_owned(), token::random()?.into());
         self.store.save(&record).await.map_err(io::Error::other)?;
 
         // Some stores, such as that of Redis, save only a record that exists. When two calls create the first mark at
@@ -182,7 +184,8 @@ impl Sessions {
     /// Marks the token as rotated: the id of the mark, and whether it is the first. The others ask for an id that is
     /// taken, so that the store gives them another one.
     async fn mark_rotated(&self, token: &str) -> Result<(Id, bool)> {
-        let mut mark = record(&format!("rotated:{token}"), (ROTATED, Value::Null), self.lifetime);
+        let mut mark = record(&format!("rotated:{token}"), self.lifetime);
+        mark.data.insert(ROTATED.to_owned(), Value::Null);
         let asked = mark.id;
         self.store.create(&mut mark).await.map_err(Problem::internal)?;
 
@@ -231,11 +234,11 @@ impl Sessions {
     }
 }
 
-/// A record that has one value, at its place.
-fn record(key: &str, (place, kept): (&str, Value), lifetime: Duration) -> Record {
+/// A record that keeps nothing yet.
+fn record(key: &str, lifetime: Duration) -> Record {
     let expiry_date = OffsetDateTime::now_utc() + lifetime;
 
-    Record { id: id(key), data: HashMap::from([(place.to_owned(), kept)]), expiry_date }
+    Record { id: id(key), data: HashMap::new(), expiry_date }
 }
 
 fn set_cookie(token: &str, lifetime: Duration) -> String {

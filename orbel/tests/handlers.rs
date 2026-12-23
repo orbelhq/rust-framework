@@ -6,11 +6,11 @@ use std::io;
 use orbel::axum::body::{Body, Bytes, HttpBody};
 use orbel::axum::extract::Request;
 use orbel::axum::response::{IntoResponse, Response};
-use orbel::header::ETAG;
+use orbel::header::{ETAG, IF_MATCH};
 use orbel::testing::Client;
 use orbel::{
-    App, ClientIp, Config, HeaderMap, HeaderName, Json, Method, Path, Resource, RouteError, Routes, State, StatusCode,
-    get, post,
+    App, ClientIp, Config, HeaderMap, HeaderName, Json, Method, Path, Precondition, Query, Resource, RouteError,
+    Routes, State, StatusCode, get, post, put,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -34,10 +34,22 @@ struct Seat {
 
 async fn write(
     State(state): State<&'static str>,
-    (Path(id), headers): (Path<u8>, HeaderMap),
+    Path(id): Path<u8>,
+    headers: HeaderMap,
     Json(sent): Json<Search>,
 ) -> Resource<Value> {
     Resource(json!([state, id, headers.contains_key("host"), sent.word]))
+}
+
+/// The version that the client read, among what else a handler takes.
+async fn rewrite(
+    State(state): State<&'static str>,
+    Path(id): Path<u8>,
+    Query(asked): Query<Search>,
+    precondition: Precondition,
+    Json(sent): Json<Search>,
+) -> orbel::Result<Resource<Value>> {
+    Ok(Resource(json!([state, id, asked.word, precondition.expected::<u64>()?, sent.word])))
 }
 
 async fn length(content: Request) -> Resource<Option<u64>> {
@@ -79,20 +91,27 @@ async fn empty_for_head(request: Request) -> Response {
 }
 
 fn client() -> Result<Client, RouteError> {
-    let three = Routes::new([post("/words/{id}", write)]).with_state("state");
+    let long = Routes::new([post("/words/{id}", write), put("/words/{id}", rewrite).require_precondition()])
+        .with_state("state");
     let short = Routes::new([post("/short", word).max_body(20)]);
     let bodies =
         Routes::new([post("/length", length), get("/client", client_ip), get("/stream", stream)]).group("", short);
     let files = Routes::new([get("/file", file), get("/text", empty_for_head), get("/weak", weakly_tagged)]);
 
-    App::new(Config::default()).routes(|_| three.group("", bodies).group("", files)).build().map(Client::of)
+    App::new(Config::default()).routes(|_| long.group("", bodies).group("", files)).build().map(Client::of)
 }
 
 #[tokio::test]
-async fn takes_up_to_three_arguments_and_a_pair_as_one() -> Test {
+async fn takes_up_to_five_arguments() -> Test {
     let written = client()?.post("/words/4", &json!({ "word": "a" })).await?;
 
     assert_eq!(written.at("/data")?, json!(["state", 4, true, "a"]));
+
+    let client = client()?;
+    let request = client.request(Method::PUT, "/words/4?word=b").header(IF_MATCH, "\"7\"");
+    let rewritten = request.json(&json!({ "word": "a" })).send().await?;
+
+    assert_eq!(rewritten.at("/data")?, json!(["state", 4, "b", 7, "a"]));
     Ok(())
 }
 

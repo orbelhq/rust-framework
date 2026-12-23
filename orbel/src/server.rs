@@ -59,7 +59,7 @@ impl Api {
         tracing::info!(address = %listener.local_addr()?, "serving");
         let (handle, timeouts) = (Handle::new(), self.config().timeouts);
         // Dropped with this future, the set ends the task that waits for the stop.
-        let stopping = JoinSet::from_iter([stop_after(stop, (handle.clone(), timeouts.shutdown))]);
+        let stopping = JoinSet::from_iter([stop_after(stop, handle.clone(), timeouts.shutdown)]);
         let service = self.into_service().map_request(|request: http::Request<_>| request.map(Body::new));
         let service = ServiceExt::into_make_service_with_connect_info::<SocketAddr>(service);
         let served = server(listener, timeouts).handle(handle).serve(service).await;
@@ -69,7 +69,7 @@ impl Api {
     }
 }
 
-async fn stop_after(stop: impl Future<Output = ()> + Send, (handle, limit): (Handle<SocketAddr>, Duration)) {
+async fn stop_after(stop: impl Future<Output = ()> + Send, handle: Handle<SocketAddr>, limit: Duration) {
     stop.await;
     tracing::info!("shutting down");
     handle.graceful_shutdown(Some(limit));

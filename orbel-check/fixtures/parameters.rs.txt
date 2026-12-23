@@ -27,3 +27,32 @@ impl Build for Point {
         Self
     }
 }
+
+fn hidden(key: &str, (place, kept): (&str, String), lifetime: u64) {}
+
+fn borrowed(pair: &(i32, (i32, i32)), last: i32) {}
+
+fn paired((name, kept): (&str, String), lifetime: u64) {}
+
+async fn optional(account: Option<Session<Account>>, first: i32, second: i32, third: i32) {}
+
+async fn update(
+    State(users): State<Users>,
+    Path(id): Path<i64>,
+    account: Session<Account>,
+    precondition: orbel::Precondition,
+    Json(params): Json<Params>,
+) {
+}
+
+async fn shared((Path(id), precondition): (Path<i64>, Precondition), request: Request, next: Next) {}
+
+async fn own(State(users): State<Users>, language: Language, currency: Currency, unit: Unit, zone: Zone) {}
+
+async fn lent(request: &Request, paging: &Paging, path: &Path, next: Next, id: i64) {}
+
+fn no_handler(users: State<Users>, id: Path<i64>, paging: Paging, params: Json<Params>) {}
+
+impl Users {
+    async fn no_method(&self, id: Path<i64>, paging: Paging, query: Query<Params>, params: Json<Params>) {}
+}

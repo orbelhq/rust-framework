@@ -18,6 +18,7 @@ mod place;
 mod role;
 #[cfg(test)]
 mod scratch;
+mod signature;
 mod source;
 mod strict;
 mod syntax;

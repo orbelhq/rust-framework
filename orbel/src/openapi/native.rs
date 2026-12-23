@@ -65,8 +65,7 @@ impl<T: Describe, E> Describe for Result<T, E> {
     }
 }
 
-/// Two extractors as one argument, `(Path(id), precondition): (Path<i64>, Precondition)`, for a handler that needs more
-/// than three; or an answer with more headers.
+/// Two extractors as one argument, which Axum takes too; or an answer with more headers.
 impl<A: Describe, B: Describe> Describe for (A, B) {
     const CHECKS_VERSION: bool = A::CHECKS_VERSION || B::CHECKS_VERSION;
 

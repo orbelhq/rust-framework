@@ -52,7 +52,7 @@ pub(super) struct Write {
 }
 
 impl<S: Clone + Send + Sync + 'static> Route<S> {
-    pub(super) fn new<D, H: DescribeHandler<D>>((method, path): (Method, &str), service: MethodRouter<S>) -> Self {
+    pub(super) fn new<D, H: DescribeHandler<D>>(method: Method, path: &str, service: MethodRouter<S>) -> Self {
         Self {
             method,
             path: Template::new(path),

@@ -2,3 +2,10 @@
 12: `moved_and_named`: parameters 4 is over the limit of 3
 17: `sum`: parameters 4 is over the limit of 3
 22: `build`: parameters 4 is over the limit of 3
+31: `hidden`: parameters 4 is over the limit of 3
+33: `borrowed`: parameters 4 is over the limit of 3
+37: `optional`: parameters 4 is over the limit of 3
+50: `own`: parameters 4 is over the limit of 3
+52: `lent`: parameters 4 is over the limit of 3
+54: `no_handler`: parameters 4 is over the limit of 3
+57: `no_method`: parameters 4 is over the limit of 3

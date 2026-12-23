@@ -64,6 +64,12 @@ fn limits_the_parameters_of_a_function() {
 }
 
 #[test]
+fn counts_no_line_of_a_function_that_only_lists_routes() {
+    let expected = include_str!("../../fixtures/lists.expected");
+    assert_eq!(report("src/users/routes.rs", include_str!("../../fixtures/lists.rs.txt")), expected);
+}
+
+#[test]
 fn limits_the_length_of_a_file_and_of_its_lines() {
     let text = format!("// {}\n{}", "x".repeat(118), "\n".repeat(300));
     let expected =

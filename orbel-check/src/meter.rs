@@ -1,10 +1,11 @@
 use syn::visit::{self, Visit};
 use syn::{
     BinOp, Block, Expr, ExprAsync, ExprBinary, ExprBlock, ExprClosure, ExprConst, ExprForLoop, ExprIf, ExprLoop,
-    ExprMatch, ExprTryBlock, ExprUnsafe, ExprWhile, Item, LocalInit, Macro, PatGuard, Stmt,
+    ExprMatch, ExprTryBlock, ExprUnsafe, ExprWhile, Item, LocalInit, Macro, PatGuard, Signature, Stmt,
 };
 
 use crate::expansion::expressions;
+use crate::signature::lists_routes;
 
 /// Cyclomatic complexity of a function.
 const MAX_COMPLEXITY: usize = 5;
@@ -29,12 +30,15 @@ struct Meter {
     nesting: usize,
 }
 
-/// The limits that the function of `body` breaks, one message each.
-pub(crate) fn breaches(body: &Block) -> Vec<String> {
+/// The limits that the function breaks, one message each. The list of the routes of a domain may be long, as a table.
+pub(crate) fn breaches(signature: &Signature, body: &Block) -> Vec<String> {
     let mut meter = Meter { complexity: 1, ..Meter::default() };
     meter.visit_block(body);
 
-    over([meter.measures().as_slice(), &[("lines", body_lines(body), MAX_LINES)]].concat())
+    let is_list = lists_routes(signature) && body.stmts.len() == 1 && meter.is_declarative();
+    let lines = if is_list { 0 } else { body_lines(body) };
+
+    over([meter.measures().as_slice(), &[("lines", lines, MAX_LINES)]].concat())
 }
 
 /// The limits that the value of a constant breaks, each of its closures measured alone as a function. A table may be
@@ -74,6 +78,11 @@ impl Meter {
             ("statements", self.statements, MAX_STATEMENTS),
             ("nesting depth", self.nesting, MAX_NESTING),
         ]
+    }
+
+    /// Tells whether the code decides nothing, and holds no block and no closure.
+    const fn is_declarative(&self) -> bool {
+        self.complexity == 1 && self.nesting == 0
     }
 
     /// Visits a block one level deeper.

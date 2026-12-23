@@ -49,9 +49,9 @@ On a pull request, the CI also refuses:
 | --- | --- | --- |
 | Cyclomatic complexity of a function | 5 | strict rules |
 | Statements of a function, closures included | 12 | strict rules |
-| Lines between the braces of a function | 20 | strict rules, clippy `too_many_lines` |
+| Lines between the braces of a function, but for one that only lists routes | 20 | strict rules |
 | Nesting of blocks, closures included | 2 | strict rules |
-| Parameters of a function or a constructor, beside `self` | 3 | strict rules |
+| Parameters of a function or a constructor, beside `self` and the extractors of a handler | 3 | strict rules |
 | Uses of a file of a domain against its role: a table outside its service, HTTP in its service, the handlers of another domain | 0 | strict rules |
 | Vague names (`data`, `item(s)`, `temp`, `tmp`, `helper(s)`, `manager(s)`, `util(s)`, `foo`, `bar`, `baz`), as a whole name or a word of one, `data2` too | 0 | strict rules, clippy `disallowed_names` |
 | Lines of a file / characters of a line | 300 / 120 | strict rules, rustfmt |
@@ -66,6 +66,11 @@ On a pull request, the CI also refuses:
   the arguments and the blocks of a macro call too. Each closure of a constant is measured on its own.
 - Nesting: `if`, `match`, loops, closures and bare, `async`, `const` and `unsafe` blocks each open a level. An
   `else if` continues its `if`; the braces of a closure or of a match arm do not open a second level.
+- Parameters: each element of a tuple is one, so that a tuple hides none. In an `async fn` without `self`, what Axum
+  gives is none: `State`, `Path`, `Query`, `Paging`, `Precondition`, `Session`, `ClientIp`, `Extension`, `HeaderMap`,
+  `Json`, `Form`, `Request` and `Next`, taken by value. An extractor of the project counts.
+- Lines: a function that answers `Routes` by one expression, without a branch, a closure or a block, is a list. Its
+  lines do not count, those of any other function do.
 - A function nested in another is measured on its own. Names that a trait imposes (`type Item`, `fn next`) are
   not checked.
 - The limits hold for tests too. Tests return `Result` and use `?`; they never `unwrap`.
@@ -99,7 +104,8 @@ These cannot be checked by a tool; the reviewer refuses the pull request.
   only splits a function in two).
 
 Known blind spots of the tools, left to review: what a macro call holds that is neither an expression nor a block, the
-limits in doctests, branches inside combinators (`map_or`, `and_then`), a branch on the line of another one, which the
+limits in doctests, a tuple under the name of a type or inside another type, a type of the project that has the name of
+an extractor, branches inside combinators (`map_or`, `and_then`), a branch on the line of another one, which the
 coverage counts as covered, a test that asserts nothing, a `let _outcome` that drops an error, an index of a map,
 another name for a thing that a role never uses, the code of a git submodule, and a condition that no platform meets.
 

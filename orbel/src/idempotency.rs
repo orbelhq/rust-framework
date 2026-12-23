@@ -58,7 +58,8 @@ impl Actor {
 
 /// Answers a request with the answer that its key already got, or else runs it and keeps its answer.
 pub(crate) async fn once(
-    (State(lease), Extension(keys)): (State<Lease>, Extension<Keys>),
+    State(lease): State<Lease>,
+    Extension(keys): Extension<Keys>,
     request: Request,
     next: Next,
 ) -> Result<Response> {
