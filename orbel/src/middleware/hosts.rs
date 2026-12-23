@@ -92,7 +92,12 @@ pub(crate) async fn own_hosts_only(
     Ok(next.run(request).await)
 }
 
-/// The host and the port that the client called.
+/// The host and the port that the client called: those of a target that is a whole URL count, and not the header
+/// (RFC 9112 §3.2.2).
 pub(crate) fn called(request: &Request) -> Option<Authority> {
+    if let Some(authority) = request.uri().authority() {
+        return Some(authority.clone());
+    }
+
     request.headers().get(HOST)?.to_str().ok()?.parse().ok()
 }

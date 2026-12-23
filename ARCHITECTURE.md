@@ -23,7 +23,7 @@ Api::run (server.rs)               the connection: timeouts, graceful stop; each
 └─ finished (outgoing.rs)          X-Request-Id, the span and the line of the log; on the answer: nosniff,
    │                               Content-Security-Policy, Referrer-Policy, Cache-Control, Vary, gzip (gzip.rs), the
    │                               `instance` of a problem; 503 when WRITE_TIMEOUT ends before the handler
-   ├─ GET /health, GET /ready      answered here, whatever the host; 503 while the database does not answer (health.rs)
+   ├─ GET /health, GET /ready      answered here, whatever the host; 503 while the database, or a check, does not (health.rs)
    ├─ GET /docs, GET /openapi.json answered here, in debug only (docs.rs)
    ├─ identified (client.rs)       ClientIp, read behind TRUSTED_PROXIES
    ├─ versioned (version.rs)       Accept-Version: 1 makes /users the path /v1/users, unless /users is a route

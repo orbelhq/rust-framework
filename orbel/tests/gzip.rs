@@ -68,6 +68,12 @@ async fn leaves_the_other_answers_as_they_are() -> Test {
         assert_eq!(gzip.get(path).await?.header("content-encoding"), None, "{path}");
     }
 
+    let varies = async |path| -> std::result::Result<_, Box<dyn Error>> {
+        Ok(gzip.get(path).await?.header("vary").map(str::to_ascii_lowercase))
+    };
+    assert_eq!(varies("/short").await?.as_deref(), Some("accept-encoding"));
+    assert_eq!(varies("/types/image/png").await?.as_deref(), Some("accept-version"));
+
     assert_eq!(client(&[("accept-encoding", "gzip;q=0")])?.get("/long").await?.header("content-encoding"), None);
     Ok(())
 }

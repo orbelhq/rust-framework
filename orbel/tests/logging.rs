@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use orbel::testing::Client;
 use orbel::{App, Config, NoContent, Problem, Resource, Result, Routes, State, get};
+use tracing::Level;
 use tracing_subscriber::fmt::MakeWriter;
 
 type Test = std::result::Result<(), Box<dyn Error>>;
@@ -72,11 +73,16 @@ async fn log_of(path: &str) -> std::result::Result<String, Box<dyn Error>> {
 
 /// The log of `GET path`, sent with the request id `req-1` in the traces of these parents.
 async fn log_with(parents: &[&str], path: &str) -> std::result::Result<String, Box<dyn Error>> {
+    log_as(Config::default(), (parents, path)).await
+}
+
+/// The log of an API with these settings.
+async fn log_as(config: Config, (parents, path): (&[&str], &str)) -> std::result::Result<String, Box<dyn Error>> {
     let log = Log::default();
-    let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(tracing::Level::DEBUG);
+    let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(Level::TRACE);
     let _guard = tracing::subscriber::set_default(subscriber.with_writer(log.clone()).finish());
     let router = Routes::new([get("/user", show), get("/fail", fail)]).with_state("Ada");
-    let client = Client::of(App::new(Config::default()).routes(|_| router).build()?);
+    let client = Client::of(App::new(config).routes(|_| router).build()?);
     let mut request = http::Request::get(path).header("x-request-id", "req-1").body(bytes::Bytes::new())?;
 
     for parent in parents {
@@ -95,6 +101,18 @@ async fn logs_each_request_without_its_query_string() -> Test {
     assert!(log.contains(r#"request{id="req-1" method=GET path="/user"}"#), "{log}");
     assert!(log.contains("answered status=200 duration="), "{log}");
     assert!(!log.contains("secret"), "{log}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn writes_the_line_of_a_request_at_its_level() -> Test {
+    for level in [Level::ERROR, Level::WARN, Level::INFO, Level::DEBUG, Level::TRACE] {
+        let log = log_as(Config { access_log_level: level, ..Config::default() }, (&[], "/user")).await?;
+
+        assert!(log.contains(&format!("{level} request{{id=\"req-1\"")), "{log}");
+    }
+
+    assert_eq!(Config::default().access_log_level, Level::DEBUG);
     Ok(())
 }
 

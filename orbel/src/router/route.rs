@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::extract::DefaultBodyLimit;
 use axum::routing::MethodRouter;
-use http::Method;
+use http::{HeaderValue, Method};
 
 use super::RouteError;
 use super::service::{Middleware, VersionCheck, Wrap, wrap};
@@ -34,6 +34,8 @@ pub struct Route<S = ()> {
     /// What it does of `If-Match`.
     pub(super) version: VersionCheck,
     pub(super) write: Write,
+    /// The media type of the body that it reads.
+    pub(super) body: Option<HeaderValue>,
     /// How long a client uses its answer without asking again.
     pub(super) max_age: Option<Duration>,
 }
@@ -64,6 +66,7 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
             is_private: false,
             version: VersionCheck { is_made: H::CHECKS_VERSION, is_required: false },
             write: Write::default(),
+            body: None,
             max_age: None,
         }
     }
@@ -174,6 +177,7 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
             is_private: self.is_private,
             version: self.version,
             write: self.write,
+            body: self.body,
             max_age: self.max_age,
         }
     }
@@ -206,6 +210,16 @@ impl<S> Route<S> {
 
     pub(crate) const fn is_idempotent(&self) -> bool {
         self.write.is_idempotent
+    }
+
+    /// The route, whose handler reads a body of this type.
+    pub(crate) fn taking(self, body: Option<HeaderValue>) -> Self {
+        Self { body, ..self }
+    }
+
+    /// The media type of the body, for a `PATCH`.
+    pub(super) fn patch_type(&self) -> Option<HeaderValue> {
+        self.body.clone().filter(|_| self.method == Method::PATCH)
     }
 
     /// The route, which gives its answers the `ETag` of the resource that they show.

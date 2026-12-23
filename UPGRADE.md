@@ -16,7 +16,10 @@ then `cargo xtask check`, which names most of the lines to change.
 - `Config` has a field `timeouts`. A handler that needs more than 60 seconds sets `WRITE_TIMEOUT`, or better answers
   `Accepted` and goes on after its answer.
 - A use case in `application/` that read a file or a variable gets it from its `infrastructure`, or as an argument.
-- A test that compares a whole problem document has one member more, `instance`.
+- A client that sends its JSON in another charset than UTF-8 converts it first.
+- A `Config` written field by field, without `..Config::default()`, gives `access_log_level` too.
+- A test that compares a whole problem document has one member more, `instance`, and one that compares `Allow` or `Vary`
+  reads `OPTIONS` and `accept-encoding` there.
 
 ## From 0.1.0-alpha.5 to 0.1.0-alpha.6
 

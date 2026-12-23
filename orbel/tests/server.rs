@@ -49,10 +49,14 @@ struct Server {
 }
 
 async fn start(pause: Duration) -> std::result::Result<Server, Box<dyn Error>> {
+    serving(Config::default(), pause).await
+}
+
+async fn serving(config: Config, pause: Duration) -> std::result::Result<Server, Box<dyn Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let (stop, stopped) = oneshot::channel();
-    let api = app(Config::default(), pause).build()?;
+    let api = app(config, pause).build()?;
     let served = tokio::spawn(api.serve(listener, async { stopped.await.unwrap_or_default() }));
 
     Ok(Server { address, stop, served })
@@ -77,6 +81,31 @@ async fn serves_until_it_is_stopped() -> Test {
 
     assert!(answer.starts_with("HTTP/1.1 200 OK\r\n") && answer.ends_with(r#"{"data":{"status":"ok"}}"#), "{answer}");
     assert!(TcpStream::connect(server.address).await.is_err());
+    Ok(())
+}
+
+/// The status line of the answer to a target, sent with this `Host`.
+async fn asked(address: SocketAddr, (target, host): (&str, &str)) -> io::Result<String> {
+    let request = format!("{target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    let answer = exchange(address, &request).await?;
+
+    Ok(answer.lines().next().unwrap_or_default().to_owned())
+}
+
+/// The two targets of RFC 9112 (3.2) that are no path: the server itself, and a whole URL, whose host counts.
+#[tokio::test]
+async fn answers_a_target_that_is_no_path() -> Test {
+    let config = Config { hosts: vec!["api.example.com".parse()?], ..Config::default() };
+    let server = serving(config, Duration::ZERO).await?;
+
+    for (target, host, status) in [
+        ("OPTIONS *", "evil.example", "204 No Content"),
+        ("GET http://api.example.com/slow", "evil.example", "200 OK"),
+        ("GET http://evil.example/slow", "api.example.com", "421 Misdirected Request"),
+    ] {
+        assert_eq!(asked(server.address, (target, host)).await?, format!("HTTP/1.1 {status}"), "{target}");
+    }
+
     Ok(())
 }
 

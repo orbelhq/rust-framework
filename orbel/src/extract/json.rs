@@ -2,13 +2,12 @@ use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{FromRequest, Request};
 use futures_util::TryFutureExt;
-use http::header::{HeaderName, HeaderValue};
 use http::{Method, StatusCode};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use super::{in_time, media_type, time_to_read, too_large, uncompressed};
+use super::{in_time, media_type, readable, refused_media, time_to_read, too_large};
 use crate::input::Contracts;
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
@@ -48,7 +47,7 @@ impl<T: JsonSchema + 'static> Describe for Json<T> {
 
 /// The object of the JSON body, empty without a body.
 pub(crate) async fn read_object(request: Request) -> Result<Map<String, Value>> {
-    uncompressed(request.headers())?;
+    readable(request.headers())?;
     let (declared, method) = (media_type(request.headers()), request.method().clone());
 
     // A declared type that is not JSON is refused even without a body: a form of another site always declares one.
@@ -126,14 +125,6 @@ fn is_named_json(media: &str) -> bool {
     media == "application/json" || (media.starts_with("application/") && media.ends_with("+json"))
 }
 
-/// The refusal of a body that is not JSON. That of a `PATCH` names what it takes (RFC 5789 §2.2).
 fn unsupported_media(method: &Method) -> Problem {
-    let refusal = Problem::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send the body as application/json.");
-
-    if method == Method::PATCH {
-        return refusal
-            .with_header(HeaderName::from_static("accept-patch"), HeaderValue::from_static("application/json"));
-    }
-
-    refusal
+    refused_media(method, "application/json")
 }

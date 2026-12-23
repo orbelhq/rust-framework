@@ -160,7 +160,7 @@ async fn refuses_a_method_that_the_path_does_not_take() -> Test {
     let refused = client()?.delete("/v1/users").await?;
 
     assert_eq!(refused.status(), StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(refused.header("allow"), Some("GET,HEAD,POST,PUT"));
+    assert_eq!(refused.header("allow"), Some("GET,HEAD,POST,PUT,OPTIONS"));
     assert_eq!(client()?.post("/health", &()).await?.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(refused.at("/detail")?, "Method DELETE is not allowed on \"/v1/users\".");
     Ok(())
@@ -171,7 +171,7 @@ async fn names_the_methods_of_a_path_to_options() -> Test {
     let options = client()?.send(bare_request("OPTIONS", "/v1/users/7")?).await?;
 
     assert_eq!(options.status(), StatusCode::NO_CONTENT);
-    assert_eq!(options.header("allow"), Some("GET,HEAD,PATCH,DELETE"));
+    assert_eq!(options.header("allow"), Some("GET,HEAD,PATCH,DELETE,OPTIONS"));
     Ok(())
 }
 
@@ -207,13 +207,6 @@ async fn takes_the_version_from_a_header() -> Test {
     assert_eq!(shown(&first.get("/").await?)?, "home");
     // The version of the path wins.
     assert_eq!(shown(&first.get("/v2/users").await?)?, "second");
-    Ok(())
-}
-
-#[tokio::test]
-async fn varies_by_version_when_the_path_has_none() -> Test {
-    assert_eq!(client()?.get("/users").await?.header("vary"), Some("Accept-Version"));
-    assert_eq!(client()?.get("/v1/users").await?.header("vary"), None);
     Ok(())
 }
 

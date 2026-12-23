@@ -82,7 +82,7 @@ async fn is_ready_while_its_database_answers() -> Outcome<()> {
     let (_folder, client) = client().await?;
 
     assert_eq!(client.get("/ready").await?.at("/data/status")?, "ok");
-    assert_eq!(client.post("/ready", &json!({})).await?.header("allow"), Some("GET,HEAD"));
+    assert_eq!(client.post("/ready", &json!({})).await?.header("allow"), Some("GET,HEAD,OPTIONS"));
     Ok(())
 }
 

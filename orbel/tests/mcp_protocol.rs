@@ -123,7 +123,7 @@ async fn refuses_the_page_of_another_site() -> Test {
     assert_eq!(post(&[("origin", "null")], &message).await?.status(), StatusCode::FORBIDDEN);
     assert_eq!(post(&[("origin", "http://localhost:3000")], &message).await?.status(), StatusCode::FORBIDDEN);
     assert_eq!(post(&[("origin", "http://localhost")], &message).await?.status(), StatusCode::OK);
-    assert_eq!(client()?.get("/mcp").await?.header("allow"), Some("POST"));
+    assert_eq!(client()?.get("/mcp").await?.header("allow"), Some("POST,OPTIONS"));
     Ok(())
 }
 

@@ -33,6 +33,7 @@ const MOST: &str = "DATABASE_MAX_CONNECTIONS";
 /// | `APP_HOSTS` | none | The hosts that the API answers, besides localhost: `api.example.com,10.0.0.2` |
 /// | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where the API listens |
 /// | `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn` or `error` |
+/// | `ACCESS_LOG_LEVEL` | `debug` | The level of the line that each request writes in the log |
 /// | `CACHE_PATH` | `storage/cache` | The folder of the cache and of the sessions |
 /// | `UPLOAD_PATH` | `storage/uploads` | The folder of the uploads |
 /// | `SESSION_LIFETIME` | `7200` | How long a session lasts, in seconds, 400 days at most |
@@ -61,6 +62,8 @@ pub struct Config {
     pub address: SocketAddr,
     /// The lowest level written to the log.
     pub log_level: Level,
+    /// The level of the line that each request writes in the log: `debug`, which the log of a server leaves out.
+    pub access_log_level: Level,
     /// The address of the database, with its password.
     pub database_url: DatabaseUrl,
     /// The most connections open at once to the database.
@@ -106,7 +109,7 @@ impl Default for Timeouts {
 }
 
 impl Timeouts {
-    fn from_variables(variables: &Variables) -> Result<Self, ConfigError> {
+    fn of(variables: &Variables) -> Result<Self, ConfigError> {
         let defaults = Self::default();
         let read = |name, default| Ok(variables.get(name)?.map_or(default, seconds));
 
@@ -177,6 +180,7 @@ impl Default for Config {
             hosts: Vec::new(),
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)),
             log_level: Level::INFO,
+            access_log_level: Level::DEBUG,
             database_url: DatabaseUrl::default(),
             database_max_connections: NonZeroU32::new(25).unwrap_or(NonZeroU32::MIN),
             cache_path: PathBuf::from("storage/cache"),
@@ -207,8 +211,7 @@ impl Config {
     ///
     /// When a variable has a value that it cannot take.
     pub fn from_variables(variables: &Variables) -> Result<Self, ConfigError> {
-        let timeouts = Timeouts::from_variables(variables)?;
-        let defaults = Self { variables: variables.clone(), timeouts, ..Self::default() };
+        let defaults = Self { variables: variables.clone(), timeouts: Timeouts::of(variables)?, ..Self::default() };
 
         Ok(Self {
             name: variables.get("APP_NAME")?.unwrap_or(defaults.name),
@@ -217,6 +220,7 @@ impl Config {
             hosts: variables.list("APP_HOSTS", str::parse)?,
             address: address(variables, defaults.address)?,
             log_level: variables.get("LOG_LEVEL")?.unwrap_or(defaults.log_level),
+            access_log_level: variables.get("ACCESS_LOG_LEVEL")?.unwrap_or(defaults.access_log_level),
             database_url: variables.get("DATABASE_URL")?.unwrap_or(defaults.database_url),
             database_max_connections: variables.get(MOST)?.unwrap_or(defaults.database_max_connections),
             cache_path: variables.get("CACHE_PATH")?.unwrap_or(defaults.cache_path),

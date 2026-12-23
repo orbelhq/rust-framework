@@ -1,4 +1,3 @@
-use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
@@ -17,12 +16,12 @@ use crate::config::Config;
 use crate::docs::documentation;
 use crate::domain::DomainError;
 use crate::extract::limited;
-use crate::health::probes;
+use crate::health::{Checks, Fault, probes};
 use crate::idempotency::Keys;
 use crate::input::Contracts;
 use crate::mcp::{Toolbox, input};
 use crate::middleware::{Hosts, own_hosts_only};
-use crate::openapi::{Document, document, shows_resource};
+use crate::openapi::{Document, body_type, document, shows_resource};
 use crate::outgoing::{ApiService, finished, panicked};
 use crate::problem::with_shown_cause;
 use crate::router::{Paths, Route, RouteError, into_axum, refuse_method};
@@ -71,6 +70,7 @@ pub struct Api {
     /// The first idempotent route, when there is one, and the keys of them all.
     keys: Option<(String, Keys)>,
     pub(crate) seeds: Arc<Seeds>,
+    checks: Checks,
 }
 
 impl Api {
@@ -124,10 +124,16 @@ impl Api {
         Ok(pruned?)
     }
 
-    /// Tells whether the API can answer: its database does, and has the table of the keys when a route needs it.
-    pub(crate) async fn open(&self) -> Result<(), Box<dyn Error + Send + Sync>> {
+    /// Tells whether the API can answer: its database does, has the table of the keys when a route needs it, and what
+    /// the API checks does too.
+    pub(crate) async fn open(&self) -> Result<(), Fault> {
         self.storage.pool()?.ping().await?;
+        self.check_keys().await?;
 
+        self.checks.run().await
+    }
+
+    async fn check_keys(&self) -> Result<(), Fault> {
         let Some((route, keys)) = &self.keys else { return Ok(()) };
 
         keys.check().await.map_err(|error| no_keys(route, &error).into())
@@ -160,21 +166,21 @@ impl App {
         self.routes.iter().try_for_each(Route::check)?;
         self.routes = self.deprecations.announce(self.routes)?;
         let Document { openapi, inputs, kinds } = document(&self.config, &self.routes)?;
-        self.routes = self.routes.into_iter().map(|route| tagged(&openapi, route)).collect();
+        self.routes = self.routes.into_iter().map(|route| completed(&openapi, route)).collect();
         let openapi = Arc::new(openapi);
         let endpoints = self.routes.iter().map(|route| Endpoint::new(route, input(&openapi, route))).collect();
         let tools = Toolbox::new(&openapi, &self.routes, &mut paths)?;
         let answered = tools.beside(self.careful(into_axum(&self.routes, &kinds)));
-        let served = self.served(self.around(answered, Arc::new(inputs)), paths, &openapi);
 
         Ok(Api {
-            service: finished(served, self.config.timeouts.write),
+            service: finished(self.served(self.around(answered, Arc::new(inputs)), paths, &openapi), &self.config),
             keys: self.routes.iter().find(|route| route.is_idempotent()).map(|route| (route.to_string(), self.keys())),
             config: Arc::new(self.config),
             openapi,
             endpoints,
             storage: self.storage,
             seeds: self.seeds.into(),
+            checks: self.checks,
         })
     }
 
@@ -214,15 +220,19 @@ impl App {
             .service(routes);
 
         axum::Router::new()
-            .merge(probes(&self.storage))
+            .merge(probes(&self.storage, &self.checks))
             .merge(documentation(&self.config, openapi))
             .method_not_allowed_fallback(refuse_method)
             .fallback_service(versions)
     }
 }
 
-/// The route, whose write answers the `ETag` that a `GET` gives when both show the same resource.
-fn tagged(openapi: &Value, route: Route) -> Route {
+/// The route, that knows the type of its body, and whose write answers the `ETag` that a `GET` gives when both show the
+/// same resource.
+fn completed(openapi: &Value, route: Route) -> Route {
+    let body = body_type(openapi, &route);
+    let route = route.taking(body);
+
     if shows_resource(openapi, &route) { route.showing_resource() } else { route }
 }
 

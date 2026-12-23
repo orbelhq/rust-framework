@@ -5,9 +5,10 @@ mod query;
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Request};
-use http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderValue};
+use http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderName, HeaderValue};
 use http::request::Parts;
-use http::{HeaderMap, StatusCode};
+use http::{HeaderMap, Method, StatusCode};
+use mime::Mime;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -28,6 +29,10 @@ pub use query::Query;
 const MAX_BODY_BYTES: usize = 128 << 10;
 /// The largest form read, 10 MB with its files.
 const MAX_FORM_BYTES: usize = 10 << 20;
+/// The names of UTF-8, and of US-ASCII, which is UTF-8 too.
+const UTF_8: [&str; 3] = ["utf-8", "utf8", "us-ascii"];
+/// What a `PATCH` takes (RFC 5789 §3.1).
+pub(crate) const ACCEPT_PATCH: HeaderName = HeaderName::from_static("accept-patch");
 /// The media type of a form with files.
 const FORM: &str = "multipart/form-data";
 
@@ -113,6 +118,21 @@ async fn in_time<T>(limit: Duration, body: impl Future<Output = Result<T>>) -> R
     timeout(limit, body).await.map_err(late)?
 }
 
+/// Refuses a body that the API cannot read as it is sent: compressed, or in another charset than UTF-8, which would be
+/// read wrong, or refused with a reason that hides the real one.
+fn readable(headers: &HeaderMap) -> Result<()> {
+    uncompressed(headers)?;
+
+    let media: Option<Mime> = headers.get(CONTENT_TYPE).and_then(|media| media.to_str().ok()?.parse().ok());
+    let charset = media.as_ref().and_then(|media| media.get_param(mime::CHARSET));
+
+    if charset.is_none_or(|charset| UTF_8.iter().any(|name| charset == *name)) {
+        return Ok(());
+    }
+
+    Err(Problem::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send the body in UTF-8."))
+}
+
 /// Refuses a compressed body: a small one could hold a huge one (RFC 9110 §8.4).
 fn uncompressed(headers: &HeaderMap) -> Result<()> {
     let coding = headers.get(CONTENT_ENCODING).map(HeaderValue::as_bytes).unwrap_or_default();
@@ -123,6 +143,14 @@ fn uncompressed(headers: &HeaderMap) -> Result<()> {
 
     let refusal = Problem::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send the body without a Content-Encoding.");
     Err(refusal.with_header(ACCEPT_ENCODING, HeaderValue::from_static("identity")))
+}
+
+/// The refusal of a body of another type than the one that the route reads. That of a `PATCH` names it in a header too
+/// (RFC 5789 §2.2).
+fn refused_media(method: &Method, taken: &'static str) -> Problem {
+    let refusal = Problem::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("Send the body as {taken}."));
+
+    if method == Method::PATCH { refusal.with_header(ACCEPT_PATCH, HeaderValue::from_static(taken)) } else { refusal }
 }
 
 fn too_large() -> Problem {
