@@ -20,6 +20,9 @@ updates:
     groups:
       crates:
         patterns: ['*']
+    # The core matches the paths as Axum does, by the same version of matchit: it moves with Axum.
+    ignore:
+      - dependency-name: matchit
     commit-message:
       prefix: deps
 

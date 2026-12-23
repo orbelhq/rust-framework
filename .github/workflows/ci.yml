@@ -76,7 +76,7 @@ jobs:
       - name: No duplicated code in the crates
         run: >-
           tools/jscpd/node_modules/.bin/jscpd orbel/src orbel-check/src orbel-console/src
-          --min-lines 5 --min-tokens 70 --exitCode 1 --noTips --reporters console
+          --min-lines 5 --min-tokens 70 --exit-code 1 --no-tips --reporters console
 
   single-commit:
     name: Single commit
