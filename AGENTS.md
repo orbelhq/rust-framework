@@ -31,7 +31,7 @@ not run is reported as not run, with its cause, never as passed.
 
 On a pull request, the CI also refuses:
 
-- a copy of 5 lines and 70 tokens in the code of the crates (`Duplication`, with jscpd): `npm ci --prefix .github/jscpd`,
+- a copy of 5 lines and 70 tokens in the code of the crates (`Duplication`, with jscpd): `npm ci --prefix tools/jscpd`,
   then the command of `.github/workflows/ci.yml`;
 - tests that miss more than 15 % of the mutants of the lines changed (`Mutation`, with cargo-mutants 27.1.0):
   `git diff origin/0.x...HEAD > /tmp/changes.diff`, then `cargo mutants --in-diff /tmp/changes.diff`, with the two

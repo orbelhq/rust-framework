@@ -23,9 +23,9 @@ updates:
     commit-message:
       prefix: deps
 
-  # jscpd, for the Duplication job.
+  # jscpd, for the Duplication job. Dependabot may not change a file under .github/ but the workflows.
   - package-ecosystem: npm
-    directory: /.github/jscpd
+    directory: /tools/jscpd
     target-branch: 0.x
     schedule:
       interval: weekly

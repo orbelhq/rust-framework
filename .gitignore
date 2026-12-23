@@ -1,3 +1,3 @@
 /target
 /mutants.out*/
-/.github/jscpd/node_modules/
+/tools/jscpd/node_modules/
