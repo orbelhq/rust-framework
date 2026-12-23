@@ -4,6 +4,7 @@ use futures_util::future::BoxFuture;
 use sea_query::Expr;
 
 use super::connection::Link;
+use super::engine::on_engine;
 use super::sql::SqlTable;
 use super::{Model, Storage};
 use crate::domain::StoreError;
@@ -54,12 +55,5 @@ pub(super) fn missing<T: Model>(id: &T::Id) -> StoreError {
 
 /// The table of the model in this storage.
 pub(super) fn records<T: Model>(storage: &Storage) -> Box<dyn Records<T>> {
-    match storage.link() {
-        #[cfg(feature = "sqlite")]
-        Link::Sqlite(source) => Box::new(SqlTable(source)),
-        #[cfg(feature = "postgres")]
-        Link::Postgres(source) => Box::new(SqlTable(source)),
-        #[cfg(feature = "mysql")]
-        Link::MySql(source) => Box::new(SqlTable(source)),
-    }
+    on_engine!(Link, storage.link(), |source| Box::new(SqlTable(source)))
 }

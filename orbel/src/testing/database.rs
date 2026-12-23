@@ -54,7 +54,7 @@ mod tests {
 
     use super::TestDatabase;
     use crate::database::{DatabaseUrl, Pool};
-    use crate::storage::StorageError;
+    use crate::storage::{StorageError, on_engine};
 
     type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -62,13 +62,7 @@ mod tests {
     async fn run(url: &DatabaseUrl, statement: String) -> Result<(), StorageError> {
         let statement = raw_sql(AssertSqlSafe(statement));
 
-        match Pool::new(url, 1) {
-            Pool::Sqlite(pool) => statement.execute(&pool).await.map(drop)?,
-            Pool::Postgres(pool) => statement.execute(&pool).await.map(drop)?,
-            Pool::MySql(pool) => statement.execute(&pool).await.map(drop)?,
-        }
-
-        Ok(())
+        Ok(on_engine!(Pool, Pool::new(url, 1), |pool| statement.execute(&pool).await.map(drop))?)
     }
 
     /// Refused when the table is there already.

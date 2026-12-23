@@ -118,7 +118,7 @@ An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the tabl
 | `task.rs`, `command.rs` | The tasks of `cargo xtask` and their steps, each a command, whose environment cannot quiet a lint |
 | `strict.rs`, `files.rs`, `violation.rs` | The strict rules on every file that git knows, and what they print |
 | `source.rs`, `source/`, `condition.rs` | The walk through the syntax tree of a Rust file: `rules.rs` says what is refused, `attributes.rs` which attributes, `condition.rs` which `cfg` |
-| `meter.rs`, `signature.rs`, `expansion.rs`, `syntax.rs` | The complexity, the statements, the lines and the nesting of a function; its parameters, without the extractors of a handler, and whether it lists routes; the code that a macro call holds; what a path is |
+| `meter.rs`, `signature.rs`, `expansion.rs`, `macros.rs`, `syntax.rs` | The complexity, the statements, the lines and the nesting of a function; its parameters, without the extractors of a handler, and whether it lists routes; the code that a macro call or a `macro_rules!` holds; what a path is |
 | `names.rs`, `place.rs`, `role.rs` | The vague names; the place of a file in its project; the role of each file of a domain, flat or in layers, and of `src/bootstrap/`, and what it may name |
 | `pins.rs`, `manifest.rs`, `versions.rs` | The files that must equal their copy in `orbel-check/config/`; what a `Cargo.toml` loosens; the versions of the `orbel` crates |
 

@@ -14,7 +14,7 @@ use sqlx::{AssertSqlSafe, Connection, Executor, FromRow, IntoArguments, query_as
 
 use crate::date_time::DateTime;
 use crate::problem::Problem;
-use crate::storage::StorageError;
+use crate::storage::{StorageError, on_engine};
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 use server::{beside, lazy, ping};
 #[cfg(feature = "sqlite")]
@@ -202,14 +202,7 @@ impl Pool {
     ///
     /// When a migration fails, or one that was applied has changed since.
     pub async fn migrate(&self, migrations: &Migrator) -> Result<(), StorageError> {
-        let migrated = match self {
-            #[cfg(feature = "sqlite")]
-            Self::Sqlite(pool) => migrations.run(pool).await,
-            #[cfg(feature = "postgres")]
-            Self::Postgres(pool) => migrations.run(pool).await,
-            #[cfg(feature = "mysql")]
-            Self::MySql(pool) => migrations.run(pool).await,
-        };
+        let migrated = on_engine!(Self, self, |pool| migrations.run(pool).await);
 
         Ok(migrated.map_err(sqlx::Error::from)?)
     }
@@ -221,14 +214,7 @@ impl Pool {
     /// When the database cannot be read.
     pub async fn applied(&self, migrations: &Migrator) -> Result<BTreeMap<i64, DateTime>, StorageError> {
         let table = &migrations.table_name;
-        let applied = match self {
-            #[cfg(feature = "sqlite")]
-            Self::Sqlite(pool) => versions(&mut *pool.acquire().await?, table).await,
-            #[cfg(feature = "postgres")]
-            Self::Postgres(pool) => versions(&mut *pool.acquire().await?, table).await,
-            #[cfg(feature = "mysql")]
-            Self::MySql(pool) => versions(&mut *pool.acquire().await?, table).await,
-        };
+        let applied = on_engine!(Self, self, |pool| versions(&mut *pool.acquire().await?, table).await);
 
         Ok(applied.map_err(sqlx::Error::from)?)
     }

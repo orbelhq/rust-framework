@@ -10,8 +10,8 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, ConstParam, Field, ImplItemConst, ImplItemFn, ImplItemType, ItemConst, ItemEnum, ItemFn, ItemImpl,
-    ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemType, ItemUnion, ItemUse, Macro, PatIdent, TraitItemConst,
-    TraitItemFn, TypeParam, UseGlob, UseName, UseRename, Variant, Visibility,
+    ItemMacro, ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemType, ItemUnion, ItemUse, Macro, PatIdent,
+    TraitItemConst, TraitItemFn, TypeParam, UseGlob, UseName, UseRename, Variant, Visibility,
 };
 
 use crate::expansion::{attributes, expressions};
@@ -193,6 +193,15 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
         for expression in expressions(node.tokens.clone()) {
             self.visit_expr(&expression);
+        }
+    }
+
+    fn visit_item_macro(&mut self, node: &'ast ItemMacro) {
+        let Some(rules) = self.macro_rules(node) else { return visit::visit_item_macro(self, node) };
+        node.attrs.iter().for_each(|attribute| self.visit_attribute(attribute));
+
+        for rule in &rules {
+            self.visit_block(&rule.body);
         }
     }
 

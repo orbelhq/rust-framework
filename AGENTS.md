@@ -57,7 +57,7 @@ On a pull request, the CI also refuses:
 | Lines of a file / characters of a line | 300 / 120 | strict rules, rustfmt |
 | `#[allow]`, `#[expect]`, `#[warn]`, `#[ignore]`, `#[path]`, `#[rustfmt::skip]`, `#[coverage]`, also inside `cfg_attr` or written `r#allow`; an example marked `ignore` | 0 | strict rules |
 | A `cfg` on anything but `test`, `feature`, `unix`, `windows` and `target_os`; `not(test)`, an empty `any()` or `all()`, and `not(feature = "...")` but on a trait or an `impl` that holds nothing | 0 | strict rules |
-| `macro_rules!`, `include!`, also imported under another name (the rules cannot read inside them) | 0 | strict rules |
+| `include!`, also imported under another name, and a `macro_rules!` in a domain or that the rules cannot read | 0 | strict rules |
 | `unsafe` | 0 | rustc `unsafe_code = "forbid"` |
 | `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, `unreachable!`, `dbg!`, `print!`, an index or a slice that can panic | 0 | clippy |
 
@@ -71,6 +71,9 @@ On a pull request, the CI also refuses:
   `Json`, `Form`, `Request` and `Next`, taken by value. An extractor of the project counts.
 - Lines: a function that answers `Routes` by one expression, without a branch, a closure or a block, is a list. Its
   lines do not count, those of any other function do.
+- A `macro_rules!` serves where neither a function nor a trait can, such as a `match` whose cases depend on features.
+  Each of its rules is measured as a function, where `$name` is read as a name. It takes expressions and names only, and
+  writes statements, without a repetition; no `$name` is in an attribute, nor the name of a macro that it calls.
 - A function nested in another is measured on its own. Names that a trait imposes (`type Item`, `fn next`) are
   not checked.
 - The limits hold for tests too. Tests return `Result` and use `?`; they never `unwrap`.

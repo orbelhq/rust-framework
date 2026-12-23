@@ -15,7 +15,7 @@ struct Hidden;
 fn skipped() {}
 
 macro_rules! opaque {
-    () => {};
+    ($($name:ident)*) => { $($name)* };
 }
 
 const TEXT: &str = include!("text.rs");

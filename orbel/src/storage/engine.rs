@@ -15,6 +15,36 @@ use sqlx::Sqlite;
 #[cfg(feature = "sqlite")]
 use super::dates::sortable;
 
+/// Runs the code with what the case of the database holds, `on_engine!(Link, link, |source| first(&source).await)`, or
+/// gives its result in the case of the same database of another type, `on_engine!(Place => Link, place, |slot| ...)`.
+///
+/// It writes a case for each database whose feature is enabled. The code is no closure: its `?` and its `.await` are
+/// those of the function around the macro.
+macro_rules! on_engine {
+    ($from:ident, $given:expr, |$held:ident| $run:expr) => {
+        match $given {
+            #[cfg(feature = "sqlite")]
+            $from::Sqlite($held) => $run,
+            #[cfg(feature = "postgres")]
+            $from::Postgres($held) => $run,
+            #[cfg(feature = "mysql")]
+            $from::MySql($held) => $run,
+        }
+    };
+    ($from:ident => $into:ident, $given:expr, |$held:ident| $run:expr) => {
+        match $given {
+            #[cfg(feature = "sqlite")]
+            $from::Sqlite($held) => $into::Sqlite($run),
+            #[cfg(feature = "postgres")]
+            $from::Postgres($held) => $into::Postgres($run),
+            #[cfg(feature = "mysql")]
+            $from::MySql($held) => $into::MySql($run),
+        }
+    };
+}
+
+pub(crate) use on_engine;
+
 /// What differs between the databases, beside the SQL that sea-query writes for each.
 pub(super) trait Engine: sqlx::Database {
     type Builder: QueryBuilder + Default;

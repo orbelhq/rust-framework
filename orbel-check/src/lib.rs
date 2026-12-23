@@ -10,6 +10,7 @@ mod command;
 mod condition;
 mod expansion;
 mod files;
+mod macros;
 mod manifest;
 mod meter;
 mod names;
