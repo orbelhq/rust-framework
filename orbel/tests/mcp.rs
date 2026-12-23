@@ -16,8 +16,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
-type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
+type Outcome<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const CURRENT: &str = "2026-07-28";
 /// What the schema of a key says of it.

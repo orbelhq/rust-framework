@@ -7,7 +7,7 @@ use orbel::testing::Client;
 use orbel::{Accepted, App, Config, RouteError, Routes, StatusCode, post};
 use serde_json::{Value, json};
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 async fn export() -> Accepted<&'static str> {
     Accepted::new("waiting").location("/v1/exports/9").retry_after(Duration::from_millis(1500))

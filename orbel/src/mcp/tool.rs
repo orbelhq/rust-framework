@@ -12,15 +12,13 @@ use serde_json::{Map, Value, json};
 use super::message::Message;
 use super::sender::Sender;
 use crate::extract::encoded_segment;
+use crate::openapi::{input, query_names};
 use crate::reply::text;
 use crate::router::{Route, RouteError, Segment, Template};
 
 /// The headers of the message that say nothing of the request of its tool.
 const OWN_HEADERS: [http::HeaderName; 7] =
     [ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH, TRANSFER_ENCODING];
-
-/// How a schema refers to one that the document keeps in its components.
-const DEFINITIONS: &str = "\"#/components/schemas/";
 
 /// A route that an agent can call.
 #[derive(Debug)]
@@ -49,15 +47,9 @@ pub(super) fn marked(openapi: &Value, routes: &[Route]) -> Result<Vec<Tool>, Rou
     Ok(offered.map(|route| Tool::new(openapi, route)).collect())
 }
 
-/// The operation of the route in the document.
-fn described<'document>(openapi: &'document Value, route: &Route) -> Option<&'document Value> {
-    openapi.get("paths")?.get(route.path().to_string())?.get(route.method().as_str().to_ascii_lowercase())
-}
-
 impl Tool {
     fn new(openapi: &Value, route: &Route) -> Self {
         let (name, method, path) = (route.name(), route.method().clone(), route.path().clone());
-        let operation = described(openapi, route).unwrap_or(&Value::Null);
         let hints = json!({ "readOnlyHint": method == Method::GET, "destructiveHint": method != Method::GET });
         let summary = route.summary_text().map_or_else(|| route.to_string(), str::to_owned);
         let definition = json!({
@@ -65,7 +57,7 @@ impl Tool {
             "inputSchema": input(openapi, route), "annotations": hints
         });
 
-        Self { name, definition, method, path, query: names(operation, "query"), private: route.is_private() }
+        Self { name, definition, method, path, query: query_names(openapi, route), private: route.is_private() }
     }
 
     /// Tells whether the sender of the message may know the tool.
@@ -135,67 +127,6 @@ fn forwarded(sent: &HeaderMap) -> HeaderMap {
 
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers
-}
-
-/// The schema of the input of a route: the parameters of the path and of the query string, and the fields of the body.
-pub(crate) fn input(openapi: &Value, route: &Route) -> Value {
-    let operation = described(openapi, route).unwrap_or(&Value::Null);
-    let body = operation.pointer("/requestBody/content/application~1json/schema").cloned().unwrap_or_default();
-    let sent: Vec<&Value> = parameters(operation).filter(|parameter| place(parameter) != "header").collect();
-    let described = sent.iter().filter_map(|parameter| property(openapi, parameter));
-    let properties: Map<String, Value> = members(&body, "properties").into_iter().chain(described).collect();
-    let fields = body.get("required").and_then(Value::as_array).into_iter().flatten();
-    let named = sent.iter().filter(|parameter| is_required(parameter)).filter_map(|parameter| parameter.get("name"));
-    let required: Vec<&Value> = fields.chain(named).collect();
-
-    self_contained(openapi, json!({ "type": "object", "properties": properties, "required": required }))
-}
-
-/// The schema, with those of the document when it refers to one of them.
-fn self_contained(openapi: &Value, mut schema: Value) -> Value {
-    let refers = schema.to_string().contains(DEFINITIONS);
-    let definitions = openapi.pointer("/components/schemas").filter(|_| refers);
-    let components = definitions.map(|schemas| (String::from("components"), json!({ "schemas": schemas })));
-
-    schema.as_object_mut().into_iter().for_each(|members| members.extend(components.clone()));
-    schema
-}
-
-/// A parameter as a member of the arguments.
-fn property(openapi: &Value, parameter: &Value) -> Option<(String, Value)> {
-    let name = parameter.get("name")?.as_str()?.to_owned();
-
-    Some((name, resolved(openapi, parameter.get("schema")?)))
-}
-
-fn members(schema: &Value, name: &str) -> Map<String, Value> {
-    schema.get(name).and_then(Value::as_object).cloned().unwrap_or_default()
-}
-
-fn parameters(operation: &Value) -> impl Iterator<Item = &Value> {
-    operation.get("parameters").and_then(Value::as_array).into_iter().flatten()
-}
-
-fn place(parameter: &Value) -> &str {
-    parameter.get("in").and_then(Value::as_str).unwrap_or_default()
-}
-
-fn is_required(parameter: &Value) -> bool {
-    parameter.get("required") == Some(&Value::Bool(true))
-}
-
-/// The names of the parameters at a place, such as `query`.
-fn names(operation: &Value, wanted: &str) -> Vec<String> {
-    let found = parameters(operation).filter(|parameter| place(parameter) == wanted);
-
-    found.filter_map(|parameter| parameter.get("name")?.as_str().map(str::to_owned)).collect()
-}
-
-/// The schema itself, in place of a reference to a component that the list of tools does not hold.
-fn resolved(openapi: &Value, schema: &Value) -> Value {
-    let reference = schema.get("$ref").and_then(Value::as_str).and_then(|text| text.strip_prefix('#'));
-
-    reference.and_then(|pointer| openapi.pointer(pointer)).unwrap_or(schema).clone()
 }
 
 /// The answer of a route as the result of its tool. An error is a result too, so that the agent can correct itself.

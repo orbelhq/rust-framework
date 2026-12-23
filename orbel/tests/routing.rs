@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 async fn named(State(name): State<&'static str>) -> Result<Resource<&'static str>> {
     Ok(Resource(name))

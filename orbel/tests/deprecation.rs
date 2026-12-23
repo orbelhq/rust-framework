@@ -5,7 +5,7 @@ use std::error::Error;
 use orbel::testing::Client;
 use orbel::{App, Config, Problem, Resource, Result, RouteError, Routes, StatusCode, get};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 async fn show() -> Resource<&'static str> {
     Resource("Ada")
@@ -43,7 +43,10 @@ async fn announces_the_end_of_a_version() -> Test {
 }
 
 /// The `Link` of a deprecated version, in its answers.
-async fn link(page: &'static str, sunset: Option<&'static str>) -> std::result::Result<Option<String>, Box<dyn Error>> {
+async fn link(
+    page: &'static str,
+    sunset: Option<&'static str>,
+) -> std::result::Result<Option<String>, Box<dyn Error + Send + Sync>> {
     let app = app().deprecate(1, "2026-12-20", sunset).deprecate(2, "2026-12-20", None).deprecation_link(1, page);
     let client = Client::of(app.build()?);
     assert_eq!(client.get("/v2/user").await?.header("link"), None);

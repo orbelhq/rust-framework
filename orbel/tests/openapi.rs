@@ -16,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -124,7 +124,7 @@ fn api(debug: bool) -> std::result::Result<Api, orbel::RouteError> {
 }
 
 /// The part of the document that `pointer` names.
-fn part(pointer: &str) -> std::result::Result<Value, Box<dyn Error>> {
+fn part(pointer: &str) -> std::result::Result<Value, Box<dyn Error + Send + Sync>> {
     Ok(api(false)?.openapi().pointer(pointer).cloned().ok_or_else(|| format!("nothing at {pointer}"))?)
 }
 
@@ -197,7 +197,7 @@ fn names_the_parameters_of_the_path() -> Test {
 }
 
 /// The statuses that an operation answers.
-fn statuses(operation: &str) -> std::result::Result<Vec<String>, Box<dyn Error>> {
+fn statuses(operation: &str) -> std::result::Result<Vec<String>, Box<dyn Error + Send + Sync>> {
     let responses = part(&format!("{operation}/responses"))?;
 
     Ok(responses.as_object().into_iter().flatten().map(|(status, _)| status.clone()).collect())

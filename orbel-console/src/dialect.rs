@@ -14,18 +14,24 @@ pub(crate) struct Dialect {
     long: &'static str,
 }
 
+#[cfg(feature = "sqlite")]
 const SQLITE: Dialect =
     Dialect { id: "INTEGER PRIMARY KEY AUTOINCREMENT", moment: "TIMESTAMP", quote: '"', long: "TEXT" };
+#[cfg(feature = "postgres")]
 const POSTGRES: Dialect =
     Dialect { id: "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY", moment: "TIMESTAMPTZ", quote: '"', long: "TEXT" };
+#[cfg(feature = "mysql")]
 const MYSQL: Dialect =
     Dialect { id: "BIGINT AUTO_INCREMENT PRIMARY KEY", moment: "DATETIME(6)", quote: '`', long: "MEDIUMTEXT" };
 
 impl Dialect {
     pub(crate) const fn of(pool: &Pool) -> Self {
         match pool {
+            #[cfg(feature = "sqlite")]
             Pool::Sqlite(_) => SQLITE,
+            #[cfg(feature = "postgres")]
             Pool::Postgres(_) => POSTGRES,
+            #[cfg(feature = "mysql")]
             Pool::MySql(_) => MYSQL,
         }
     }

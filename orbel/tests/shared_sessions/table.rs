@@ -7,7 +7,7 @@ use orbel::{Config, DatabaseSessions, Storage};
 use sqlx::migrate::Migrator;
 
 /// The sessions in the database of this address, whose table is created when it is missing.
-pub(crate) async fn open(url: &str) -> Result<DatabaseSessions, Box<dyn Error>> {
+pub(crate) async fn open(url: &str) -> Result<DatabaseSessions, Box<dyn Error + Send + Sync>> {
     let storage = storage(url)?;
     let mut migrations = Migrator::new(Path::new("tests/migrations/sessions")).await?;
     // The other tests have their own migrations in the same servers.
@@ -17,6 +17,6 @@ pub(crate) async fn open(url: &str) -> Result<DatabaseSessions, Box<dyn Error>> 
     Ok(DatabaseSessions::new(&storage))
 }
 
-pub(crate) fn storage(url: &str) -> Result<Storage, Box<dyn Error>> {
+pub(crate) fn storage(url: &str) -> Result<Storage, Box<dyn Error + Send + Sync>> {
     Ok(Storage::new(&Config { database_url: url.parse()?, ..Config::default() }))
 }

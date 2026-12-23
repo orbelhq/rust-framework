@@ -10,3 +10,6 @@
 13: `users::handlers` is the entry of another domain: call its service instead
 16: `sqlx` is storage, which only the service or the infrastructure of a domain uses
 20: `axum` is of HTTP, which is not for the layer application
+24: `core::net` is not for the layer application: the infrastructure reaches the system
+29: `Cache` is not for the layer application: the infrastructure reaches the system
+30: `tokio` is not for the layer application: the infrastructure reaches the system

@@ -6,12 +6,16 @@ use std::{fmt, iter};
 use axum::body::{Body, HttpBody};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
-use http::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, WWW_AUTHENTICATE};
 use serde_json::{Map, Value};
 
 /// The reason phrases of RFC 9110 that the `http` crate still writes as RFC 7231 did.
 const TITLES: [(StatusCode, &str); 2] =
     [(StatusCode::PAYLOAD_TOO_LARGE, "Content Too Large"), (StatusCode::UNPROCESSABLE_ENTITY, "Unprocessable Content")];
+
+/// The refusals that RFC 9110 gives a header, which tells the client what to do next (§15.5.2 and §15.5.6).
+const EXPLAINED: [(StatusCode, HeaderName); 2] =
+    [(StatusCode::UNAUTHORIZED, WWW_AUTHENTICATE), (StatusCode::METHOD_NOT_ALLOWED, ALLOW)];
 
 /// The members of RFC 9457 that an extension cannot replace.
 const STANDARD: [&str; 4] = ["type", "title", "status", "detail"];
@@ -60,6 +64,20 @@ impl Problem {
         Self::from_status(StatusCode::INTERNAL_SERVER_ERROR).with_cause(cause)
     }
 
+    /// The `401` of a client that has to sign in, with the challenge that says how: `Bearer`, or another scheme. The
+    /// API answers `500` in place of a `401` without one, from a handler or from a layer.
+    ///
+    /// ```
+    /// use orbel::{HeaderValue, Problem};
+    ///
+    /// let refusal = Problem::unauthorized(HeaderValue::from_static("Bearer")).with_detail("Sign in first.");
+    /// assert_eq!(refusal.status(), 401);
+    /// ```
+    #[must_use]
+    pub fn unauthorized(challenge: HeaderValue) -> Self {
+        Self::from_status(StatusCode::UNAUTHORIZED).with_header(WWW_AUTHENTICATE, challenge)
+    }
+
     /// The `422` with the messages of each wrong field, by its name.
     pub(crate) fn invalid(errors: Value) -> Self {
         Self::new(StatusCode::UNPROCESSABLE_ENTITY, "The request is invalid.").with_extension("errors", errors)
@@ -71,7 +89,9 @@ impl Problem {
         Self(Box::new(Details { status, kind: None, detail: None, extensions, headers, cause: None }))
     }
 
-    fn with_detail(mut self, detail: impl Into<String>) -> Self {
+    /// Says in a sentence what went wrong, for the client.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.0.detail = Some(detail.into());
         self
     }
@@ -169,6 +189,18 @@ impl IntoResponse for Problem {
         response.extensions_mut().insert(Arc::new(self));
         response
     }
+}
+
+/// Refuses a `401` without a challenge and a `405` without its methods, whoever answers it: a client of either cannot
+/// tell what to send instead.
+pub(crate) fn explained(response: Response, debug: bool) -> Response {
+    let status = response.status();
+    let missing = EXPLAINED.iter().find(|(refusal, name)| *refusal == status && !response.headers().contains_key(name));
+
+    let Some((_, name)) = missing else { return response };
+    let refused = Problem::internal(format!("a {} needs the header `{name}`", status.as_u16())).into_response();
+
+    if debug { with_shown_cause(refused) } else { refused }
 }
 
 /// Shows the cause of a problem to the client, in debug only.

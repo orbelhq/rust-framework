@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n....";
 const GIF: &[u8] = b"GIF89a....";
@@ -67,7 +67,7 @@ fn client(folder: &Path) -> std::result::Result<Client, RouteError> {
 }
 
 /// The answer to a form sent as it is.
-async fn answer(path: &str, form: MultipartForm) -> std::result::Result<Answer, Box<dyn Error>> {
+async fn answer(path: &str, form: MultipartForm) -> std::result::Result<Answer, Box<dyn Error + Send + Sync>> {
     let folder = tempfile::tempdir()?;
     let client = client(folder.path())?;
 
@@ -126,7 +126,7 @@ async fn names_every_wrong_field() -> Test {
 }
 
 /// Every error of a form, as JSON.
-async fn errors(form: MultipartForm) -> std::result::Result<String, Box<dyn Error>> {
+async fn errors(form: MultipartForm) -> std::result::Result<String, Box<dyn Error + Send + Sync>> {
     Ok(answer("/profiles", form).await?.at("/errors")?.to_string())
 }
 
@@ -182,7 +182,7 @@ async fn takes_10_mb_unless_the_route_sets_another_limit() -> Test {
 }
 
 /// The status of the answer to a body sent as `media`.
-async fn status(media: &'static str, body: &'static [u8]) -> std::result::Result<u16, Box<dyn Error>> {
+async fn status(media: &'static str, body: &'static [u8]) -> std::result::Result<u16, Box<dyn Error + Send + Sync>> {
     let client = client(Path::new("unused"))?;
     let request = http::Request::post("/profiles").header(header::CONTENT_TYPE, media);
 
@@ -217,7 +217,7 @@ async fn the_document_shows_a_form() -> Test {
 }
 
 /// The extension of the stored file.
-async fn extension(name: &str, content: &[u8]) -> std::result::Result<Option<String>, Box<dyn Error>> {
+async fn extension(name: &str, content: &[u8]) -> std::result::Result<Option<String>, Box<dyn Error + Send + Sync>> {
     let folder = tempfile::tempdir()?;
     let path = Uploads::new(folder.path()).store(Upload::new(name, content)?, "files").await?;
 

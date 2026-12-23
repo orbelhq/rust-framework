@@ -28,6 +28,7 @@ fn shown(folder: &Path) -> Result<Output, Failure> {
 }
 
 /// Runs every check, for a program that reads the result.
+#[cfg(feature = "mcp")]
 pub(crate) fn check(folder: &Path) -> Result<Output, Failure> {
     result(&orbel_check::check(folder)?.collect::<Vec<_>>())
 }

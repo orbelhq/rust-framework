@@ -10,7 +10,7 @@ use orbel::{App, Config, NoContent, Problem, Resource, Result, Routes, State, ge
 use tracing::Level;
 use tracing_subscriber::fmt::MakeWriter;
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 /// A log kept in memory.
 #[derive(Debug, Clone, Default)]
@@ -67,17 +67,20 @@ impl Error for Unread {
 }
 
 /// The log of `GET path`, sent with the request id `req-1`.
-async fn log_of(path: &str) -> std::result::Result<String, Box<dyn Error>> {
+async fn log_of(path: &str) -> std::result::Result<String, Box<dyn Error + Send + Sync>> {
     log_with(&[], path).await
 }
 
 /// The log of `GET path`, sent with the request id `req-1` in the traces of these parents.
-async fn log_with(parents: &[&str], path: &str) -> std::result::Result<String, Box<dyn Error>> {
+async fn log_with(parents: &[&str], path: &str) -> std::result::Result<String, Box<dyn Error + Send + Sync>> {
     log_as(Config::default(), (parents, path)).await
 }
 
 /// The log of an API with these settings.
-async fn log_as(config: Config, (parents, path): (&[&str], &str)) -> std::result::Result<String, Box<dyn Error>> {
+async fn log_as(
+    config: Config,
+    (parents, path): (&[&str], &str),
+) -> std::result::Result<String, Box<dyn Error + Send + Sync>> {
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(Level::TRACE);
     let _guard = tracing::subscriber::set_default(subscriber.with_writer(log.clone()).finish());
@@ -168,5 +171,17 @@ async fn leaves_out_a_trace_that_is_not_valid() -> Test {
     }
 
     assert!(!log_with(&[PARENT, PARENT], "/user").await?.contains("trace_id"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn logs_the_stop_of_the_server() -> Test {
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(log.clone());
+    let _guard = tracing::subscriber::set_default(subscriber.finish());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    App::new(Config::default()).build()?.serve(listener, async {}).await?;
+
+    assert!(log.text().contains("shutting down"), "{}", log.text());
     Ok(())
 }

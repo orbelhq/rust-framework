@@ -186,7 +186,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn counts_an_ipv6_client_by_its_network() -> Result<(), Box<dyn Error>> {
+    async fn counts_an_ipv6_client_by_its_network() -> Result<(), Box<dyn Error + Send + Sync>> {
         let throttle = Throttle::new(2, Duration::from_hours(1_000_000));
 
         assert_eq!(throttle.hit("2001:db8:1:2::1".parse()?).await?.count, 1);

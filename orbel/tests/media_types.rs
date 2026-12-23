@@ -2,13 +2,13 @@
 
 use std::error::Error;
 
-use http::header::{CONTENT_ENCODING, CONTENT_TYPE};
+use http::header::{ACCEPT, CONTENT_ENCODING, CONTENT_TYPE};
 use orbel::testing::{Answer, Client};
-use orbel::{App, Config, Form, Json, NoContent, Routes, StatusCode, patch, post};
+use orbel::{App, Config, Form, Json, Method, NoContent, RouteError, Routes, StatusCode, patch, post};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-type Outcome<T> = Result<T, Box<dyn Error>>;
+type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 const MERGE_PATCH: &str = "application/merge-patch+json";
 const FORM: &str = "multipart/form-data; boundary=a";
@@ -24,8 +24,7 @@ async fn read_form(Form(Nothing {}): Form<Nothing>) -> NoContent {
     NoContent
 }
 
-/// The answer to a body of this type, in this coding.
-async fn send((method, path): (&str, &str), media: &str, coding: &str) -> Outcome<Answer> {
+fn client() -> Result<Client, RouteError> {
     let routes = Routes::new([
         post("/", read),
         patch("/", read),
@@ -33,12 +32,17 @@ async fn send((method, path): (&str, &str), media: &str, coding: &str) -> Outcom
         patch("/form", read_form),
         post("/avatar", read_form),
     ]);
-    let client = Client::of(App::new(Config::default()).routes(|_| routes).build()?);
+
+    App::new(Config::default()).routes(|_| routes).build().map(Client::of)
+}
+
+/// The answer to a body of this type, in this coding.
+async fn send((method, path): (&str, &str), media: &str, coding: &str) -> Outcome<Answer> {
     let content = if path == "/form" { "--a--\r\n" } else { "{}" };
     let request = http::Request::builder().method(method).uri(path);
     let request = request.header(CONTENT_TYPE, media).header(CONTENT_ENCODING, coding).body(content.into())?;
 
-    client.send(request).await
+    client()?.send(request).await
 }
 
 #[tokio::test]
@@ -100,5 +104,17 @@ async fn reads_utf_8_alone() -> Outcome<()> {
 
     let answer = send(("POST", "/"), "application/json; charset=utf-16", "").await?;
     assert_eq!(answer.at("/detail")?, "Send the body in UTF-8.");
+    Ok(())
+}
+
+/// The next request of the client does not have the header.
+#[tokio::test]
+async fn sends_the_headers_of_one_request() -> Outcome<()> {
+    let client = client()?;
+    let coded = client.request(Method::POST, "/").json(&serde_json::json!({})).header(CONTENT_ENCODING, "gzip");
+
+    assert_eq!(coded.send().await?.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(client.post("/", &serde_json::json!({})).await?.status(), StatusCode::NO_CONTENT);
+    assert!(client.request(Method::GET, "/").header(ACCEPT, "a\nb").send().await.is_err());
     Ok(())
 }

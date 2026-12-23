@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
+type Outcome<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct Member {
@@ -156,7 +156,7 @@ async fn keeps_a_resource_for_a_client_with_nothing_to_set_up() -> Outcome<()> {
     let taken = client.post("/v1/members/", &ada()).await?;
 
     assert_eq!(shown.at("/data")?, json!({ "id": 1, "name": "Ada" }));
-    assert_eq!(client.get("/v1/members/2").await?.at("/detail")?, "Nothing in members has the id 2.");
+    assert_eq!(client.get("/v1/members/2").await?.at("/detail")?, "No member has the id 2.");
     assert_eq!(taken.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(taken.at("/errors")?, json!({ "email": ["The email field is already taken."] }));
     // Another client has a database of its own.

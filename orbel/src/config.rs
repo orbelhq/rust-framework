@@ -12,7 +12,7 @@ use std::time::Duration;
 use ipnet::IpNet;
 use tracing::Level;
 
-use crate::database::DatabaseUrl;
+use crate::database::{DatabaseUrl, DatabaseUrlError};
 use crate::middleware::Host;
 
 pub use variables::Variables;
@@ -169,6 +169,8 @@ pub enum ConfigError {
     File(Box<dyn Error + Send + Sync>),
     /// The variable of this name has a value that it cannot take.
     Variable(&'static str),
+    /// `DATABASE_URL` names no database of the project.
+    Database(DatabaseUrlError),
 }
 
 impl Default for Config {
@@ -221,7 +223,7 @@ impl Config {
             address: address(variables, defaults.address)?,
             log_level: variables.get("LOG_LEVEL")?.unwrap_or(defaults.log_level),
             access_log_level: variables.get("ACCESS_LOG_LEVEL")?.unwrap_or(defaults.access_log_level),
-            database_url: variables.get("DATABASE_URL")?.unwrap_or(defaults.database_url),
+            database_url: database_url(variables)?.unwrap_or(defaults.database_url),
             database_max_connections: variables.get(MOST)?.unwrap_or(defaults.database_max_connections),
             cache_path: variables.get("CACHE_PATH")?.unwrap_or(defaults.cache_path),
             upload_path: variables.get("UPLOAD_PATH")?.unwrap_or(defaults.upload_path),
@@ -232,6 +234,13 @@ impl Config {
             ..defaults
         })
     }
+}
+
+/// The address of the database, whose refusal says when a feature is missing.
+pub(crate) fn database_url(variables: &Variables) -> Result<Option<DatabaseUrl>, ConfigError> {
+    let text = variables.get::<String>("DATABASE_URL")?;
+
+    text.map(|text| text.parse()).transpose().map_err(ConfigError::Database)
 }
 
 /// Tells whether `APP_DEBUG` asks for debug, in an environment where it counts.
@@ -265,6 +274,7 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::File(error) => write!(formatter, "the configuration file cannot be read: {error}"),
+            Self::Database(error) => write!(formatter, "DATABASE_URL: {error}"),
             Self::Variable(name) => write!(formatter, "{name} has a value that it cannot take"),
         }
     }

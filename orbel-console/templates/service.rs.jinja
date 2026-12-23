@@ -1,5 +1,5 @@
 {%- set is_copied = not fields | rejectattr("copy") | list -%}
-use orbel::{Check, StoreError, Page, Paging, Storage, Table};
+use orbel::{Check, Page, Paging, Storage, StoreError, Table};
 
 use super::params::{CreateParams, ListParams, UpdateParams};
 use super::{{ names.file }}::{{ names.model }};

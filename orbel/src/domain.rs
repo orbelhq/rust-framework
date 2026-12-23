@@ -41,10 +41,10 @@ pub enum StoreError {
     #[error("{0}")]
     Refused(Cow<'static, str>),
     /// The table has no row of this id: `404`.
-    #[error("Nothing in {table} has the id {id}.")]
+    #[error("No {resource} has the id {id}.")]
     NotFound {
-        /// The name of the table.
-        table: &'static str,
+        /// What a row of the table is called, see [`Model::resource`](crate::Model::resource).
+        resource: String,
         /// The id that was asked.
         id: String,
     },
@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn answers_a_change_as_the_error_that_it_holds() {
-        let missing = StoreError::NotFound { table: "users", id: String::from("1") };
+        let missing = StoreError::NotFound { resource: String::from("user"), id: String::from("1") };
         let refused = Changed::Refused(StoreError::refused("The user is already deactivated."));
 
         assert_eq!(Problem::from(refused).status(), StatusCode::CONFLICT);

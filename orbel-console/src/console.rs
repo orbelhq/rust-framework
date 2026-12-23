@@ -9,7 +9,7 @@ use serde_json::{Map, json};
 
 use crate::command::{Ai, Asked, CacheChange, Code, Command, Db, Line, Make, Stored, list};
 use crate::output::{Failure, Outcome, Output};
-use crate::{ai, api, inspect, mcp, migration, process, resource, version};
+use crate::{ai, api, inspect, migration, process, resource, version};
 
 /// The commands of one project, which reads its routes, its migrations and its seeds from its [`App`].
 ///
@@ -106,7 +106,8 @@ fn make(code: Make, folder: &Path, settings: Result<Config, ConfigError>) -> Res
 async fn ask(app: App, asked: Asked, folder: &Path) -> Result<Output, Failure> {
     match asked {
         Asked::Inspect(question) => inspect::answer(question, app, folder),
-        Asked::Mcp => mcp::serve(app.build()?, folder).await,
+        #[cfg(feature = "mcp")]
+        Asked::Mcp => crate::mcp::serve(app.build()?, folder).await,
         Asked::Serve => serve(app).await,
         Asked::Stored(change) => store(app, change).await,
     }

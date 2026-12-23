@@ -6,7 +6,7 @@ use orbel::testing::Client;
 use orbel::{App, Config, Page, Paging, Result, RouteError, Routes, StatusCode, get};
 use serde_json::{Value, json};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 async fn paged(paging: Paging) -> Result<Page<i64>> {
     Ok(Page::new(vec![paging.offset(), paging.limit()], paging.meta(41)))

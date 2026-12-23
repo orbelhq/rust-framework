@@ -6,7 +6,7 @@ use orbel::testing::Client;
 use orbel::{App, Config, StatusCode};
 use serde_json::json;
 
-type Outcome<T> = Result<T, Box<dyn Error>>;
+type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 async fn ping_cache() -> Result<(), std::io::Error> {
     Ok(())

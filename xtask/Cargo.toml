@@ -13,5 +13,10 @@ authors.workspace = true
 [dependencies]
 orbel-check.workspace = true
 
+[dev-dependencies]
+# The tests of the crates need all of their features: this gives them to `cargo test` at the root of the repository.
+orbel = { workspace = true, features = ["docs", "mcp", "mysql", "postgres", "sqlite"] }
+orbel-console = { workspace = true, features = ["mcp", "mysql", "postgres"] }
+
 [lints]
 workspace = true

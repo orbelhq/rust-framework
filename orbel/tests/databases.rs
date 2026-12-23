@@ -11,7 +11,7 @@ use sqlx::migrate::Migrator;
 use time::OffsetDateTime;
 use time::macros::datetime;
 
-type Outcome<T> = Result<T, Box<dyn Error>>;
+type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 struct Book {
@@ -162,7 +162,7 @@ async fn assert_missing(books: &Table<Book>, id: i64) {
     ];
 
     for error in missing {
-        assert_eq!(error.map(|error| error.to_string()), Some(format!("Nothing in books has the id {id}.")));
+        assert_eq!(error.map(|error| error.to_string()), Some(format!("No book has the id {id}.")));
     }
 }
 

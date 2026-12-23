@@ -74,3 +74,14 @@ struct Record {
     #[doc = "allow is only a word here"]
     title: String,
 }
+
+/// What the feature `xml` adds.
+#[cfg(feature = "xml")]
+trait Xml: Clone {}
+
+/// Nothing without it.
+#[cfg(not(feature = "xml"))]
+trait Xml {}
+
+#[cfg(not(feature = "xml"))]
+impl<T> Xml for T {}

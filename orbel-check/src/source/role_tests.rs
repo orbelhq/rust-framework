@@ -5,7 +5,8 @@ use super::tests::report_at;
 use crate::place::Place;
 use crate::scratch;
 
-const MANIFEST: &str = "[dependencies]\norbel = \"0.1\"\nserde-json = \"1\"\naxum = \"0.8\"\nsqlx = \"0.9\"\n";
+const MANIFEST: &str = "[dependencies]\norbel = \"0.1\"\nserde-json = \"1\"\naxum = \"0.8\"\nsqlx = \"0.9\"\n\
+    thiserror = \"2\"\ntokio = \"1\"\n";
 
 /// A project with a flat domain, `users`, and one in layers, `orders`.
 fn project(name: &str) -> io::Result<PathBuf> {

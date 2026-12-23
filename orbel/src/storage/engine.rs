@@ -1,6 +1,18 @@
-use sea_query::{Expr, MysqlQueryBuilder, PostgresQueryBuilder, QueryBuilder, SqliteQueryBuilder, Value};
-use sqlx::{MySql, Postgres, Sqlite};
+#[cfg(feature = "mysql")]
+use sea_query::MysqlQueryBuilder;
+#[cfg(feature = "postgres")]
+use sea_query::PostgresQueryBuilder;
+#[cfg(feature = "sqlite")]
+use sea_query::SqliteQueryBuilder;
+use sea_query::{Expr, QueryBuilder, Value};
+#[cfg(feature = "mysql")]
+use sqlx::MySql;
+#[cfg(feature = "postgres")]
+use sqlx::Postgres;
+#[cfg(feature = "sqlite")]
+use sqlx::Sqlite;
 
+#[cfg(feature = "sqlite")]
 use super::dates::sortable;
 
 /// What differs between the databases, beside the SQL that sea-query writes for each.
@@ -20,6 +32,7 @@ pub(super) trait Engine: sqlx::Database {
     fn last_id(table: &str) -> Expr;
 }
 
+#[cfg(feature = "sqlite")]
 impl Engine for Sqlite {
     type Builder = SqliteQueryBuilder;
 
@@ -36,6 +49,7 @@ impl Engine for Sqlite {
     }
 }
 
+#[cfg(feature = "postgres")]
 impl Engine for Postgres {
     type Builder = PostgresQueryBuilder;
 
@@ -46,6 +60,7 @@ impl Engine for Postgres {
     }
 }
 
+#[cfg(feature = "mysql")]
 impl Engine for MySql {
     type Builder = MysqlQueryBuilder;
 

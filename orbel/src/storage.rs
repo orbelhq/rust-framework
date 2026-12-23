@@ -3,12 +3,14 @@
 mod check;
 mod connection;
 mod current;
+#[cfg(feature = "sqlite")]
 mod dates;
 mod engine;
 mod error;
 mod fake;
 mod id;
 mod records;
+mod row;
 mod seeder;
 mod selection;
 mod sql;
@@ -17,22 +19,21 @@ mod statements;
 mod table;
 mod transaction;
 
+use std::any::type_name;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use sea_query::Value;
-use sqlx::FromRow;
-use sqlx::mysql::MySqlRow;
-use sqlx::postgres::PgRow;
-use sqlx::sqlite::SqliteRow;
 
 use crate::config::Config;
 use crate::database::{DatabaseUrl, Pool};
 use connection::{Link, Place};
 use current::Current;
+use row::FromAnyRow;
 
 pub use check::Check;
 pub use error::StorageError;
+#[cfg(feature = "sqlite")]
 pub(crate) use error::is_busy;
 pub use fake::Fake;
 pub use id::Id;
@@ -75,16 +76,7 @@ pub type Values = Vec<(&'static str, Value)>;
 ///     }
 /// }
 /// ```
-pub trait Model:
-    Clone
-    + for<'row> FromRow<'row, SqliteRow>
-    + for<'row> FromRow<'row, PgRow>
-    + for<'row> FromRow<'row, MySqlRow>
-    + Send
-    + Sync
-    + Unpin
-    + 'static
-{
+pub trait Model: Clone + Send + Sync + FromAnyRow + 'static {
     /// The type of its id: `i64` when the database increments it, or `String` when the model gives it, such as a UUID.
     type Id: Id;
 
@@ -96,6 +88,21 @@ pub trait Model:
 
     /// The value of each column, but the id.
     fn values(&self) -> Values;
+
+    /// What a row is called in the `404` that a client reads: the name of the type in words, `order line` for an
+    /// `OrderLine`. Give another one to a type whose name says how it is stored, such as `OrderRow`.
+    #[must_use]
+    fn resource() -> String {
+        words(type_name::<Self>())
+    }
+}
+
+/// The name of a type, without its module, in lower case words: `order line` for `shop::OrderLine`.
+fn words(name: &str) -> String {
+    let own = name.split('<').next().and_then(|path| path.rsplit("::").next()).unwrap_or(name);
+    let spelled = own.chars().flat_map(|letter| letter.is_uppercase().then_some(' ').into_iter().chain([letter]));
+
+    spelled.collect::<String>().trim_start().to_lowercase()
 }
 
 /// The tables of the API. Its clones share the same connections, which the first query opens.
@@ -181,5 +188,19 @@ impl Storage {
 impl fmt::Debug for Storage {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Storage").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words;
+
+    #[test]
+    fn names_a_type_in_words() {
+        let names = [("shop::orders::OrderLine", "order line"), ("Member", "member"), ("a::Kept<b::Row>", "kept")];
+
+        for (name, expected) in names {
+            assert_eq!(words(name), expected);
+        }
     }
 }

@@ -64,6 +64,7 @@ impl Paths {
     }
 
     /// Adds a path of the framework, and tells whether no route has it.
+    #[cfg(feature = "mcp")]
     pub(crate) fn reserve(&mut self, path: &str) -> bool {
         !self.methods.contains_key(path) && self.insert(&Method::POST, path.to_owned())
     }
@@ -74,6 +75,7 @@ impl Paths {
     }
 
     /// Tells whether a request of `path` reaches the route declared as `declared`.
+    #[cfg(feature = "mcp")]
     pub(crate) fn lead_to(&self, path: &str, declared: &str) -> bool {
         self.matcher.at(path).is_ok_and(|found| found.value == declared)
     }

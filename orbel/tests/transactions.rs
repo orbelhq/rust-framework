@@ -8,7 +8,7 @@ use orbel::{
 };
 use sqlx::raw_sql;
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct Lot {
@@ -226,7 +226,7 @@ fn key_of(server: &str) -> &'static str {
 }
 
 /// The storage of a database with two empty tables, whose `id` is this key.
-async fn database(url: &str, key: &str) -> Result<Storage, Box<dyn Error>> {
+async fn database(url: &str, key: &str) -> Result<Storage, Box<dyn Error + Send + Sync>> {
     let storage = Storage::new(&Config { database_url: url.parse()?, ..Config::default() });
     let create = format!(
         "DROP TABLE IF EXISTS lots; DROP TABLE IF EXISTS sales; CREATE TABLE lots (id {key}, stock BIGINT NOT NULL); \

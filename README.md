@@ -114,12 +114,12 @@ pub fn api(config: Config) -> App {
 | Answers | `Resource`, `Created`, `Page`, `NoContent`, `Accepted` for work that ends later, `ETag` and `304`, safe headers by default; `.cache(Duration::from_hours(1))` after a `GET` lets a client use its answer without asking again |
 | Middlewares | Any layer of tower on the application, a group or a route, your own with `axum::middleware::from_fn`, `cors`, and `Throttle` with the client behind `TRUSTED_PROXIES`; several servers count together with `Throttle::shared` and a `RateCounter` on their store, such as Redis |
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
-| MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP |
-| Retries | `.idempotent()` runs a `POST` or a `PATCH` once per `Idempotency-Key`: a client that lost the answer sends the request again and gets it. `make migration idempotency` writes its table. Experimental |
-| Tables | `Table<T>` keeps a model in SQLite to start, in PostgreSQL or MySQL with `DATABASE_URL`, with the same code: `find`, `create`, `change`, `delete`, and `select()` with filters, ranges, a sort, pages, `take` and `count` |
+| MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP. Feature `mcp` |
+| Retries | `.idempotent()` runs a `POST` or a `PATCH` once per `Idempotency-Key`: a client that lost the answer sends the request again and gets it. `cargo orbel make migration idempotency` writes its table. Experimental |
+| Tables | `Table<T>` keeps a model in SQLite to start, in PostgreSQL or MySQL with `DATABASE_URL` and the feature of its name, with the same code: `find`, `create`, `change`, `delete`, and `select()` with filters, a sort and pages |
 | Business rules | `StoreError` refuses without a status: refused is a `409`, not found a `404`, a taken value a `422` with its field. `Table::change` applies the rule to the row it holds, so of two requests at once, the second gets what the first stored, and keeps the error of a domain of your own: `Changed::Refused(OrderError::AlreadyPaid)` |
 | Transactions | `storage.begin()` gives a `Transaction`, whose tables change together: `commit` stores everything, an error or a drop nothing |
-| Documentation | In debug, `GET /docs` shows the routes and tries them, from `GET /openapi.json` |
+| Documentation | In debug, `GET /docs` shows the routes and tries them, from `GET /openapi.json`. Feature `docs` |
 | Compression | JSON and texts of 1 KB or more in gzip, with an `ETag` of their own |
 | Versions | `.deprecate(1, "2026-12-20", Some("2027-07-01"))` announces the end of one: headers `Deprecation` and `Sunset` |
 | Cache | JSON values in `storage/cache`, shared by every process of the API: `get`, `set`, `remember` |
@@ -129,6 +129,9 @@ pub fn api(config: Config) -> App {
 | Server | HTTP/1.1 on Tokio and Hyper, timeouts that `.env` can change (`READ_HEADER_TIMEOUT`, `READ_TIMEOUT`, `WRITE_TIMEOUT`, `SHUTDOWN_TIMEOUT`, in seconds), a graceful stop on `SIGTERM`, `GET /health`, and `GET /ready`, which answers `503` while the database, or what `App::checks` asks, does not, or while the table of the idempotent routes is missing |
 | Commands | The crate `orbel-console` gives a project its `orbel` command: `serve`, `check`, `up`, `down`, `logs`, `about`, `routes`, `openapi`, `migrate`, `migrate status`, `db seed`, `cache clear`, `cache prune`, `make migration`, `make resource`, `make api`, `version new`, `version deprecate`, `ai install` and `mcp`, each with `--json` |
 | Tests | `orbel::testing::Client`: requests without a server, to an API whose tables, cache and uploads last as long as the test |
+
+The features of the crate keep a build to what the project uses: `sqlite`, by default, `postgres`, `mysql`, `mcp` and
+`docs`.
 
 Every release is listed in [CHANGELOG.md](CHANGELOG.md).
 

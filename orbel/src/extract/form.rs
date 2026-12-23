@@ -31,8 +31,8 @@ const MAX_TEXT_BYTES: usize = 1 << 20;
 /// A text becomes a number, a boolean or a list where the type asks for one, and an empty one was not sent. A field
 /// has one file, the last one sent.
 ///
-/// A body that is not a form answers `415`, an unreadable one `400`, one that takes more than 30 seconds `408`, and a
-/// wrong field `422` with every error. A form over 10 MB, 1000 fields, 20 files or 1 MB of texts answers `413`.
+/// A body that is not a form answers `415`, an unreadable one `400`, one that takes longer than `READ_TIMEOUT` `408`,
+/// and a wrong field `422` with every error. A form over 10 MB, 1000 fields, 20 files or 1 MB of texts answers `413`.
 /// [`Route::max_body`](crate::Route::max_body) gives a route another limit than 10 MB.
 ///
 /// ```

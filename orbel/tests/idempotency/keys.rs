@@ -4,7 +4,7 @@ use futures_util::future::join_all;
 use orbel::StatusCode;
 use orbel::testing::{Answer, Client};
 
-use crate::api::{Bank, Outcome, routes, run, with_key};
+use crate::api::{Bank, Outcome, once_given_back, routes, run, with_key};
 use crate::transactions::{join_the_transactions, parts};
 
 async fn answers_twice_what_ran_once(bank: &Bank) -> Outcome<()> {
@@ -113,10 +113,7 @@ async fn gives_the_key_back_when_the_client_leaves(bank: &Bank) -> Outcome<()> {
     // The stored permit lets the next one end at once.
     bank.payments.go_on.notify_one();
 
-    while client.post("/slow", &()).await?.status() == StatusCode::CONFLICT {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-
+    assert_eq!(once_given_back(&client).await?, StatusCode::OK);
     assert_eq!(bank.payments.total().await?, total + 1);
     Ok(())
 }

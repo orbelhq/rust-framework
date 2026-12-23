@@ -7,7 +7,7 @@ use sqlx::raw_sql;
 use time::OffsetDateTime;
 use time::macros::datetime;
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct Visit {
@@ -61,7 +61,7 @@ const MYSQL: &str = "DROP TABLE IF EXISTS visits;
 CREATE TABLE visits (id BIGINT AUTO_INCREMENT PRIMARY KEY, at TIMESTAMP(6) NULL, left_at TIMESTAMP(6) NULL)";
 
 /// Makes the table again, for a server that has it from an earlier run.
-async fn create(url: &str) -> Result<Storage, Box<dyn Error>> {
+async fn create(url: &str) -> Result<Storage, Box<dyn Error + Send + Sync>> {
     let storage = Storage::new(&Config { database_url: url.parse()?, ..Config::default() });
 
     match storage.pool()? {

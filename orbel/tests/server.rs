@@ -16,7 +16,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 /// The bytes that the headers of a request may take.
 const HEADERS_LIMIT: usize = 64 * 1024;
@@ -33,7 +33,7 @@ async fn read(Json(Nothing {}): Json<Nothing>) -> Result<NoContent> {
     Ok(NoContent)
 }
 
-fn in_memory() -> std::result::Result<Config, Box<dyn Error>> {
+fn in_memory() -> std::result::Result<Config, Box<dyn Error + Send + Sync>> {
     Ok(Config { database_url: "sqlite::memory:".parse()?, ..Config::default() })
 }
 
@@ -48,11 +48,11 @@ struct Server {
     served: JoinHandle<io::Result<()>>,
 }
 
-async fn start(pause: Duration) -> std::result::Result<Server, Box<dyn Error>> {
+async fn start(pause: Duration) -> std::result::Result<Server, Box<dyn Error + Send + Sync>> {
     serving(Config::default(), pause).await
 }
 
-async fn serving(config: Config, pause: Duration) -> std::result::Result<Server, Box<dyn Error>> {
+async fn serving(config: Config, pause: Duration) -> std::result::Result<Server, Box<dyn Error + Send + Sync>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let (stop, stopped) = oneshot::channel();
@@ -179,7 +179,7 @@ async fn refuses_a_body_cut_short() -> Test {
 }
 
 /// The settings of an API that has an expired session in the folder.
-async fn with_expired_session(folder: &Path) -> std::result::Result<Config, Box<dyn Error>> {
+async fn with_expired_session(folder: &Path) -> std::result::Result<Config, Box<dyn Error + Send + Sync>> {
     let (address, session_lifetime) = ("127.0.0.1:0".parse()?, Duration::ZERO);
     let config = Config { address, cache_path: folder.into(), session_lifetime, ..in_memory()? };
     App::new(config.clone()).sessions().start("1", "expired").await?;
@@ -196,7 +196,7 @@ async fn run_until(signal: &str) -> Test {
     let sent = Command::new("kill").args([signal, &process::id().to_string()]).status()?;
 
     assert_eq!((sent.success(), folder.path().read_dir()?.count()), (true, 0));
-    served.await?.map_err(|error| -> Box<dyn Error> { error })
+    served.await?
 }
 
 #[tokio::test]

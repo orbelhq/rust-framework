@@ -24,7 +24,7 @@ it: no placeholder, no empty layer.
 `cargo xtask check` runs every step, also after a failure, and ends with `1` if one failed: `cargo fmt --check`, the
 strict rules, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo doc` with warnings denied, the tests
 through `cargo llvm-cov` with 100 % line coverage, the doctests, and `cargo audit --deny warnings`. CI runs the same
-command.
+command. The tests need every feature: the ones of a crate alone run with `cargo test -p orbel --all-features`.
 `cargo-llvm-cov` 0.9.4 and `cargo-audit` 0.23.0 must be installed (`cargo install --locked ...`). A task is finished
 only when `cargo xtask check` passes. The 100 % includes the lines of PostgreSQL and MySQL: without the two servers that
 `TEST_DATABASES` names, as in `.github/workflows/ci.yml`, the coverage step fails on these lines alone. A step you could
@@ -51,7 +51,7 @@ On a pull request, the CI also refuses:
 | Vague names (`data`, `item(s)`, `temp`, `tmp`, `helper(s)`, `manager(s)`, `util(s)`, `foo`, `bar`, `baz`), as a whole name or a word of one, `data2` too | 0 | strict rules, clippy `disallowed_names` |
 | Lines of a file / characters of a line | 300 / 120 | strict rules, rustfmt |
 | `#[allow]`, `#[expect]`, `#[warn]`, `#[ignore]`, `#[path]`, `#[rustfmt::skip]`, `#[coverage]`, also inside `cfg_attr` or written `r#allow`; an example marked `ignore` | 0 | strict rules |
-| A `cfg` on anything but `test`, `feature`, `unix`, `windows` and `target_os`; `not(test)`, `not(feature = "...")`, an empty `any()` or `all()` | 0 | strict rules |
+| A `cfg` on anything but `test`, `feature`, `unix`, `windows` and `target_os`; `not(test)`, an empty `any()` or `all()`, and `not(feature = "...")` but on a trait or an `impl` that holds nothing | 0 | strict rules |
 | `macro_rules!`, `include!`, also imported under another name (the rules cannot read inside them) | 0 | strict rules |
 | `unsafe` | 0 | rustc `unsafe_code = "forbid"` |
 | `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, `unreachable!`, `dbg!`, `print!`, an index or a slice that can panic | 0 | clippy |
@@ -123,8 +123,9 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) before your first change, and keep it tr
   `service` and the model, and `src/users.rs` exports what the others use. `orbel-check` holds each file to its role:
   only `routes` and `handlers` know HTTP, only the service and the files beside it open a table, and a domain uses
   another one through its service, the params that it takes and its model.
-- A domain may have layers instead: `domain`, which is pure (the standard library without its input and output),
-  `application`, `infrastructure`, which queries the tables, `http`, and `module.rs`, which binds them.
+- A domain may have layers instead: `domain`, which is pure (the standard library without its input, its output and its
+  clocks, and `thiserror`, which only derives), `application`, which reaches the system by the ports of the domain,
+  `infrastructure`, which queries the tables, `http`, and `module.rs`, which binds them.
   `src/bootstrap/routes.rs` lists the domains, and the rest of `src/bootstrap/` names none. The same check holds them.
 - Files use `name.rs` next to `name/`, never `mod.rs` (clippy `mod_module_files`).
 - Dependencies are explicit: a function receives what it uses. No global mutable state.

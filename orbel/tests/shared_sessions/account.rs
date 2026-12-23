@@ -14,7 +14,7 @@ use tower_sessions_core::session_store::Result as Stored;
 
 use crate::table;
 
-type Outcome<T> = Result<T, Box<dyn Error>>;
+type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 /// A store that saves only a record that exists, as that of Redis.
 #[derive(Debug, Clone)]

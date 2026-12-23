@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
+type Outcome<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Serialize, JsonSchema)]
 struct Book {

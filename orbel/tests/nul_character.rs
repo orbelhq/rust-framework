@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Note {
@@ -51,7 +51,7 @@ fn client() -> Result<Client, RouteError> {
 }
 
 /// The fields that the 422 names.
-fn refused(answer: &Answer) -> Result<Value, Box<dyn Error>> {
+fn refused(answer: &Answer) -> Result<Value, Box<dyn Error + Send + Sync>> {
     assert_eq!(answer.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     Ok(answer.at("/errors")?)

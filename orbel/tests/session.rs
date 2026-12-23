@@ -17,7 +17,7 @@ use tempfile::TempDir;
 const CHALLENGE: &str = "Bearer error=\"invalid_token\", error_description=\"The token is invalid or expired.\"";
 const FORGED: &str = "The X-CSRF-Token header is missing or does not match the session.";
 
-type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
+type Outcome<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 type Test = Outcome<()>;
 
 /// An answer that sets the session cookie.

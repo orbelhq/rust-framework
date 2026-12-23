@@ -6,7 +6,7 @@ use orbel::{Config, Pool, Problem, StatusCode, Storage};
 use sqlx::{Executor, raw_sql};
 use tokio::sync::Barrier;
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 const CREATE: &str = "DROP TABLE IF EXISTS seats; CREATE TABLE seats (id INTEGER PRIMARY KEY, sold INTEGER);
                       INSERT INTO seats (id) VALUES (1), (2)";

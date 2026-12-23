@@ -28,6 +28,20 @@ All notable changes to this project are documented in this file. The format foll
   writes in the log.
 - `Accept-Patch` on `OPTIONS` and on a `405`, for a path with a `PATCH`, and on the `415` of one that reads a form.
 - `OPTIONS *`, and a target that is a whole URL, `GET http://api.example.com/v1/users`: its host counts, not the header.
+- `Problem::unauthorized` takes the challenge of a `401`, and `Problem::with_detail` the sentence for the client.
+- `Client::request(method, path).header(name, value).json(&body).send()` sends one request of a test with headers of its
+  own.
+- The compiler says what the handler of a route needs when a function cannot be one, such as `schemars::JsonSchema` on
+  its input: a route takes a `RouteHandler`, which every function that was a handler is.
+- `Model::resource` names a row in the `404` that a client reads: the name of the type in words, unless the model gives
+  another one.
+- The features of `orbel`: `sqlite`, by default, `postgres`, `mysql`, `mcp` and `docs`. `orbel-console` has the first
+  four.
+- The check keeps the `application` layer of a domain from `tokio`, `Cache` and `Uploads`, which a port of the domain
+  reaches, and the `domain` layer from `core::net`, the clocks of `std::time` and `crate::bootstrap`. The `domain` layer
+  may derive `thiserror::Error`.
+- The check takes a `cfg(not(feature = "..."))` on a trait or an `impl` that holds nothing: what an optional dependency
+  asks of a type.
 
 ### Changed
 
@@ -42,12 +56,22 @@ All notable changes to this project are documented in this file. The format foll
   wrote over the resource that it asked to leave alone.
 - **Breaking:** the check refuses the storage and a domain in `src/bootstrap/middleware/`, and reads `self::super` as
   `super`.
-- **Breaking:** the check refuses `std::env`, `std::fs`, `std::net`, `std::os` and `std::process` in the `application`
-  layer.
+- **Breaking:** the check refuses `std::env`, `std::fs`, `std::net`, `std::os`, `std::process` and `std::thread` in the
+  `application` layer, and `core::net` as `std::net`.
 - **Breaking:** a handler that takes more than `WRITE_TIMEOUT`, 60 seconds, answers `503`, and its transaction is rolled
   back.
 - **Breaking:** a body whose `Content-Type` names another charset than UTF-8 answers `415`, and is not decoded.
+- The `503` of `GET /ready` says `The storage is not ready.`: its database does not answer, or misses a table.
 - The `409` of a request that still runs says in `Retry-After` what is left of its lease, instead of `1`.
+- **Breaking:** PostgreSQL, MySQL, `Route::mcp` with `POST /mcp`, `GET /docs` and `orbel mcp` each need their feature. With
+  SQLite alone, the core builds 284 crates, where it built 324.
+- **Breaking:** a `401` without `WWW-Authenticate` and a `405` without `Allow` become a logged `500`, whoever answers them
+  (RFC 9110).
+- **Breaking:** the requests of a test fail with `Box<dyn Error + Send + Sync>`, no longer `Box<dyn Error>`.
+- **Breaking:** the `404` of a table says `No user has the id 42.`, where it showed the name of the table, and
+  `StoreError::NotFound` holds that `resource`, a `String`, instead of its `table`.
+- **Breaking:** `DatabaseUrlError` is an enum, which tells a malformed address from one whose feature is missing, and
+  `ConfigError::Database` holds it.
 
 ### Fixed
 

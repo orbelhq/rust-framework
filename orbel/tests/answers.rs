@@ -6,14 +6,14 @@ use std::panic::resume_unwind;
 use orbel::axum::response::{IntoResponse, Response};
 use orbel::testing::{Answer, Client};
 use orbel::{
-    App, Config, Created, NoContent, Page, Paging, Path, Precondition, Problem, Resource, Result, Routes, StatusCode,
-    get, header, patch, post,
+    App, Config, Created, HeaderValue, NoContent, Page, Paging, Path, Precondition, Problem, Resource, Result, Routes,
+    StatusCode, get, header, patch, post,
 };
 use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 /// A value that JSON cannot write.
 #[derive(JsonSchema)]
@@ -69,7 +69,7 @@ async fn conflict() -> Result<NoContent> {
 }
 
 async fn refused() -> Result<NoContent> {
-    Err(Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."))
+    Err(Problem::unauthorized(HeaderValue::from_static("Bearer")).with_detail("Sign in first."))
 }
 
 async fn odd() -> Result<NoContent> {
@@ -100,7 +100,7 @@ fn client(debug: bool) -> std::result::Result<Client, orbel::RouteError> {
     App::new(config).version(1, |_| routes).build().map(Client::of)
 }
 
-fn with(client: Client, name: &'static str, value: &str) -> std::result::Result<Client, Box<dyn Error>> {
+fn with(client: Client, name: &'static str, value: &str) -> std::result::Result<Client, Box<dyn Error + Send + Sync>> {
     Ok(client.with_header(header::HeaderName::from_static(name), value.parse()?))
 }
 
@@ -191,7 +191,7 @@ async fn keeps_the_request_id_of_the_client_when_it_is_safe() -> Test {
 }
 
 /// The tag of the resource, as its `GET` gives it.
-async fn tag() -> std::result::Result<String, Box<dyn Error>> {
+async fn tag() -> std::result::Result<String, Box<dyn Error + Send + Sync>> {
     Ok(client(false)?.get("/v1/user").await?.header("etag").unwrap_or_default().to_owned())
 }
 
@@ -218,7 +218,7 @@ async fn tags_only_the_200_of_a_read() -> Test {
 }
 
 /// The status of a write with this precondition.
-async fn write(name: &'static str, value: &str) -> std::result::Result<StatusCode, Box<dyn Error>> {
+async fn write(name: &'static str, value: &str) -> std::result::Result<StatusCode, Box<dyn Error + Send + Sync>> {
     let client = with(client(false)?, name, value)?;
 
     Ok(client.patch("/v1/user", &NoFields {}).await?.status())

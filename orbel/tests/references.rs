@@ -5,7 +5,7 @@ use std::error::Error;
 use orbel::{Config, Pool, Problem, StatusCode, Storage, StorageError};
 use sqlx::raw_sql;
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 /// A category whose products keep it, by each of the two ways of the standard.
 const CREATE: &str = "DROP TABLE IF EXISTS products; DROP TABLE IF EXISTS drafts; DROP TABLE IF EXISTS categories;
@@ -18,7 +18,7 @@ const CREATE: &str = "DROP TABLE IF EXISTS products; DROP TABLE IF EXISTS drafts
     INSERT INTO products (category_id) VALUES (1);
     INSERT INTO drafts (category_id) VALUES (2)";
 
-fn open(url: &str) -> Result<Storage, Box<dyn Error>> {
+fn open(url: &str) -> Result<Storage, Box<dyn Error + Send + Sync>> {
     Ok(Storage::new(&Config { database_url: url.parse()?, ..Config::default() }))
 }
 

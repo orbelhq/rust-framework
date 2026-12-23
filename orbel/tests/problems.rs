@@ -7,7 +7,7 @@ use orbel::testing::Client;
 use orbel::{App, Config, NoContent, Problem, Result, Routes, StatusCode, get, post};
 use serde_json::{Value, json};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 /// The errors of a domain, which knows nothing of HTTP.
 #[derive(Debug, thiserror::Error)]

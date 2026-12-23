@@ -24,15 +24,16 @@ Api::run (server.rs)               the connection: timeouts, graceful stop; each
    │                               Content-Security-Policy, Referrer-Policy, Cache-Control, Vary, gzip (gzip.rs), the
    │                               `instance` of a problem; 503 when WRITE_TIMEOUT ends before the handler
    ├─ GET /health, GET /ready      answered here, whatever the host; 503 while the database, or a check, does not (health.rs)
-   ├─ GET /docs, GET /openapi.json answered here, in debug only (docs.rs)
+   ├─ GET /docs, GET /openapi.json answered here, in debug only (docs.rs); /docs with the feature `docs`
    ├─ identified (client.rs)       ClientIp, read behind TRUSTED_PROXIES
    ├─ versioned (version.rs)       Accept-Version: 1 makes /users the path /v1/users, unless /users is a route
+   ├─ explained (problem.rs)       a 401 without WWW-Authenticate, or a 405 without Allow, is a 500
    └─ App::around (app.rs)
       ├─ CatchPanicLayer           a panic is a 500
       ├─ limited (extract.rs)      sets the most bytes of a body
       ├─ own_hosts_only            the Host against APP_HOSTS: 421 (middleware/hosts.rs)
       ├─ App::layer                the middlewares of the project, such as cors and Throttle, the first one outermost
-      ├─ POST /mcp                 a tool call goes on as the request of its route (mcp.rs)
+      ├─ POST /mcp                 a tool call goes on as the request of its route (mcp.rs), with the feature `mcp`
       └─ the router of Axum        404, 405 with Allow, 204 to OPTIONS, HEAD from the GET (router.rs)
          ├─ the layers of the route   those of its groups, then its own; require_session (401, 403); the headers of a
          │                            version that ends (deprecation.rs)
@@ -47,6 +48,10 @@ Api::run (server.rs)               the connection: timeouts, graceful stop; each
 
 The middlewares of `App::layer` run once for a message of `POST /mcp`; those of a group and of a route also run for each
 call of a tool, with the headers of the agent: guard a part of the API with its group.
+
+The features `sqlite`, `postgres` and `mysql` each bring the variants of `Pool`, `Connection` and what is behind them. One
+derive of `sqlx::FromRow` reads the rows of all three: the bound of `Model` asks for those of the enabled ones
+(`storage/row.rs`), where the trait of a missing feature is empty. `build.rs` refuses a build without any.
 
 An error is a `Problem`, written as `application/problem+json`. A status of 500 or more is logged with its causes, which
 the client reads only in debug.
@@ -87,16 +92,16 @@ An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the tabl
 | `app.rs`, `api.rs` | `App`, which declares the versions, the middlewares, the migrations and the seeds; `Api`, the whole as one service of tower |
 | `server.rs`, `health.rs` | `Api::run` and `Api::serve`: `axum-server` with the timeouts that `axum::serve` cannot set, a graceful stop, and the log on the standard output; `/health` and `/ready` |
 | `router.rs`, `router/`, `version.rs` | `Routes<S>`, a list of `Route<S>` that `get`, `post`... write, and its groups; the check of their paths, whose types are those of the handler; `Accept-Version` |
-| `handler.rs`, `extract.rs` | What describes a handler of Axum of up to three extractors; `Path`, `Query`, `Json`, `Form`, `Paging`, whose rejections are a `Problem` |
+| `handler.rs`, `extract.rs` | `RouteHandler`, a handler of Axum of up to three extractors that Orbel describes, with what the compiler says of any other function; `Path`, `Query`, `Json`, `Form`, `Paging`, whose rejections are a `Problem` |
 | `input.rs` | The contract of an input: its JSON Schema, compiled at start, the text of a query string as JSON, the messages of the `422`; the form that serde reads with its files; `Patch<T>` |
-| `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |
+| `reply.rs`, `reply/`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Accepted`, `Page`, `NoContent`, and the errors as `Problem` |
 | `domain.rs` | `StoreError`, the refusals of a table or of a flat domain, which know nothing of HTTP: refused, not found, taken; `Changed<E>`, which keeps the error of a rule apart |
 | `conditional.rs`, `conditional/tag.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`, the tags; the layers of tower-http around every request: id, log, headers |
 | `idempotency.rs`, `idempotency/` | The routes that run once for each `Idempotency-Key`: `received.rs` reads the request, `keys.rs` claims its row for a `lease.rs`, `kept.rs` is the answer kept; `Actor` |
 | `gzip.rs`, `deprecation.rs`, `docs.rs` | The compression of tower-http and the tag of a compressed body; the headers of a version that ends; the page of `/docs`, which comes from the Go core |
 | `middleware.rs` | `cors` on tower-http, `Throttle` and its `RateCounter`, in memory unless servers share one, the `Host` names that the API answers |
-| `config.rs`, `client.rs` | `Config` from `.env` and the environment, whose `Variables` hold the settings of the project; `ClientIp`, behind the trusted proxies |
-| `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes |
+| `config.rs`, `config/`, `client.rs` | `Config` from `.env` and the environment, whose `Variables` hold the settings of the project, and its `Timeouts`; `ClientIp`, behind the trusted proxies |
+| `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes; `described.rs` reads the input of a route from it |
 | `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
 | `database.rs`, `date_time.rs` | `DatabaseUrl`, and the `Pool` of sqlx of SQLite, PostgreSQL or MySQL with its migrations; `DateTime`, the same moment in the JSON and in each of them |
 | `storage.rs` | `Storage`, the tables of the database; `Table<T>`, `Model`, `Selection` and `Transaction`. `records.rs` and `sql.rs` run the statements that sea-query writes in `statements.rs`; `Engine` is what differs between the databases; `error.rs` tells their refusals apart; `connection.rs` shares the connection of a transaction. `Check` is what a row held passes before it changes; `Seeder` and `Fake` fill the tables for `db seed` |

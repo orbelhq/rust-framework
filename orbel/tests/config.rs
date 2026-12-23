@@ -7,7 +7,7 @@ use std::{env, fs, io, process};
 
 use orbel::{Config, ConfigError, Host, Secret};
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 fn config(variables: &[(&str, &str)]) -> Result<Config, ConfigError> {
     Config::from_variables(&variables.iter().copied().collect())
@@ -140,7 +140,10 @@ fn names_the_variable_that_is_wrong() {
     assert_eq!(message("HOST", "no host"), expected("HOST"));
     assert_eq!(message("PORT", "99999"), expected("PORT"));
     assert_eq!(message("LOG_LEVEL", "loud"), expected("LOG_LEVEL"));
-    assert_eq!(message("DATABASE_URL", "redis://localhost"), expected("DATABASE_URL"));
+    assert_eq!(
+        message("DATABASE_URL", "redis://localhost").as_deref(),
+        Some("DATABASE_URL: the address of a database starts with `sqlite:`, `postgres:` or `mysql:`")
+    );
     assert_eq!(message("DATABASE_MAX_CONNECTIONS", "0"), expected("DATABASE_MAX_CONNECTIONS"));
     assert_eq!(message("SESSION_LIFETIME", "0"), expected("SESSION_LIFETIME"));
     assert_eq!(message("WRITE_TIMEOUT", "0"), expected("WRITE_TIMEOUT"));

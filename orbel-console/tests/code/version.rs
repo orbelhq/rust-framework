@@ -21,7 +21,7 @@ pub fn api(config: Config) -> App {
 "#;
 
 /// A project with these routes.
-fn with_routes(code: &str) -> Result<TempDir, Box<dyn Error>> {
+fn with_routes(code: &str) -> Result<TempDir, Box<dyn Error + Send + Sync>> {
     let project = project()?;
     write(&project, "src/bootstrap/routes.rs", code)?;
 

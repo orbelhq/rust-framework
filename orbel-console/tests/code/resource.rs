@@ -135,7 +135,7 @@ async fn refuses_more_fields_than_a_function_can_hold() -> Test {
 }
 
 /// What the command says, and writes, when a file of the project holds this instead.
-async fn made_with(path: &str, code: &str) -> Result<(String, bool), Box<dyn Error>> {
+async fn made_with(path: &str, code: &str) -> Result<(String, bool), Box<dyn Error + Send + Sync>> {
     let project = project()?;
     write(&project, path, code)?;
     let refused = make(&project, &["Product", "name:string"]).await;

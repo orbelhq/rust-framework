@@ -30,7 +30,7 @@
 //! }
 //!
 //! # #[tokio::main(flavor = "current_thread")]
-//! # async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+//! # async fn main() -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
 //! let client = Client::new(api).await?;
 //! let greeting = client.post("/v1/greetings", &serde_json::json!({ "name": "Ada" })).await?;
 //!
@@ -57,6 +57,7 @@ mod handler;
 mod health;
 mod idempotency;
 mod input;
+#[cfg(feature = "mcp")]
 mod mcp;
 mod middleware;
 pub mod openapi;
@@ -85,7 +86,7 @@ pub use database::{DatabaseUrl, DatabaseUrlError, Pool};
 pub use date_time::DateTime;
 pub use domain::{Changed, StoreError};
 pub use extract::{Form, Json, Path, Query};
-pub use handler::DescribeHandler;
+pub use handler::{DescribeHandler, RouteHandler};
 pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 pub use idempotency::Actor;
 pub use input::Patch;
