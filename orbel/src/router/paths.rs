@@ -61,6 +61,13 @@ impl Paths {
         self.matcher.insert(path, path.to_owned()).map_err(|_| RouteError::Duplicate(format!("{route:?}")))
     }
 
+    /// Tells whether a request of `path` reaches a route, with a `/` at its end or without.
+    pub(crate) fn contain(&self, path: &str) -> bool {
+        let trimmed = path.trim_end_matches('/');
+
+        self.matcher.at(if trimmed.is_empty() { "/" } else { trimmed }).is_ok()
+    }
+
     /// Tells whether a request of `path` reaches the route declared as `declared`.
     pub(crate) fn lead_to(&self, path: &str, declared: &str) -> bool {
         self.matcher.at(path).is_ok_and(|found| found.value == declared)

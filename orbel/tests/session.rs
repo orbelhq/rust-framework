@@ -219,11 +219,11 @@ async fn ignores_the_cookie_unless_it_is_on() -> Test {
 }
 
 #[tokio::test]
-async fn answers_500_when_the_session_cannot_be_read() -> Test {
+async fn answers_401_when_the_values_changed_of_type_and_500_when_the_route_forgot_the_session() -> Test {
     let (_folder, client, started) = signed_in(false).await?;
     let signed = with_token(&client, &started)?;
 
-    assert_eq!(signed.get("/count").await?.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(signed.get("/count").await?.header("www-authenticate"), Some(CHALLENGE));
     assert_eq!(signed.get("/open").await?.status(), StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }

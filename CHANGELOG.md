@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- A cached value whose type changed, by a deployment for example, is computed again: `Cache::get` and `Cache::remember`
+  answered an error until it expired.
+- A session whose values changed of type answers `401`, and the client signs in again: it answered `500` until the end of
+  the session.
+- `Accept-Version` no longer hides a path without a version, such as `/openapi.json`, `/docs` or `/mcp`.
+
 ## [0.1.0-alpha.5] - 2026-12-22
 
 ### Changed

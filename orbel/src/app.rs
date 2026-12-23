@@ -23,10 +23,11 @@ use crate::config::Config;
 use crate::deprecation::Deprecation;
 use crate::docs::docs;
 use crate::extract::limited;
+use crate::input::Contracts;
 use crate::mcp::Toolbox;
 use crate::middleware::{Hosts, own_hosts_only};
 use crate::openapi::document;
-use crate::outgoing::{finished, panicked};
+use crate::outgoing::{ApiService, finished, panicked};
 use crate::problem::{Problem, with_shown_cause};
 use crate::reply::{Resource, json};
 use crate::router::{Paths, RouteError, Router, refuse_method};
@@ -134,10 +135,17 @@ impl App {
         let shown = app.router.clone().merge(documentation(&app.config, &openapi));
         let toolbox = Toolbox::new(&openapi, shown.routes())?;
         let tools = toolbox.into_router(app.around(shown.clone().into_axum()?).layer(Extension(Arc::clone(&inputs))));
-        let routes = app.around(shown.merge(tools).into_axum()?).layer(Extension(inputs));
-        let service = finished(served(routes, &app.config, app.storage));
+        let service = app.service(shown.merge(tools), inputs)?;
 
         Ok(Api { service, config: Arc::new(app.config), openapi })
+    }
+
+    /// All the routes, behind what every request goes through.
+    fn service(&self, router: Router, inputs: Arc<Contracts>) -> Result<ApiService, RouteError> {
+        let paths = Paths::new(router.routes())?;
+        let layered = self.around(router.into_axum()?).layer(Extension(inputs));
+
+        Ok(finished(served(layered, paths, &self.config, self.storage.clone())))
     }
 
     /// The API with well-formed routes, whose old versions announce their end.
@@ -168,11 +176,11 @@ async fn show_cause(response: axum::response::Response) -> axum::response::Respo
 
 /// The routes, with `GET /health` and `GET /ready` before the middlewares and the check of the host: a load balancer
 /// calls the API by its address.
-fn served(routes: axum::Router, config: &Config, storage: Option<Storage>) -> axum::Router {
+fn served(routes: axum::Router, paths: Paths, config: &Config, storage: Option<Storage>) -> axum::Router {
     let trusted = config.trusted_proxies.clone();
     let versions = ServiceBuilder::new()
         .map_request(move |request| identified(request, &trusted))
-        .map_request(versioned)
+        .map_request(move |request| versioned(request, &paths))
         .layer(NormalizePathLayer::trim_trailing_slash())
         .service(routes);
 

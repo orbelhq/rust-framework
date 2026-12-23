@@ -226,7 +226,8 @@ fn lists_the_statuses_of_each_operation() -> Test {
 
 #[tokio::test]
 async fn shows_the_document_in_debug_only() -> Test {
-    let shown = Client::new(api(true)?).get("/openapi.json").await?;
+    let shown =
+        Client::new(api(true)?).with_header("accept-version".parse()?, "1".parse()?).get("/openapi.json").await?;
 
     assert_eq!(shown.json::<Value>()?, *api(true)?.openapi());
     assert_eq!(shown.at("/paths/~1openapi.json")?, Value::Null);

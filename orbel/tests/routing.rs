@@ -153,6 +153,8 @@ async fn takes_the_version_from_a_header() -> Test {
 
     assert_eq!(shown(&first.get("/users/7").await?)?, 7);
     assert_eq!(shown(&second.get("/users").await?)?, "second");
+    // A path that a route answers as it is keeps its route.
+    assert_eq!(shown(&first.get("/").await?)?, "home");
     // The version of the path wins.
     assert_eq!(shown(&first.get("/v2/users").await?)?, "second");
     Ok(())
