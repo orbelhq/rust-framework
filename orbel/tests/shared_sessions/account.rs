@@ -150,3 +150,15 @@ async fn fails_when_the_sessions_cannot_end() -> Outcome<()> {
     assert!(in_files(file.path()).end_all("1").await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn names_its_account_after_a_rotation_too() -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+    let sessions = in_files(folder.path());
+    sessions.start("1", 0_u8).await?;
+    let started = sessions.start("2", 0_u8).await?;
+
+    assert_eq!(started.account(), "2");
+    assert_eq!(sessions.rotate(started).await?.account(), "2");
+    Ok(())
+}

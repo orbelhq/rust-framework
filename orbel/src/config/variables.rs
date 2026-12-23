@@ -55,7 +55,7 @@ impl Variables {
     }
 
     /// The variables of the file, if it exists, then those of the environment, which win.
-    pub(super) fn load(file: &Path) -> Result<Self, ConfigError> {
+    pub(crate) fn load(file: &Path) -> Result<Self, ConfigError> {
         let mut variables = file_variables(file)?;
         variables.extend(
             std::env::vars_os().filter_map(|(name, value)| name.into_string().ok().zip(value.into_string().ok())),

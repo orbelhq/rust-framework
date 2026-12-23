@@ -127,7 +127,8 @@ fn is_restricted(refusal: &dyn DatabaseError) -> bool {
     has_code(refusal, &[code]) && refusal.message() == message
 }
 
-fn is_busy(refusal: &dyn DatabaseError) -> bool {
+/// Tells whether the refusal changed nothing and passes: the same statement can succeed in a moment.
+pub(crate) fn is_busy(refusal: &dyn DatabaseError) -> bool {
     has_code(refusal, &BUSY) || has_number(refusal, &MYSQL_BUSY)
 }
 

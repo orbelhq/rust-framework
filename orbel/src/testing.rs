@@ -18,10 +18,12 @@
 //! # }
 //! ```
 
+mod database;
 mod form;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes, to_bytes};
@@ -36,7 +38,8 @@ use tower::ServiceExt;
 
 use crate::api::Api;
 use crate::app::App;
-use crate::config::Config;
+use crate::config::{Config, Variables};
+use database::TestDatabase;
 pub use form::MultipartForm;
 
 /// A client of the API at 127.0.0.1.
@@ -44,8 +47,8 @@ pub use form::MultipartForm;
 pub struct Client {
     api: Api,
     headers: HeaderMap,
-    /// The folder of the files that the API writes, removed with the last clone of the client.
-    _folder: Option<Arc<TempDir>>,
+    /// The folder of the files that the API writes and its database, given up with the last clone of the client.
+    _kept: Option<Arc<(TempDir, TestDatabase)>>,
 }
 
 /// What the API answered.
@@ -53,24 +56,31 @@ pub struct Client {
 pub struct Answer(http::Response<Bytes>);
 
 impl Client {
-    /// A client of the API that `api` declares, such as `app::api`, with nothing to set up nor to clean: its tables are
-    /// in a database in memory, where the migrations are applied, and its files in a folder of their own. No variable
-    /// of the environment is read.
+    /// A client of the API that `api` declares, such as `app::api`, with nothing to clean: its migrations are applied
+    /// to an empty database, and its files are in a folder of their own. Of the environment and of `.env`, only
+    /// `DATABASE_URL` is read, for the engine of the database.
+    ///
+    /// With `SQLite`, the database is in memory. On `PostgreSQL` or `MySQL`, it is `app_test` beside the `app` of
+    /// `DATABASE_URL`: the project creates it once, and one client has it at a time, so that a test drops its client
+    /// before it makes another one.
     ///
     /// # Errors
     ///
-    /// When a route can never answer as it is written, or a migration fails.
+    /// When a route can never answer as it is written, a migration fails, or the database of the tests does not answer:
+    /// after a minute when another client keeps it.
     pub async fn new(api: impl FnOnce(Config) -> App) -> Result<Self, Box<dyn Error>> {
         let folder = tempfile::tempdir()?;
+        let project = Variables::load(Path::new(".env"))?.get("DATABASE_URL")?.unwrap_or_default();
+        let database = TestDatabase::new(&project).await?;
         let app = api(Config {
-            database_url: "sqlite::memory:".parse()?,
+            database_url: database.url.clone(),
             cache_path: folder.path().join("cache"),
             upload_path: folder.path().join("uploads"),
             ..Config::default()
         });
         app.migrate().await?;
 
-        Ok(Self { _folder: Some(Arc::new(folder)), ..Self::of(app.build()?) })
+        Ok(Self { _kept: Some(Arc::new((folder, database))), ..Self::of(app.build()?) })
     }
 
     /// A client of an API that is already built, with its own settings.
@@ -78,7 +88,7 @@ impl Client {
     pub fn of(api: Api) -> Self {
         let headers = HeaderMap::from_iter([(HOST, HeaderValue::from_static("localhost"))]);
 
-        Self { api, headers, _folder: None }
+        Self { api, headers, _kept: None }
     }
 
     /// The API itself, such as to read the tables behind an answer.

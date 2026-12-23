@@ -9,6 +9,16 @@ fn gives_the_same_values_each_time() {
     assert_eq!(values(Fake::default()), values(Fake::default()));
 }
 
+/// A project that seeds its database again finds the same rows.
+#[test]
+fn never_changes_its_values() {
+    let mut fake = Fake::default();
+    let numbers = [fake.number(1, 9999), fake.number(1, 9999), fake.number(-5, 5)];
+    let truths = [(); 6].map(|()| fake.boolean());
+
+    assert_eq!((numbers, truths, fake.word()), ([953, 4507, -5], [true, true, true, true, false, true], "ocean"));
+}
+
 #[test]
 fn gives_values_that_are_plausible() {
     let mut fake = Fake::default();

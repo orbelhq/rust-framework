@@ -17,7 +17,6 @@ use crate::client::identified;
 use crate::config::Config;
 use crate::deprecation::Deprecation;
 use crate::docs::documentation;
-use crate::domain::DomainError;
 use crate::extract::limited;
 use crate::health::probes;
 use crate::input::Contracts;
@@ -29,7 +28,7 @@ use crate::problem::with_shown_cause;
 use crate::router::{Middleware, Paths, Route, RouteError, Routes, into_axum, refuse_method};
 use crate::server::log;
 use crate::session::{SessionGuard, Sessions};
-use crate::storage::{Seed, Seeds, Storage, StorageError, seed};
+use crate::storage::{Seed, Seeds, Storage, StorageError};
 use crate::upload::Uploads;
 use crate::version::versioned;
 
@@ -181,15 +180,6 @@ impl App {
         self
     }
 
-    /// Runs the seeds, and gives the number of rows that each one added. When a row is refused, none is stored.
-    ///
-    /// # Errors
-    ///
-    /// That of the first row refused, or when the database does not answer.
-    pub async fn seed(&self) -> Result<Vec<(String, u32)>, DomainError> {
-        seed(&self.storage, &self.seeds).await
-    }
-
     /// The migrations declared, if any.
     #[must_use]
     pub const fn migrator(&self) -> Option<&Migrator> {
@@ -237,7 +227,14 @@ impl App {
         let answered = toolbox.beside(self.careful(into_axum(&self.routes, &kinds)));
         let service = finished(self.served(self.around(answered, Arc::new(inputs)), paths, &openapi));
 
-        Ok(Api { service, config: Arc::new(self.config), openapi, endpoints, storage: self.storage })
+        Ok(Api {
+            service,
+            config: Arc::new(self.config),
+            openapi,
+            endpoints,
+            storage: self.storage,
+            seeds: self.seeds.into(),
+        })
     }
 
     /// The routes, whose panics are answered, and whose errors show their cause in debug.

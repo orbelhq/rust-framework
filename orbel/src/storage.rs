@@ -29,6 +29,7 @@ use connection::{Link, Place};
 
 pub use check::Check;
 pub use error::StorageError;
+pub(crate) use error::is_busy;
 pub use fake::Fake;
 pub use seeder::Seed;
 pub use seeder::Seeder;

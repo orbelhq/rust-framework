@@ -5,9 +5,10 @@ use http::Method;
 use serde_json::Value;
 
 use crate::config::Config;
+use crate::domain::DomainError;
 use crate::outgoing::ApiService;
 use crate::router::Route;
-use crate::storage::Storage;
+use crate::storage::{Seeds, Storage, seed};
 
 /// A route that an [`Api`] answers, for a list of them such as that of `orbel routes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +48,7 @@ pub struct Api {
     pub(crate) openapi: Arc<Value>,
     pub(crate) endpoints: Arc<[Endpoint]>,
     pub(crate) storage: Storage,
+    pub(crate) seeds: Arc<Seeds>,
 }
 
 impl Api {
@@ -72,6 +74,15 @@ impl Api {
     #[must_use]
     pub const fn storage(&self) -> &Storage {
         &self.storage
+    }
+
+    /// Runs the seeds, and gives the number of rows that each one added. When a row is refused, none is stored.
+    ///
+    /// # Errors
+    ///
+    /// That of the first row refused, or when the database does not answer.
+    pub async fn seed(&self) -> Result<Vec<(String, u32)>, DomainError> {
+        seed(&self.storage, &self.seeds).await
     }
 
     /// The API as a service of tower, for a server of your own. The server gives the address of the connection as

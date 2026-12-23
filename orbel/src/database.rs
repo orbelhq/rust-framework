@@ -7,13 +7,16 @@ use sqlx::migrate::{Migrate, MigrateError, Migrator};
 use sqlx::mysql::MySqlConnectOptions;
 use sqlx::pool::PoolOptions;
 use sqlx::postgres::PgConnectOptions;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
-use sqlx::{AssertSqlSafe, Connection, Executor, FromRow, IntoArguments, MySqlPool, PgPool, SqlitePool, query_as};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
+use sqlx::{
+    AssertSqlSafe, Connection, Executor, FromRow, IntoArguments, MySqlPool, PgPool, SqlitePool, query_as, raw_sql,
+};
+use tokio::time::sleep;
 
 use crate::date_time::DateTime;
 use crate::file;
 use crate::problem::Problem;
-use crate::storage::StorageError;
+use crate::storage::{StorageError, is_busy};
 
 /// How long a request waits for a connection of the pool.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -60,13 +63,46 @@ impl FromStr for DatabaseUrl {
     }
 }
 
-/// The writes of a file go through a log beside it, so that the reads do not wait for them.
 fn sqlite(text: &str, options: SqliteConnectOptions) -> Address {
     if text.contains(":memory:") || text.contains("mode=memory") {
         return Address::Memory(options);
     }
 
-    Address::Sqlite(options.create_if_missing(true).journal_mode(SqliteJournalMode::Wal))
+    Address::Sqlite(options.create_if_missing(true))
+}
+
+impl DatabaseUrl {
+    /// The database of the tests: in memory for `SQLite`, and `shop_test` beside `shop` on a server, with the same user
+    /// and the same options.
+    pub(crate) fn of_tests(&self) -> Self {
+        let beside = |name: Option<&str>| format!("{}_test", name.unwrap_or_default());
+
+        Self(match &self.0 {
+            Address::Sqlite(_) | Address::Memory(_) => Address::Memory(SqliteConnectOptions::new().in_memory(true)),
+            Address::Postgres(options) => Address::Postgres(options.clone().database(&beside(options.get_database()))),
+            Address::MySql(options) => Address::MySql(options.clone().database(&beside(options.get_database()))),
+        })
+    }
+
+    /// The name of the database, on a server.
+    pub(crate) fn name(&self) -> &str {
+        let name = match &self.0 {
+            Address::Sqlite(_) | Address::Memory(_) => None,
+            Address::Postgres(options) => options.get_database(),
+            Address::MySql(options) => options.get_database(),
+        };
+
+        name.unwrap_or_default()
+    }
+
+    /// From where the tables can be erased. `MySQL` erases the whole database: whoever connects to it meanwhile is
+    /// refused, so this is another one, that every user can open.
+    pub(crate) fn outside(&self) -> Self {
+        Self(match &self.0 {
+            Address::MySql(options) => Address::MySql(options.clone().database("information_schema")),
+            address => address.clone(),
+        })
+    }
 }
 
 impl Default for DatabaseUrl {
@@ -100,7 +136,7 @@ impl Pool {
     /// A pool that connects with its first query.
     pub(crate) fn new(DatabaseUrl(address): &DatabaseUrl, most: u32) -> Self {
         match address.clone() {
-            Address::Sqlite(options) => Self::Sqlite(lazy(in_a_folder(options), most)),
+            Address::Sqlite(options) => Self::Sqlite(logged(in_a_folder(options), most)),
             Address::Memory(options) => Self::Sqlite(lasting(options)),
             Address::Postgres(options) => Self::Postgres(lazy(options, most)),
             Address::MySql(options) => Self::MySql(lazy(options, most)),
@@ -114,7 +150,8 @@ impl Pool {
     /// When it does not.
     pub async fn ping(&self) -> Result<(), StorageError> {
         let answered = match self {
-            Self::Sqlite(pool) => ping(pool).await,
+            // A connection to a file is never lost: only a read tells that the file is a database.
+            Self::Sqlite(pool) => raw_sql("PRAGMA schema_version").execute(pool).await.map(drop),
             Self::Postgres(pool) => ping(pool).await,
             Self::MySql(pool) => ping(pool).await,
         };
@@ -181,14 +218,38 @@ fn in_a_folder(options: SqliteConnectOptions) -> SqliteConnectOptions {
 }
 
 fn lazy<D: sqlx::Database>(options: Options<D>, most: u32) -> sqlx::Pool<D> {
-    PoolOptions::new().max_connections(most).acquire_timeout(ACQUIRE_TIMEOUT).connect_lazy_with(options)
+    pool(most).connect_lazy_with(options)
+}
+
+fn pool<D: sqlx::Database>(most: u32) -> PoolOptions<D> {
+    PoolOptions::new().max_connections(most).acquire_timeout(ACQUIRE_TIMEOUT)
+}
+
+/// The writes of a file go through a log beside it, so that the reads do not wait for them.
+fn logged(options: SqliteConnectOptions, most: u32) -> SqlitePool {
+    let logged = pool(most).after_connect(|connection, _| Box::pin(start_log(connection)));
+
+    logged.connect_lazy_with(options)
+}
+
+/// `SQLite` refuses at once, without its own wait, some of the processes that ask for the log of a new file together:
+/// they ask again, for as long as a request waits for its connection. Any other refusal is left to the first query,
+/// which says why: the pool would open the connection again and again.
+async fn start_log(connection: &mut SqliteConnection) -> sqlx::Result<()> {
+    while let Err(error) = raw_sql("PRAGMA journal_mode = WAL").execute(&mut *connection).await {
+        if !error.as_database_error().is_some_and(is_busy) {
+            break;
+        }
+
+        sleep(Duration::from_millis(1)).await;
+    }
+
+    Ok(())
 }
 
 /// One connection that never closes: a database in memory ends with it.
 fn lasting(options: SqliteConnectOptions) -> SqlitePool {
-    let one = PoolOptions::new().max_connections(1).idle_timeout(None).max_lifetime(None);
-
-    one.acquire_timeout(ACQUIRE_TIMEOUT).connect_lazy_with(options)
+    pool(1).idle_timeout(None).max_lifetime(None).connect_lazy_with(options)
 }
 
 async fn ping<D: sqlx::Database>(pool: &sqlx::Pool<D>) -> sqlx::Result<()> {

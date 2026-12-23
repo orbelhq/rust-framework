@@ -27,7 +27,7 @@ type Row = (String, i64);
 /// Its table is one of your migrations, the same for `SQLite`, `PostgreSQL` and `MySQL`:
 ///
 /// ```sql
-/// CREATE TABLE sessions (id VARCHAR(32) PRIMARY KEY, content TEXT NOT NULL, expires_at BIGINT NOT NULL);
+/// CREATE TABLE sessions (id VARCHAR(64) PRIMARY KEY, content TEXT NOT NULL, expires_at BIGINT NOT NULL);
 /// CREATE INDEX sessions_expires_at ON sessions (expires_at);
 /// ```
 ///

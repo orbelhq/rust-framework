@@ -96,6 +96,16 @@ async fn refuses_a_version_that_it_does_not_speak() -> Test {
 }
 
 #[tokio::test]
+async fn takes_the_version_that_an_older_client_repeats() -> Test {
+    let bare = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+    let refused = post(&[("mcp-protocol-version", "1999-01-01")], &bare).await?;
+
+    assert_eq!(post(&[("mcp-protocol-version", "2025-06-18")], &bare).await?.status(), StatusCode::OK);
+    assert_eq!(refusal(&refused)?, (400, json!(-32022)));
+    Ok(())
+}
+
+#[tokio::test]
 async fn asks_for_the_fields_of_the_current_version() -> Test {
     let headers = [("mcp-protocol-version", CURRENT), ("mcp-method", "ping")];
     let bare = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
