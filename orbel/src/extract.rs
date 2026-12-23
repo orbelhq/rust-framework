@@ -13,6 +13,7 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use tokio::time::timeout;
 
+use crate::config::Timeouts;
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
 use crate::reply::Result;
@@ -23,8 +24,6 @@ pub use json::Json;
 pub(crate) use json::{read_bytes, read_object};
 pub use query::Query;
 
-/// How long a client may take to send its body.
-const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// The largest body read, 128 KiB.
 const MAX_BODY_BYTES: usize = 128 << 10;
 /// The largest form read, 10 MB with its files.
@@ -100,11 +99,18 @@ fn media_type(headers: &HeaderMap) -> Option<String> {
     declared.split(';').next().map(|media| media.trim().to_ascii_lowercase())
 }
 
+/// How long the client may take to send the body of this request.
+fn time_to_read(request: &Request) -> Duration {
+    let timeouts: Timeouts = request.extensions().get().copied().unwrap_or_default();
+
+    timeouts.read
+}
+
 /// The body, or the `408` of a client that takes too long to send it.
-async fn in_time<T>(body: impl Future<Output = Result<T>>) -> Result<T> {
+async fn in_time<T>(limit: Duration, body: impl Future<Output = Result<T>>) -> Result<T> {
     let late = |_| Problem::new(StatusCode::REQUEST_TIMEOUT, "The request body took too long to arrive.");
 
-    timeout(READ_TIMEOUT, body).await.map_err(late)?
+    timeout(limit, body).await.map_err(late)?
 }
 
 /// Refuses a compressed body: a small one could hold a huge one (RFC 9110 §8.4).

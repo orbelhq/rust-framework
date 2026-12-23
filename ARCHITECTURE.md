@@ -21,7 +21,8 @@ request then goes from the top to the bottom, and its answer back up:
 ```text
 Api::run (server.rs)               the connection: timeouts, graceful stop; each request has the address of its client
 └─ finished (outgoing.rs)          X-Request-Id, the span and the line of the log; on the answer: nosniff,
-   │                               Content-Security-Policy, Referrer-Policy, Cache-Control, Vary, gzip (gzip.rs)
+   │                               Content-Security-Policy, Referrer-Policy, Cache-Control, Vary, gzip (gzip.rs), the
+   │                               `instance` of a problem; 503 when WRITE_TIMEOUT ends before the handler
    ├─ GET /health, GET /ready      answered here, whatever the host; 503 while the database does not answer (health.rs)
    ├─ GET /docs, GET /openapi.json answered here, in debug only (docs.rs)
    ├─ identified (client.rs)       ClientIp, read behind TRUSTED_PROXIES
@@ -36,7 +37,8 @@ Api::run (server.rs)               the connection: timeouts, graceful stop; each
          ├─ the layers of the route   those of its groups, then its own; require_session (401, 403); the headers of a
          │                            version that ends (deprecation.rs)
          ├─ answer (conditional.rs)   on a GET: the ETag, and 304 to a matching If-None-Match; on a write: 412 when
-         │                            the handler takes no Precondition, 428 when the route requires If-Match
+         │                            the handler takes no Precondition, 428 when the route requires If-Match, a
+         │                            logged 500 when the handler takes one and never compares the If-Match
          ├─ once (idempotency.rs)     on a route that is idempotent: 400 without a key, or the answer that it got
          ├─ the extractors         in the order of the arguments: 400, 401, 404, 408, 413, 415 or 422, each a Problem
          └─ the handler            its answer, or a Problem; a refusal of `DomainError` is a 409, a 404 or a 422, and a
@@ -55,7 +57,8 @@ A route with `.idempotent()` keeps its answers in the table `idempotency_keys` (
 and its session: a client is signed in before it gets an answer kept for it. The row is named by a hash of the account of
 the session (or else of the `Actor`, or of `Authorization`), the method, the path and the key.
 
-1. The claim stores the row, committed at once, for a lease of 60 seconds: the same request answers `409`.
+1. The claim stores the row, committed at once, for a lease of 60 seconds: the same request answers `409`, with what is
+   left of the lease in `Retry-After`.
 2. The handler runs in a transaction that holds the row. The answer is written there, beside what the handler writes: a
    crash leaves both or none.
 3. An error or a `5xx` rolls all of it back and gives the key up. After a crash, the end of the lease does.
@@ -64,6 +67,18 @@ The transaction is in a `task_local` of Tokio (`storage/current.rs`): a table th
 writes in the transaction of the request that uses it. A task that the handler spawns does not see it, and writes
 outside. A handler that outlasts its lease still holds its row: another request waits for it on the lock, then reads its
 answer.
+
+An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the table before it serves, and fails without it:
+`cargo orbel make migration idempotency` writes it.
+
+## The time that a request may take
+
+| Setting | Seconds | What ends |
+| --- | --- | --- |
+| `READ_HEADER_TIMEOUT` | 10 | A connection whose client sends no whole headers, or no next request: Hyper has one timer for both |
+| `READ_TIMEOUT` | 60 | The wait for a body: `408` |
+| `WRITE_TIMEOUT` | 60 | A handler, dropped with its transaction: `503`; then the connection of a client that takes nothing of its answer |
+| `SHUTDOWN_TIMEOUT` | 10 | The requests in flight once the API stops |
 
 ## Modules of `orbel`
 
@@ -76,7 +91,7 @@ answer.
 | `input.rs` | The contract of an input: its JSON Schema, compiled at start, the text of a query string as JSON, the messages of the `422`; the form that serde reads with its files; `Patch<T>` |
 | `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |
 | `domain.rs` | `DomainError`, the refusals of a business rule, which know nothing of HTTP: refused, not found, taken |
-| `conditional.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`; the layers of tower-http around every request: id, log, headers |
+| `conditional.rs`, `conditional/tag.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`, the tags; the layers of tower-http around every request: id, log, headers |
 | `idempotency.rs`, `idempotency/` | The routes that run once for each `Idempotency-Key`: `received.rs` reads the request, `keys.rs` claims its row, `kept.rs` is the answer kept; `Actor` |
 | `gzip.rs`, `deprecation.rs`, `docs.rs` | The compression of tower-http and the tag of a compressed body; the headers of a version that ends; the page of `/docs`, which comes from the Go core |
 | `middleware.rs` | `cors` on tower-http, `Throttle` and its `RateCounter`, in memory unless servers share one, the `Host` names that the API answers |

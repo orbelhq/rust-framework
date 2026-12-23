@@ -13,6 +13,7 @@ async fn answers_twice_what_ran_once(bank: &Bank) -> Outcome<()> {
 
     assert_eq!((first.status(), first.header("location")), (StatusCode::CREATED, Some("/payments/1")));
     assert_eq!((second.status(), second.header("location")), (StatusCode::CREATED, Some("/payments/1")));
+    assert_eq!([&first, &second].map(|answer| answer.header("idempotent-replayed")), [None, Some("true")]);
     assert_eq!((second.header("content-type"), second.body()), (first.header("content-type"), first.body()));
     assert_eq!((bank.payments.runs(), bank.payments.total().await?), (1, 1));
     Ok(())
@@ -90,7 +91,9 @@ async fn answers_409_while_the_first_one_runs(bank: &Bank) -> Outcome<()> {
     let (first, refused) = tokio::try_join!(slow(&client), refused(bank, &client))?;
     let detail = "The first request with this Idempotency-Key still runs. Try again in a moment.";
 
-    assert_eq!((refused.status(), refused.header("retry-after")), (StatusCode::CONFLICT, Some("1")));
+    let left: u64 = refused.header("retry-after").ok_or("no pause")?.parse()?;
+
+    assert_eq!((refused.status(), (1..=60).contains(&left)), (StatusCode::CONFLICT, true), "{left}");
     assert_eq!(refused.at("/detail")?, detail);
     assert_eq!([first.status(), slow(&client).await?.status()], [StatusCode::OK; 2]);
     Ok(())

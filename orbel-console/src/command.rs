@@ -126,9 +126,9 @@ pub(crate) enum Migrations {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Make {
-    /// Create the next migration of `database/migrations`: `make migration create_orders`.
+    /// Create the next migration of `database/migrations`: `make migration create_orders`, or `idempotency`.
     Migration {
-        /// What it does, such as `create_orders`.
+        /// What it does, such as `create_orders`; `idempotency` creates the table of the idempotent routes.
         name: String,
     },
     /// Create a domain and its table, in the last version: `make resource Product name:string price:number`.

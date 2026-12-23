@@ -1,3 +1,5 @@
+mod accepted;
+
 use std::fmt::Display;
 
 use axum::Extension;
@@ -15,6 +17,7 @@ use crate::extract::encoded_segment;
 use crate::openapi::{Describe, Operation};
 use crate::page::{Meta, Page};
 use crate::problem::Problem;
+pub use accepted::Accepted;
 
 /// The result of a handler or a middleware: any error is answered as problem details.
 pub type Result<T> = std::result::Result<T, Problem>;
@@ -91,7 +94,8 @@ impl<T> Created<T> {
 /// ```
 #[derive(Debug, Clone)]
 pub struct Versioned<A, V = i64> {
-    /// The version of the resource: a number, or a text of visible ASCII without a quote.
+    /// The version of the resource: a number, or a text of visible ASCII without a quote that does not end
+    /// with `-gzip`.
     pub version: V,
     /// What shows the resource, such as [`Resource`] or [`Created`].
     pub answer: A,
@@ -100,7 +104,10 @@ pub struct Versioned<A, V = i64> {
 impl<A: IntoResponse, V: Display> IntoResponse for Versioned<A, V> {
     fn into_response(self) -> Response {
         let tag = version_tag(&self.version).ok_or_else(|| {
-            Problem::internal(format!("the version `{}` is not visible ASCII without a quote", self.version))
+            Problem::internal(format!(
+                "the version `{}` is not visible ASCII without a quote, or ends with -gzip",
+                self.version
+            ))
         });
 
         tag.map(|tag| ([(ETAG, tag)], self.answer)).into_response()

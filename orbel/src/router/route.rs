@@ -1,5 +1,6 @@
 use std::any::type_name;
 use std::fmt;
+use std::time::Duration;
 
 use axum::extract::DefaultBodyLimit;
 use axum::routing::MethodRouter;
@@ -33,7 +34,12 @@ pub struct Route<S = ()> {
     /// What it does of `If-Match`.
     pub(super) version: VersionCheck,
     pub(super) write: Write,
+    /// How long a client uses its answer without asking again.
+    pub(super) max_age: Option<Duration>,
 }
+
+/// The error of a route, by its method and its path.
+type Refusal = fn(String) -> RouteError;
 
 /// What a write does beside its handler.
 #[derive(Debug, Clone, Copy, Default)]
@@ -58,6 +64,7 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
             is_private: false,
             version: VersionCheck { is_made: H::CHECKS_VERSION, is_required: false },
             write: Write::default(),
+            max_age: None,
         }
     }
 
@@ -102,18 +109,8 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     ///
     /// The handler runs in a transaction of [`App::storage`](crate::App::storage), which also keeps its answer, for
     /// `IDEMPOTENCY_LIFETIME` seconds: do not answer a secret, call no slow service, and change no table in a task that
-    /// it spawns. The table is one of your migrations; in `MySQL`, whose `TEXT` ends at 64 KB, write `MEDIUMTEXT`:
-    ///
-    /// ```sql
-    /// CREATE TABLE idempotency_keys (
-    ///     id VARCHAR(64) PRIMARY KEY,
-    ///     fingerprint VARCHAR(64) NOT NULL,
-    ///     owner VARCHAR(32) NOT NULL,
-    ///     response TEXT NOT NULL,
-    ///     expires_at BIGINT NOT NULL
-    /// );
-    /// CREATE INDEX idempotency_keys_expires_at ON idempotency_keys (expires_at);
-    /// ```
+    /// it spawns. An answer sent again says `Idempotent-Replayed: true`. The table is one of your migrations, that
+    /// `cargo orbel make migration idempotency` writes: without it, [`App::run`](crate::App::run) fails.
     ///
     /// A key belongs to the account of the session, or else to the `Authorization` that the client sends: a middleware
     /// that signs clients in another way names them with an [`Actor`](crate::Actor).
@@ -122,6 +119,15 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     #[must_use]
     pub fn idempotent(self) -> Self {
         Self { write: Write { is_idempotent: true, ..self.write }, ..self }
+    }
+
+    /// Lets a client, and the caches between, use the `200` of a `GET` for this time without asking again:
+    /// `cache(Duration::from_hours(1))`. The answer to a request with `Authorization` or a cookie stays private.
+    ///
+    /// Without it, a client keeps the answer but asks each time whether its `ETag` is still the same.
+    #[must_use]
+    pub fn cache(self, max_age: Duration) -> Self {
+        Self { max_age: Some(max_age), ..self }
     }
 
     /// Runs a middleware around the route, inside those of its groups. The first one declared is the outermost.
@@ -168,6 +174,7 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
             is_private: self.is_private,
             version: self.version,
             write: self.write,
+            max_age: self.max_age,
         }
     }
 }
@@ -208,15 +215,19 @@ impl<S> Route<S> {
 
     /// Refuses what no request could do.
     pub(crate) fn check(&self) -> Result<(), RouteError> {
-        if self.version.is_required && !self.version.is_made {
-            return Err(RouteError::Precondition(self.to_string()));
-        }
+        let refusals = [
+            (self.version.is_required && !self.version.is_made, RouteError::Precondition as Refusal),
+            (self.write.is_idempotent && !self.can_be_idempotent(), RouteError::Idempotent),
+            (self.max_age.is_some_and(|age| !self.can_be_kept(age)), RouteError::Cache),
+        ];
+        let found = refusals.into_iter().find(|(is_refused, _)| *is_refused);
 
-        if self.write.is_idempotent && !self.can_be_idempotent() {
-            return Err(RouteError::Idempotent(self.to_string()));
-        }
+        found.map_or(Ok(()), |(_, refusal)| Err(refusal(self.to_string())))
+    }
 
-        Ok(())
+    /// Tells whether a client may keep the answer for this time, which HTTP counts in seconds.
+    fn can_be_kept(&self, max_age: Duration) -> bool {
+        self.method == Method::GET && max_age.as_secs() > 0
     }
 
     /// Tells whether a client retries it with a key: the other methods need none, and an agent has none.

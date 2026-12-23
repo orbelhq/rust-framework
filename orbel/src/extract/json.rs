@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use super::{in_time, media_type, too_large, uncompressed};
+use super::{in_time, media_type, time_to_read, too_large, uncompressed};
 use crate::input::Contracts;
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
@@ -67,7 +67,7 @@ pub(crate) async fn read_object(request: Request) -> Result<Map<String, Value>> 
 
 /// The bytes of the body.
 pub(crate) async fn read_bytes(request: Request) -> Result<Bytes> {
-    in_time(Bytes::from_request(request, &()).map_err(unreadable)).await
+    in_time(time_to_read(&request), Bytes::from_request(request, &()).map_err(unreadable)).await
 }
 
 fn unreadable(rejection: BytesRejection) -> Problem {

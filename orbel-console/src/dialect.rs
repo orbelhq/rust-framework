@@ -10,12 +10,16 @@ pub(crate) struct Dialect {
     id: &'static str,
     moment: &'static str,
     quote: char,
+    /// A text of more than 64 KB.
+    long: &'static str,
 }
 
-const SQLITE: Dialect = Dialect { id: "INTEGER PRIMARY KEY AUTOINCREMENT", moment: "TIMESTAMP", quote: '"' };
+const SQLITE: Dialect =
+    Dialect { id: "INTEGER PRIMARY KEY AUTOINCREMENT", moment: "TIMESTAMP", quote: '"', long: "TEXT" };
 const POSTGRES: Dialect =
-    Dialect { id: "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY", moment: "TIMESTAMPTZ", quote: '"' };
-const MYSQL: Dialect = Dialect { id: "BIGINT AUTO_INCREMENT PRIMARY KEY", moment: "DATETIME(6)", quote: '`' };
+    Dialect { id: "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY", moment: "TIMESTAMPTZ", quote: '"', long: "TEXT" };
+const MYSQL: Dialect =
+    Dialect { id: "BIGINT AUTO_INCREMENT PRIMARY KEY", moment: "DATETIME(6)", quote: '`', long: "MEDIUMTEXT" };
 
 impl Dialect {
     pub(crate) const fn of(pool: &Pool) -> Self {
@@ -32,6 +36,21 @@ impl Dialect {
         let columns: Vec<String> = iter::once(format!("    id {}", self.id)).chain(columns).collect();
 
         format!("CREATE TABLE {} (\n{}\n);\n", names.module, columns.join(",\n"))
+    }
+
+    /// The SQL of the table of the idempotent routes. On `MySQL`, a `TEXT` ends at 64 KB.
+    pub(crate) fn keys(&self) -> String {
+        let columns = [
+            "id VARCHAR(64) PRIMARY KEY",
+            "fingerprint VARCHAR(64) NOT NULL",
+            "owner VARCHAR(32) NOT NULL",
+            "expires_at BIGINT NOT NULL",
+            &format!("response {} NOT NULL", self.long),
+        ]
+        .join(",\n    ");
+        let index = "CREATE INDEX idempotency_keys_expires_at ON idempotency_keys (expires_at);";
+
+        format!("CREATE TABLE idempotency_keys (\n    {columns}\n);\n{index}\n")
     }
 
     /// The name is quoted: it can be a word of SQL, such as `order`.

@@ -5,7 +5,7 @@ use http::header::{ETAG, LINK, LOCATION, RETRY_AFTER};
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 
 /// The headers that a script of an allowed origin may read.
-const EXPOSED: [HeaderName; 9] = [
+const EXPOSED: [HeaderName; 10] = [
     LOCATION,
     ETAG,
     RETRY_AFTER,
@@ -15,6 +15,7 @@ const EXPOSED: [HeaderName; 9] = [
     HeaderName::from_static("ratelimit"),
     HeaderName::from_static("ratelimit-policy"),
     HeaderName::from_static("x-request-id"),
+    HeaderName::from_static("idempotent-replayed"),
 ];
 /// How long a browser keeps the answer to a preflight request.
 const MAX_AGE: Duration = Duration::from_mins(10);

@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
@@ -26,7 +27,7 @@ use crate::outgoing::{ApiService, finished, panicked};
 use crate::problem::with_shown_cause;
 use crate::router::{Paths, Route, RouteError, into_axum, refuse_method};
 use crate::session::SessionGuard;
-use crate::storage::{Seeds, Storage, seed};
+use crate::storage::{Seeds, Storage, StorageError, seed};
 use crate::version::versioned;
 
 /// A route that an [`Api`] answers, for a list of them such as that of `orbel routes`.
@@ -67,8 +68,8 @@ pub struct Api {
     pub(crate) openapi: Arc<Value>,
     pub(crate) endpoints: Arc<[Endpoint]>,
     pub(crate) storage: Storage,
-    /// The keys of the idempotent routes, when there is one.
-    keys: Option<Keys>,
+    /// The first idempotent route, when there is one, and the keys of them all.
+    keys: Option<(String, Keys)>,
     pub(crate) seeds: Arc<Seeds>,
 }
 
@@ -116,11 +117,20 @@ impl Api {
     pub async fn prune(&self) -> Result<(), DomainError> {
         let pruned = Cache::new(&self.config.cache_path).prune().await;
 
-        if let Some(keys) = &self.keys {
+        if let Some((_, keys)) = &self.keys {
             keys.delete_expired().await?;
         }
 
         Ok(pruned?)
+    }
+
+    /// Tells whether the API can answer: its database does, and has the table of the keys when a route needs it.
+    pub(crate) async fn open(&self) -> Result<(), Box<dyn Error + Send + Sync>> {
+        self.storage.pool()?.ping().await?;
+
+        let Some((route, keys)) = &self.keys else { return Ok(()) };
+
+        keys.check().await.map_err(|error| no_keys(route, &error).into())
     }
 
     /// The API as a service of tower, for a server of your own. The server gives the address of the connection as
@@ -129,6 +139,14 @@ impl Api {
     pub fn into_service(self) -> ApiService {
         self.service
     }
+}
+
+/// Why an API with an idempotent route does not start.
+fn no_keys(route: &str, error: &StorageError) -> String {
+    format!(
+        "the route `{route}` is idempotent and needs the table `idempotency_keys`: cargo orbel make migration \
+         idempotency, then cargo orbel migrate ({error})"
+    )
 }
 
 impl App {
@@ -147,11 +165,11 @@ impl App {
         let endpoints = self.routes.iter().map(|route| Endpoint::new(route, input(&openapi, route))).collect();
         let tools = Toolbox::new(&openapi, &self.routes, &mut paths)?;
         let answered = tools.beside(self.careful(into_axum(&self.routes, &kinds)));
-        let service = finished(self.served(self.around(answered, Arc::new(inputs)), paths, &openapi));
+        let served = self.served(self.around(answered, Arc::new(inputs)), paths, &openapi);
 
         Ok(Api {
-            service,
-            keys: self.routes.iter().any(Route::is_idempotent).then(|| self.keys()),
+            service: finished(served, self.config.timeouts.write),
+            keys: self.routes.iter().find(|route| route.is_idempotent()).map(|route| (route.to_string(), self.keys())),
             config: Arc::new(self.config),
             openapi,
             endpoints,
@@ -178,6 +196,7 @@ impl App {
             .layer(from_fn(own_hosts_only))
             .layer(Extension(Hosts::new(&self.config)))
             .layer(map_request(limited))
+            .layer(Extension(self.config.timeouts))
             .layer(Extension(SessionGuard::new(self.sessions(), self.config.session_cookie)))
             .layer(Extension(self.keys()))
             .layer(Extension(inputs));

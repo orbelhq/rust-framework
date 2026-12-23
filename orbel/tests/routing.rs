@@ -141,7 +141,8 @@ async fn refuses_a_path_without_route() -> Test {
     let client = client()?;
     let missing = client.get("/v1/unknown").await?;
     let problem = json!({
-        "type": "about:blank", "title": "Not Found", "status": 404, "detail": "No route matches \"/v1/unknown\"."
+        "type": "about:blank", "title": "Not Found", "status": 404, "detail": "No route matches \"/v1/unknown\".",
+        "instance": missing.header("x-request-id").map(|id| format!("urn:orbel:request:{id}"))
     });
 
     assert_eq!(missing.header("content-type"), Some("application/problem+json"));
@@ -160,6 +161,7 @@ async fn refuses_a_method_that_the_path_does_not_take() -> Test {
 
     assert_eq!(refused.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(refused.header("allow"), Some("GET,HEAD,POST,PUT"));
+    assert_eq!(client()?.post("/health", &()).await?.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(refused.at("/detail")?, "Method DELETE is not allowed on \"/v1/users\".");
     Ok(())
 }

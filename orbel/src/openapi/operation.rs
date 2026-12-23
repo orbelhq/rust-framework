@@ -107,6 +107,10 @@ impl<'document> Operation<'document> {
             "schema": { "type": "string" }
         }));
 
+        for status in [StatusCode::OK, StatusCode::CREATED, StatusCode::ACCEPTED, StatusCode::NO_CONTENT] {
+            self.header(status, "Idempotent-Replayed", "true when the answer is the one that the key already got.");
+        }
+
         for status in [StatusCode::BAD_REQUEST, StatusCode::CONFLICT, StatusCode::UNPROCESSABLE_ENTITY] {
             self.refusal(status);
         }
@@ -270,6 +274,7 @@ impl JsonSchema for ProblemDetails {
                 "title": { "type": "string" },
                 "status": { "type": "integer" },
                 "detail": { "type": "string" },
+                "instance": { "type": "string", "format": "uri-reference" },
                 "errors": {
                     "type": "object",
                     "description": "The messages of each wrong field of a 422.",

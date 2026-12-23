@@ -194,11 +194,12 @@ impl App {
     ///
     /// # Errors
     ///
-    /// When the API cannot be [built](Self::build), its database does not answer, or the address cannot be listened on.
+    /// When the API cannot be [built](Self::build), its database does not answer or has no table for
+    /// the keys of its idempotent routes, or the address cannot be listened on.
     pub async fn run(self) -> Result<(), Box<dyn Error + Send + Sync>> {
         log(self.config.log_level);
         let api = self.build()?;
-        api.storage.pool()?.ping().await?;
+        api.open().await?;
 
         Ok(api.run().await?)
     }

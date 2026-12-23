@@ -26,6 +26,9 @@ pub enum RouteError {
     /// `Idempotency-Key`.
     #[error("the route `{0}` cannot be idempotent: it is neither a POST nor a PATCH, or it is a tool")]
     Idempotent(String),
+    /// It is kept for a while by its client but is no `GET`, or for less than a second.
+    #[error("the route `{0}` cannot be kept by its client: it is no GET, or its time is under a second")]
+    Cache(String),
     /// The version has no route, a day is not written as `2026-12-20`, the version stops answering before it is
     /// deprecated, or its page is not written as `https://...`.
     #[error(

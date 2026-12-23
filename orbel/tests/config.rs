@@ -84,6 +84,22 @@ fn reads_the_settings_of_the_sessions() -> Test {
 }
 
 #[test]
+fn reads_the_time_that_each_step_may_take() -> Test {
+    let read = config(&[
+        ("READ_HEADER_TIMEOUT", "1"),
+        ("READ_TIMEOUT", "2"),
+        ("WRITE_TIMEOUT", "3"),
+        ("SHUTDOWN_TIMEOUT", "4"),
+        ("IDEMPOTENCY_LIFETIME", "5"),
+    ])?;
+    let timeouts = [read.timeouts.read_header, read.timeouts.read, read.timeouts.write, read.timeouts.shutdown];
+
+    assert_eq!(timeouts, [1, 2, 3, 4].map(Duration::from_secs));
+    assert_eq!(read.idempotency_lifetime, Duration::from_secs(5));
+    Ok(())
+}
+
+#[test]
 fn reads_the_database() -> Test {
     let read = config(&[("DATABASE_MAX_CONNECTIONS", "5"), ("DATABASE_URL", "postgres://api:s3cret@db/api")])?;
 
@@ -127,6 +143,7 @@ fn names_the_variable_that_is_wrong() {
     assert_eq!(message("DATABASE_URL", "redis://localhost"), expected("DATABASE_URL"));
     assert_eq!(message("DATABASE_MAX_CONNECTIONS", "0"), expected("DATABASE_MAX_CONNECTIONS"));
     assert_eq!(message("SESSION_LIFETIME", "0"), expected("SESSION_LIFETIME"));
+    assert_eq!(message("WRITE_TIMEOUT", "0"), expected("WRITE_TIMEOUT"));
     assert_eq!(message("TRUSTED_PROXIES", "10.0.0.0/8,"), expected("TRUSTED_PROXIES"));
 }
 

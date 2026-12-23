@@ -26,6 +26,15 @@ async fn reads_the_page_of_a_list() -> Test {
     Ok(())
 }
 
+/// A form sends the field that nobody filled as an empty text.
+#[tokio::test]
+async fn reads_an_empty_number_as_none() -> Test {
+    let empty = client()?.get("/pages?page=&per_page=").await?;
+
+    assert_eq!(empty.body(), client()?.get("/pages").await?.body());
+    Ok(())
+}
+
 #[test]
 fn cuts_a_page_out_of_a_list() -> Test {
     let second = Paging::new(2, 2).ok_or("out of range")?;
@@ -46,7 +55,7 @@ fn reads_the_records_of_a_page() {
 
 #[tokio::test]
 async fn refuses_a_page_out_of_range() -> Test {
-    for query in ["page=0", "page=-1", "page=x", "per_page=0", "per_page=101", "per_page="] {
+    for query in ["page=0", "page=-1", "page=x", "per_page=0", "per_page=101"] {
         let answer = client()?.get(&format!("/pages?{query}")).await?;
         assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{query}");
     }

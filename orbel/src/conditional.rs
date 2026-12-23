@@ -1,31 +1,35 @@
+mod tag;
+
 use std::convert::Infallible;
 use std::fmt::Display;
 use std::io;
+use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::{FromRequestParts, Request};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use http::header::{
-    CONTENT_LENGTH, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MATCH, IF_NONE_MATCH, LOCATION,
-};
+use http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, IF_MATCH, IF_NONE_MATCH, LOCATION};
 use http::request::Parts;
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use crate::domain::DomainError;
-use crate::gzip::gzip_tag;
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
 use crate::reply::{Result, enveloped};
 use crate::storage::Check;
+pub(crate) use tag::version_tag;
+use tag::{Comparison, entity_tag, listed, named, representations, version_of};
 
-/// The bytes of a digest that an `ETag` keeps: 128 bits.
-const TAG_BYTES: usize = 16;
 /// What an `ETag` is for, in the `OpenAPI` document.
 pub(crate) const TAG_ROLE: &str = "The version, for If-Match and If-None-Match.";
+
+/// Why a request is refused when its `If-Match` names another version.
+const OUTDATED: &str = "If-Match does not name the current version: read the resource again.";
 
 /// The `If-Match` and `If-None-Match` of a write, so that a client never overwrites a change it has not seen.
 ///
@@ -45,7 +49,12 @@ pub(crate) const TAG_ROLE: &str = "The version, for If-Match and If-None-Match."
 pub struct Precondition {
     if_match: Option<String>,
     if_none_match: Option<String>,
+    compared: Compared,
 }
+
+/// Whether a handler has compared the `If-Match` of its request.
+#[derive(Debug, Clone, Default)]
+struct Compared(Arc<AtomicBool>);
 
 impl Precondition {
     /// Compares the request with `current`, the resource exactly as its `GET` shows it.
@@ -97,12 +106,40 @@ impl Precondition {
         Check::new(move |version: &V| self.compare(format!("\"{version}\"")))
     }
 
+    /// The version that `If-Match` names, for a use case that compares it itself and refuses with an error of its own
+    /// domain: none without `If-Match`, and for `*`, which any version matches.
+    ///
+    /// ```
+    /// # use orbel::{Precondition, Result};
+    /// fn expected(precondition: &Precondition) -> Result<Option<i64>> {
+    ///     precondition.expected()
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// A `412` for a tag that no version has, and a `400` for several ones.
+    pub fn expected<V: FromStr + Display>(&self) -> Result<Option<V>> {
+        self.compared.0.store(true, Ordering::Relaxed);
+        let listed = self.if_match.as_deref().map(listed).unwrap_or_default();
+
+        match listed.as_slice() {
+            [] | ["*"] => Ok(None),
+            [tag] => version_of(tag).map(Some).ok_or_else(|| DomainError::Outdated(OUTDATED).into()),
+            _ => {
+                let detail = "Send one ETag in If-Match: this route compares one version.";
+                Err(Problem::new(StatusCode::BAD_REQUEST, detail))
+            }
+        }
+    }
+
     /// Refuses the request when the resource is not the one it names.
     fn compare(&self, tag: String) -> std::result::Result<(), DomainError> {
+        self.compared.0.store(true, Ordering::Relaxed);
         let tags = representations(tag);
 
         if self.if_match.as_deref().is_some_and(|header| named(header, &tags, Comparison::Strong).is_none()) {
-            return Err(DomainError::Outdated("If-Match does not name the current version: read the resource again."));
+            return Err(DomainError::Outdated(OUTDATED));
         }
 
         let is_known = |header: &str| named(header, &tags, Comparison::Weak).is_some();
@@ -122,8 +159,9 @@ impl<S: Sync> FromRequestParts<S> for Precondition {
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> std::result::Result<Self, Infallible> {
         let headers = &parts.headers;
+        let compared = parts.extensions.get().cloned().unwrap_or_default();
 
-        Ok(Self { if_match: list(headers, &IF_MATCH), if_none_match: list(headers, &IF_NONE_MATCH) })
+        Ok(Self { if_match: list(headers, &IF_MATCH), if_none_match: list(headers, &IF_NONE_MATCH), compared })
     }
 }
 
@@ -137,6 +175,21 @@ impl Describe for Precondition {
 
         operation.refusal(StatusCode::PRECONDITION_FAILED);
     }
+}
+
+/// Refuses the success of a write whose handler never compared the `If-Match` that came: its client would believe that
+/// nobody changed the resource.
+pub(crate) async fn compared(mut request: Request, next: Next) -> Result<Response> {
+    let compared = Compared::default();
+    let is_sent = request.headers().contains_key(IF_MATCH);
+    request.extensions_mut().insert(compared.clone());
+    let response = next.run(request).await;
+
+    if is_sent && response.status().is_success() && !compared.0.load(Ordering::Relaxed) {
+        return Err(Problem::internal("the route takes a `Precondition`, but its handler never compared If-Match"));
+    }
+
+    Ok(response)
 }
 
 /// Adds its `ETag` to the `200` of a read, or answers `304` without a body when the client has this version.
@@ -219,67 +272,9 @@ fn not_modified(response: Response, tag: &str) -> Response {
     (StatusCode::NOT_MODIFIED, headers, [(ETAG, tag)], ()).into_response()
 }
 
-/// How two tags compare (RFC 9110 §8.8.3.2): a strong comparison never matches a weak tag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Comparison {
-    Strong,
-    Weak,
-}
-
-impl Comparison {
-    /// The tag to compare: a weak comparison ignores that a tag is weak.
-    fn opaque(self, listed: &str) -> &str {
-        match self {
-            Self::Strong => listed,
-            Self::Weak => listed.trim_start_matches("W/"),
-        }
-    }
-}
-
-/// The `ETag` of a version, which holds what a tag may: visible ASCII without a quote.
-pub(crate) fn version_tag(version: &impl Display) -> Option<HeaderValue> {
-    let version = version.to_string();
-    let is_plain = version.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'"');
-
-    is_plain.then(|| HeaderValue::try_from(format!("\"{version}\"")).ok()).flatten()
-}
-
-/// The tag of a body, and that of its gzip: the same state in two representations, so a client may name either.
-fn representations(tag: String) -> [String; 2] {
-    let zipped = gzip_tag(&tag);
-
-    [tag, zipped]
-}
-
-/// The first of the tags that a header names. `*` names any.
-fn named<'tag>(header: &str, tags: &'tag [String], comparison: Comparison) -> Option<&'tag String> {
-    let mut quoted = false;
-    // A comma between the quotes of a tag is part of it.
-    let entries = header.split(|letter| {
-        quoted ^= letter == '"';
-        letter == ',' && !quoted
-    });
-    let listed: Vec<&str> = entries.map(|listed| comparison.opaque(listed.trim())).collect();
-
-    tags.iter().find(|tag| listed.contains(&"*") || listed.contains(&comparison.opaque(tag)))
-}
-
 /// Every line of a header that holds a list, as one list. A byte that is no text stays in it, and matches no tag.
 fn list(headers: &HeaderMap, name: &HeaderName) -> Option<String> {
     let lines: Vec<_> = headers.get_all(name).iter().map(|line| String::from_utf8_lossy(line.as_bytes())).collect();
 
     (!lines.is_empty()).then(|| lines.join(","))
-}
-
-/// The strong tag of a body: the first 128 bits of its SHA-256, so that it changes with every change of the JSON.
-fn entity_tag(body: &[u8]) -> String {
-    let mut tag = String::from("\"");
-
-    for byte in Sha256::digest(body).iter().take(TAG_BYTES) {
-        tag.extend(char::from_digit(u32::from(byte >> 4), 16));
-        tag.extend(char::from_digit(u32::from(byte & 15), 16));
-    }
-
-    tag.push('"');
-    tag
 }

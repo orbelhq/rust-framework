@@ -1,14 +1,15 @@
-use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
-use orbel::{App, DateTime};
+use orbel::{App, DateTime, Storage};
 use serde_json::{Value, json};
 use sqlx::migrate::Migration;
 
 use crate::command::Migrations;
+use crate::dialect::Dialect;
 use crate::output::{Failure, Output, aligned};
 use crate::project::{Source, write};
+use crate::resource::{NEXT, Project};
 
 const FOLDER: &str = "database/migrations";
 
@@ -66,6 +67,26 @@ pub(crate) fn make(name: &str, folder: &Path) -> Result<Output, Failure> {
     Ok(Output::written(&[created], "Write its SQL, then apply it: cargo orbel migrate"))
 }
 
+/// The name of the migration that the idempotent routes need.
+const KEYS: &str = "create_idempotency_keys";
+
+/// Creates the migration of the table of the idempotent routes, once: a second one would create the same table, and
+/// fail.
+pub(crate) fn make_keys((folder, config): Project<'_>) -> Result<Output, Failure> {
+    if let Some(present) = files(&folder.join(FOLDER))?.iter().find(|file| is_named(file, KEYS)) {
+        return Err(Failure::new(format!("{FOLDER}/{present} exists already: nothing was written.")));
+    }
+
+    let created = next(folder, KEYS, &Dialect::of(Storage::new(config).pool()?).keys())?;
+    write(folder, &created)?;
+
+    Ok(Output::written(&[created], NEXT))
+}
+
+fn is_named(file: &str, name: &str) -> bool {
+    file.split_once('_').is_some_and(|(_, rest)| rest == format!("{name}.sql"))
+}
+
 /// The next migration of the project, with these statements.
 pub(crate) fn next(folder: &Path, name: &str, statements: &str) -> Result<Source, Failure> {
     let path = format!("{FOLDER}/{:04}_{name}.sql", last(&folder.join(FOLDER))? + 1);
@@ -79,15 +100,20 @@ fn is_plain(name: &str) -> bool {
 
 /// The highest version among the files of the folder, 0 when it has none.
 fn last(folder: &Path) -> Result<i64, Failure> {
+    Ok(files(folder)?.iter().filter_map(|file| version(file)).max().unwrap_or_default())
+}
+
+/// The names of the files of the folder, none when it does not exist.
+fn files(folder: &Path) -> Result<Vec<String>, Failure> {
     if !folder.exists() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
 
     let files = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
 
-    Ok(files.iter().filter_map(|file| version(&file.file_name())).max().unwrap_or_default())
+    Ok(files.iter().filter_map(|file| file.file_name().into_string().ok()).collect())
 }
 
-fn version(name: &OsStr) -> Option<i64> {
-    name.to_str()?.split_once('_')?.0.parse().ok()
+fn version(name: &str) -> Option<i64> {
+    name.split_once('_')?.0.parse().ok()
 }

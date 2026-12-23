@@ -157,6 +157,7 @@ async fn lets_the_listed_origins_read_every_answer() -> Test {
     assert_eq!(allowed.header("access-control-allow-origin"), Some("https://app.example.com"));
     assert_eq!(allowed.header("access-control-allow-credentials"), None);
     assert!(allowed.header("access-control-expose-headers").is_some_and(|names| names.contains("etag")));
+    assert!(allowed.header("access-control-expose-headers").is_some_and(|names| names.contains("idempotent-replayed")));
     Ok(())
 }
 
