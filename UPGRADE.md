@@ -7,7 +7,7 @@ Before 1.0, any version may need a change. The three crates move together: write
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
-## From 0.1.0-alpha.6 to the next version
+## From 0.1.0-alpha.6 to 0.1.0-alpha.7
 
 - An API with an idempotent route needs its table before it starts: `cargo orbel make migration idempotency`, then
   `cargo orbel migrate`. A project that has written the migration keeps it.
