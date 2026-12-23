@@ -62,7 +62,7 @@ impl<T: Describe, E> Describe for Result<T, E> {
 }
 
 /// Two extractors as one argument, `(Path(id), precondition): (Path<i64>, Precondition)`, for a handler that needs more
-/// than four; or an answer with more headers.
+/// than three; or an answer with more headers.
 impl<A: Describe, B: Describe> Describe for (A, B) {
     fn describe(operation: &mut Operation<'_>) {
         A::describe(operation);

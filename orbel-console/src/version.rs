@@ -1,116 +1,94 @@
 use std::path::Path;
 
-use regex::Regex;
-use serde_json::json;
 use time::{Date, UtcDateTime};
 
-use crate::calls::{Call, call};
 use crate::command::VersionChange;
-use crate::edit::{self, inserted};
+use crate::edit::{Call, calls, end_of_app, inserted};
 use crate::output::{Failure, Output};
-use crate::project::{cargo, format, read, write};
+use crate::project::{format, read, write};
 
-/// The file of the project that lists the domains of each version.
-pub(crate) const VERSIONS: &str = "src/routes/api.rs";
+/// The file of the project that declares the domains of each version.
+pub(crate) const API: &str = "src/routes/api.rs";
 
 pub(crate) fn change(folder: &Path, change: VersionChange) -> Result<Output, Failure> {
-    match change {
-        VersionChange::New => start(folder),
-        VersionChange::Deprecate { version, sunset } => deprecate(folder, version, sunset),
-    }
-}
-
-/// Starts the next version with the domains of the last one, and serves it after the last one.
-fn start(folder: &Path) -> Result<Output, Failure> {
-    let last = last(folder)?;
-    let code = copied(&read(folder, VERSIONS)?, last)?;
-    write(folder, &(VERSIONS.to_owned(), registered(&code, last)?))?;
+    let code = read(folder, API)?;
+    let (code, next) = match change {
+        VersionChange::New => started(&code)?,
+        VersionChange::Deprecate { version, sunset } => deprecated(&code, version, sunset)?,
+    };
+    let changed = [(API.to_owned(), code)];
+    changed.iter().try_for_each(|file| write(folder, file))?;
     format(folder)?;
 
-    Ok(started(last))
+    Ok(Output::written(&changed, &next))
 }
 
-fn started(last: u32) -> Output {
-    let next = format!("Change in v{} only what breaks clients; v{last} keeps working.", last + 1);
-    let text = format!("Updated: {VERSIONS}\n{next}");
-
-    Output { json: json!({ "files": [VERSIONS], "next": next }), text }
+/// The number of the last version of the API, 0 when it has none.
+pub(crate) fn last(code: &str) -> Result<u32, Failure> {
+    Ok(calls(code, "version")?.iter().map(|call| call.version).max().unwrap_or_default())
 }
 
-/// The code with a list for the next version, the same as that of the last one.
-fn copied(api: &str, last: u32) -> Result<String, Failure> {
-    let (place, domains) = edit::version(api, last)?;
+/// The code with the routes of one more domain, after the others of the version.
+pub(crate) fn served(code: &str, version: u32, routes: &str) -> Result<String, Failure> {
+    let calls = calls(code, "version")?;
+    let after = calls.iter().rfind(|call| call.version == version).or_else(|| calls.last());
+    let missing = || Failure::new(format!("{API} declares no API: write it as `App::new(config)`."));
+    let place = after.map_or_else(|| end_of_app(code), |call| Ok(Some(call.place.end)))?.ok_or_else(missing)?;
 
-    Ok(inserted(api, place.end, &format!("\n\n{}", renamed(domains, last)?)))
+    Ok(inserted(code, place, &format!("\n.version({version}, {routes})")))
 }
 
-/// The number of the last version of the project.
-pub(crate) fn last(folder: &Path) -> Result<u32, Failure> {
-    let missing = || Failure::new(format!("{VERSIONS} has no list `V1`: there is no version to start from."));
+/// The code with the next version, which serves the domains of the last one.
+fn started(code: &str) -> Result<(String, String), Failure> {
+    let calls = calls(code, "version")?;
+    let end = calls.last().map(|call| call.place.end);
+    let end = end.ok_or_else(|| Failure::new(format!("{API} has no `.version(1, ...)` to start from.")))?;
+    let last = last(code)?;
+    let copied = calls.iter().filter(|call| call.version == last).map(|call| next(code, call));
+    let copied: String = copied.collect();
 
-    edit::last(&read(folder, VERSIONS)?)?.ok_or_else(missing)
+    Ok((
+        inserted(code, end, &copied),
+        format!("Change in v{} only what breaks clients; v{last} keeps working.", last + 1),
+    ))
 }
 
-/// The code of a version for the next one, with what its comments say of its number.
-fn renamed(code: &str, last: u32) -> Result<String, Failure> {
-    let number = Regex::new(&format!(r"(?i)(\bv|\bversion ){last}\b"))?;
+/// The same call for the version that follows its own.
+fn next(code: &str, call: &Call) -> String {
+    let arguments: Vec<&str> = call.arguments.iter().filter_map(|argument| code.get(argument.clone())).collect();
 
-    Ok(number.replace_all(code, format!("${{1}}{}", last + 1)).into_owned())
+    format!("\n.version({}, {})", call.version + 1, arguments.join(", "))
 }
 
-fn registered(code: &str, last: u32) -> Result<String, Failure> {
-    let Call { whole, rest } = declaration(code, last)?;
-    let routes = renamed(code.get(rest).unwrap_or_default(), last)?;
-
-    Ok(inserted(code, whole.end, &format!("\n.version({}, {routes})", last + 1)))
-}
-
-fn declaration(code: &str, version: u32) -> Result<Call, Failure> {
-    let missing = || Failure::new(format!("{VERSIONS} has no `.version({version}, ...)`: give a version of the API."));
-
-    call(code, "version", version)?.ok_or_else(missing)
-}
-
-/// Announces the end of a version from today, in place of what was announced before.
-fn deprecate(folder: &Path, version: u32, sunset: Option<Date>) -> Result<Output, Failure> {
+/// The code that announces the end of a version, from today unless it was announced before.
+fn deprecated(code: &str, version: u32, sunset: Option<Date>) -> Result<(String, String), Failure> {
     let today = UtcDateTime::now().date();
 
     if sunset.is_some_and(|sunset| sunset <= today) {
         return Err(Failure::new("The version must stop answering after today."));
     }
 
-    let code = announced(&read(folder, VERSIONS)?, version, &dates(today, sunset))?;
-    cargo(folder, &["add", "--quiet", "time", "--features", "macros"])?;
-    write(folder, &(VERSIONS.to_owned(), code))?;
-    format(folder)?;
+    let earlier = calls(code, "deprecate")?.into_iter().find(|call| call.version == version);
+    let since = earlier.as_ref().and_then(|call| code.get(call.arguments.first()?.clone()));
+    let since = since.map_or_else(|| format!("\"{today}\""), str::to_owned);
+    let stop = sunset.map_or_else(|| String::from("None"), |sunset| format!("Some(\"{sunset}\")"));
+    let mut kept = code.to_owned();
+    kept.replace_range(earlier.map_or(0..0, |call| call.place), "");
+    let announcement = format!("\n.deprecate({version}, {since}, {stop})");
 
-    Ok(deprecated(version, sunset))
+    Ok((inserted(&kept, end_of(&kept, version)?, &announcement), told(version, sunset)))
 }
 
-/// The dates as code writes them.
-fn dates(since: Date, sunset: Option<Date>) -> String {
-    let sunset = sunset.map_or_else(|| String::from("None"), |sunset| format!("Some({})", date(sunset)));
+/// Where the last domain of a version ends.
+fn end_of(code: &str, version: u32) -> Result<usize, Failure> {
+    let last = calls(code, "version")?.into_iter().rfind(|call| call.version == version);
+    let missing = || Failure::new(format!("{API} has no `.version({version}, ...)`: give a version of the API."));
 
-    format!("{}, {sunset}", date(since))
+    last.map(|call| call.place.end).ok_or_else(missing)
 }
 
-fn date(day: Date) -> String {
-    format!("time::macros::date!({day})")
-}
-
-fn announced(code: &str, version: u32, dates: &str) -> Result<String, Failure> {
-    let earlier = call(code, "deprecate", version)?.map_or(0..0, |earlier| earlier.whole);
-    let mut code = code.to_owned();
-    code.replace_range(earlier, "");
-    let end = declaration(&code, version)?.whole.end;
-
-    Ok(inserted(&code, end, &format!("\n.deprecate({version}, {dates})")))
-}
-
-fn deprecated(version: u32, sunset: Option<Date>) -> Output {
+fn told(version: u32, sunset: Option<Date>) -> String {
     let stop = sunset.map(|sunset| format!(" and Sunset {sunset}")).unwrap_or_default();
-    let next = format!("Every v{version} response now carries the header Deprecation{stop}.");
-    let text = format!("Updated: {VERSIONS}\n{next}");
 
-    Output { json: json!({ "files": [VERSIONS], "next": next }), text }
+    format!("Every v{version} response now carries the header Deprecation{stop}.")
 }

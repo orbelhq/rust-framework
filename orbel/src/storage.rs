@@ -1,71 +1,70 @@
-//! The tables of the application. The storage keeps them; the models and the queries do not know how.
+//! The tables of the application, in the database that `DATABASE_URL` names.
 
-mod columns;
+mod check;
 mod connection;
 mod dates;
 mod engine;
 mod error;
-mod filter;
-mod folder;
-mod json;
+mod fake;
 mod records;
-mod rows;
+mod seeder;
 mod selection;
 mod sql;
 mod statements;
 mod table;
 mod transaction;
 
-use std::path::PathBuf;
+use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 use sea_query::Value;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use sqlx::FromRow;
 use sqlx::mysql::MySqlRow;
 use sqlx::postgres::PgRow;
 use sqlx::sqlite::SqliteRow;
 
-use crate::config::{Config, StorageDriver};
-use crate::database::{Database, unknown_address};
+use crate::config::Config;
+use crate::database::{DatabaseUrl, Pool};
+use connection::{Link, Place};
 
+pub use check::Check;
 pub use error::StorageError;
-pub use folder::JsonFolder;
+pub use fake::Fake;
+pub use seeder::Seed;
+pub use seeder::Seeder;
+pub(crate) use seeder::{Seeds, seed};
 pub use selection::Selection;
 pub use table::Table;
-pub use transaction::Transaction;
+pub use transaction::{Connection, Transaction};
 
 /// The values of the columns of a model, by name.
 pub type Values = Vec<(&'static str, Value)>;
 
-/// A type that a [`Table`] keeps, in a JSON file with serde or in a database with [`FromRow`]: derive the three.
+/// A type that a [`Table`] keeps, a row for each value.
 ///
 /// ```
 /// use orbel::{Model, Values};
-/// use serde::{Deserialize, Serialize};
 ///
-/// #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+/// #[derive(Debug, Clone, sqlx::FromRow)]
 /// struct User {
 ///     id: i64,
 ///     email: String,
+///     active: bool,
 /// }
 ///
 /// impl Model for User {
 ///     const TABLE: &'static str = "users";
 ///
-///     fn id_mut(&mut self) -> &mut i64 {
-///         &mut self.id
-///     }
-///
 ///     fn values(&self) -> Values {
-///         vec![("email", self.email.clone().into())]
+///         // A new field is an error here until its column is written.
+///         let Self { id: _, email, active } = self;
+///
+///         vec![("email", email.into()), ("active", (*active).into())]
 ///     }
 /// }
 /// ```
 pub trait Model:
     Clone
-    + Serialize
-    + DeserializeOwned
     + for<'row> FromRow<'row, SqliteRow>
     + for<'row> FromRow<'row, PgRow>
     + for<'row> FromRow<'row, MySqlRow>
@@ -74,92 +73,82 @@ pub trait Model:
     + Unpin
     + 'static
 {
-    /// The name of its table, such as `users`.
+    /// The name of its table, such as `users`, that a migration creates with a key `id` that the database increments.
     const TABLE: &'static str;
 
-    /// The columns whose value no two models share, such as `email`: a JSON table refuses the second one with a
-    /// conflict, a `409`. In a database, a `UNIQUE` constraint of its migration does it. The missing values do not
-    /// count.
-    const UNIQUE: &'static [&'static str] = &[];
-
-    /// Its id, which the table alone gives.
-    fn id_mut(&mut self) -> &mut i64;
-
-    /// The value of each column, but the id: a [`Selection`] filters and sorts by them. Each field has its
-    /// column here, under the name that serde writes: the change that writes another one answers
-    /// [`StorageError::MissingColumn`], as a database would lose the field. A field renamed for the column `type` has
-    /// `#[serde(rename = "type")]` and `#[sqlx(rename = "type")]`. A JSON file holds only what serde writes: hide a
-    /// field from the clients in the answer, never with `skip_serializing` here.
+    /// The value of each column, but the id, which the table alone gives.
     fn values(&self) -> Values;
 }
 
-/// Where the tables are. The same [`Table`] reads and writes them in both.
-#[derive(Debug, Clone)]
-pub enum Storage {
-    /// A JSON file for each, in one folder, enough to start without a database.
-    ///
-    /// Each call reads the file of its table whole, O(n) in the number of models, and a [`Table`] reads it for one call
-    /// at a time. The file of a table holds 8 MiB at most: a change beyond answers `507`. Every process of the API
-    /// shares the tables, on one computer.
-    Json(JsonFolder),
-    /// The tables of a database, that its migrations create with a key `id` that it increments.
-    Database(Database),
+/// The tables of the API. Its clones share the same connections, which the first query opens.
+#[derive(Clone)]
+pub struct Storage(Source);
+
+/// Where the tables find their connection.
+#[derive(Clone)]
+enum Source {
+    Database(Arc<Lazy>),
+    Transaction(Place),
+}
+
+/// The pool of a database, made with the first query: an application is declared without the runtime that a pool needs.
+struct Lazy {
+    url: DatabaseUrl,
+    most: u32,
+    pool: OnceLock<Pool>,
+}
+
+impl Lazy {
+    fn pool(&self) -> &Pool {
+        self.pool.get_or_init(|| Pool::new(&self.url, self.most))
+    }
 }
 
 impl Storage {
-    /// The storage that `STORAGE_DRIVER` chooses: the folder of `STORAGE_PATH`, or the database of `DATABASE_URL`.
+    /// The tables of the database of `DATABASE_URL`.
+    #[must_use]
+    pub fn new(config: &Config) -> Self {
+        let (url, most) = (config.database_url.clone(), config.database_max_connections.get());
+
+        Self(Source::Database(Arc::new(Lazy { url, most, pool: OnceLock::new() })))
+    }
+
+    /// The connections to the database, for a query that a [`Table`] cannot write.
     ///
     /// # Errors
     ///
-    /// When no file can be created in `STORAGE_PATH`, `DATABASE_URL` names no known database, or this one does not
-    /// answer.
-    pub async fn open(config: &Config) -> Result<Self, StorageError> {
-        match config.storage_driver {
-            StorageDriver::Json => {
-                let storage = Self::json(&config.storage_path);
-
-                storage.ping().await?;
-
-                Ok(storage)
-            }
-            StorageDriver::Database => {
-                let address = config.database_url.as_ref().ok_or_else(unknown_address)?;
-
-                Ok(Self::Database(Database::connect(address).await?))
-            }
+    /// [`StorageError::InTransaction`] in the tables of a [`Transaction`], which has one connection of its own: a query
+    /// of the pool would not be part of it.
+    pub fn pool(&self) -> Result<&Pool, StorageError> {
+        match &self.0 {
+            Source::Database(database) => Ok(database.pool()),
+            Source::Transaction(_) => Err(StorageError::InTransaction),
         }
-    }
-
-    /// The tables of this folder, which the first change or [`Self::ping`] creates. Clone it for the rest of the API,
-    /// rather than open the folder twice: the clones share its lock.
-    #[must_use]
-    pub fn json(folder: impl Into<PathBuf>) -> Self {
-        Self::Json(JsonFolder::new(folder.into().into()))
     }
 
     /// Starts several changes that are all stored, or none of them.
     ///
-    /// On JSON files it has the whole folder until its end. The other changes of this process wait for 5 seconds, then
-    /// answer `503`; those of another process wait for as long as it lasts: end it soon.
-    ///
     /// # Errors
     ///
-    /// When the database does not answer, or the folder of the JSON files cannot be locked.
+    /// When the database does not answer, or [`StorageError::InTransaction`] in the tables of a [`Transaction`].
     pub async fn begin(&self) -> Result<Transaction, StorageError> {
-        Transaction::begin(self).await
+        Transaction::begin(self.pool()?).await
     }
 
-    /// Tells whether the tables can answer now: when a file can be created in the folder of the JSON files, which it
-    /// makes when it is missing, or when the database answers.
-    ///
-    /// # Errors
-    ///
-    /// When no file can be created in the folder, or the database does not answer. A disk without room is not seen: a
-    /// change then answers `507`.
-    pub async fn ping(&self) -> Result<(), StorageError> {
-        match self {
-            Self::Json(folder) => folder.ping().await,
-            Self::Database(database) => database.ping().await,
+    fn link(&self) -> Link {
+        match &self.0 {
+            Source::Database(database) => Link::to(database.pool()),
+            Source::Transaction(place) => place.clone().into(),
         }
+    }
+
+    const fn within(place: Place) -> Self {
+        Self(Source::Transaction(place))
+    }
+}
+
+impl fmt::Debug for Storage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Storage").finish_non_exhaustive()
     }
 }

@@ -1,0 +1,26 @@
+/// A route that can never answer as it is written, found when the API is built.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RouteError {
+    /// The path does not start with `/`, ends with `/`, has an empty part, a parameter that is not written as
+    /// `{name}`, or one name twice.
+    #[error("the route `{0}` has a malformed path: write it as `/users/{{id}}`")]
+    MalformedPath(String),
+    /// Another route answers the same requests, or another tool of the AI agents has the same name.
+    #[error("the route `{0}` answers the same requests, or has the same tool name, as another one")]
+    Duplicate(String),
+    /// Another route gives another name to the parameter at the same place, or reads it as another type.
+    #[error("the route `{0}` names or types a parameter differently than another route at the same place")]
+    Conflict(String),
+    /// The handler does not take each parameter of the path in its [`Path`](crate::Path).
+    #[error("the route `{0}` has a handler that does not take each parameter of the path in its `Path`")]
+    Parameters(String),
+    /// The JSON Schema of an input is not valid, for example because of the pattern of a field: the route, then the
+    /// reason.
+    #[error("the route `{0}` reads an input whose JSON Schema is not valid: {1}")]
+    Input(String, String),
+    /// The version has no route, a day is not written as `2026-12-20`, or the version stops answering before it is
+    /// deprecated.
+    #[error("version {0} has no route to deprecate, a day not written as 2026-12-20, or stops before it is deprecated")]
+    Deprecation(u32),
+}

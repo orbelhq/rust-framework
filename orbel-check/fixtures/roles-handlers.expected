@@ -1,0 +1,7 @@
+2: `Table` is storage, which the service of a domain alone uses
+4: `sqlx` is storage, which the service of a domain alone uses
+9: `routes` is not for the handlers of a domain
+10: `User` comes from the domain: name the file that has it, such as `super::service`
+12: `orders::handlers` is the entry of another domain: call its service instead
+14: `*` comes from the domain: name the file that has it, such as `super::service`
+22: `User` comes from the domain: name the file that has it, such as `super::service`

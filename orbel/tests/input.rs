@@ -4,7 +4,7 @@ use std::error::Error;
 
 use http::header::CONTENT_TYPE;
 use orbel::testing::{Answer, Client};
-use orbel::{App, Config, Json, Patch, Query, Resource, Result, Router, StatusCode};
+use orbel::{App, Config, Json, Patch, Query, Resource, Result, Routes, StatusCode, get, patch, post};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -106,9 +106,9 @@ async fn update(Json(input): Json<UpdateTicket>) -> Result<Resource<Option<Strin
 }
 
 fn client() -> std::result::Result<Client, orbel::RouteError> {
-    let router = Router::new().post("/", from_body).get("/", from_query).patch("/ticket", update);
+    let router = Routes::new([post("/", from_body), get("/", from_query), patch("/ticket", update)]);
 
-    App::new(Config::default()).routes(router).build().map(Client::new)
+    App::new(Config::default()).routes(|_| router).build().map(Client::of)
 }
 
 /// What the handler answered: the input that it received.
@@ -187,7 +187,7 @@ async fn reports_every_wrong_type_at_once() -> Test {
         "price": ["The price field is invalid."],
         "rating": ["The rating field must be a number."],
         "sort": ["The sort field must be one of: -id, name."],
-        "tags[1]": ["The tags[1] field must be a string."],
+        "tags.1": ["The tags.1 field must be a string."],
         "type": ["The type field must be one of: seated, standing."]
     });
 
@@ -203,7 +203,7 @@ async fn refuses_null_for_a_field_that_the_client_may_leave_out() -> Test {
         "age": ["The age field must be an integer."],
         "email": ["The email field must be a string."],
         "sort": ["The sort field must be a string.", "The sort field must be one of: -id, name."],
-        "tags[0]": ["The tags[0] field must be a string."],
+        "tags.0": ["The tags.0 field must be a string."],
         "type": ["The type field must be one of: seated, standing."]
     });
 
@@ -240,7 +240,10 @@ async fn reports_what_a_type_refuses_beyond_its_schema() -> Test {
     let far = json!({ "email": "a@b.dev", "address": { "city": "Nice", "zip": 1_u64 << 40 } });
 
     assert_eq!(refused(json!({ "email": "a@b.dev", "currency": "euro" })).await?, currency);
+    let seats = refused(json!({ "email": "a@b.dev", "seats": [1, 1_u64 << 40] })).await?;
+
     assert_eq!(refused(far).await?, json!({ "address.zip": [range] }));
+    assert!(seats.get("seats.1").is_some(), "{seats}");
     Ok(())
 }
 
@@ -263,8 +266,8 @@ async fn reports_the_wrong_text_of_a_query_string() -> Test {
         "age": ["The age field must be an integer."],
         "email": ["The email field is required."],
         "rating": ["The rating field must be a number."],
-        "seats[0]": ["The seats[0] field must be an integer."],
-        "tags[0]": ["The tags[0] field must be at most 3 characters."]
+        "seats.0": ["The seats.0 field must be an integer."],
+        "tags.0": ["The tags.0 field must be at most 3 characters."]
     });
 
     assert_eq!(errors(&refused)?, expected);

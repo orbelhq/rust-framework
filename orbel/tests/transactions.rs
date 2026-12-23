@@ -1,15 +1,14 @@
-//! Several changes that are all stored, or none of them, on each storage.
+//! Several changes that are all stored, or none of them, on each database.
 
 use std::error::Error;
 
 use futures_util::future::join_all;
-use orbel::{Database, Model, Secret, Storage, StorageError, Table, Transaction, Values};
-use serde::{Deserialize, Serialize};
+use orbel::{Check, Config, Connection, DomainError, Model, Paging, Pool, Storage, StorageError, Table, Values};
 use sqlx::raw_sql;
 
 type Test = Result<(), Box<dyn Error>>;
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 struct Lot {
     id: i64,
     stock: i64,
@@ -18,16 +17,12 @@ struct Lot {
 impl Model for Lot {
     const TABLE: &'static str = "lots";
 
-    fn id_mut(&mut self) -> &mut i64 {
-        &mut self.id
-    }
-
     fn values(&self) -> Values {
         vec![("stock", self.stock.into())]
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 struct Sale {
     id: i64,
     lot_id: i64,
@@ -36,33 +31,15 @@ struct Sale {
 impl Model for Sale {
     const TABLE: &'static str = "sales";
 
-    fn id_mut(&mut self) -> &mut i64 {
-        &mut self.id
-    }
-
     fn values(&self) -> Values {
         vec![("lot_id", self.lot_id.into())]
     }
 }
 
-/// The rule of the lots: none is sold without a stock.
-#[derive(Debug, thiserror::Error)]
-#[error("out of stock")]
-struct OutOfStock;
-
-/// Why a sale fails.
-#[derive(Debug, thiserror::Error)]
-enum SaleError {
-    #[error(transparent)]
-    OutOfStock(#[from] OutOfStock),
-    #[error(transparent)]
-    Storage(#[from] StorageError),
-}
-
 impl Lot {
-    const fn take_one(&mut self) -> Result<(), OutOfStock> {
+    fn take_one(&mut self) -> Result<(), DomainError> {
         if self.stock == 0 {
-            return Err(OutOfStock);
+            return Err(DomainError::refused("The lot is out of stock."));
         }
 
         self.stock -= 1;
@@ -71,117 +48,144 @@ impl Lot {
 }
 
 /// Takes one from the first lot and sells it.
-async fn sell(transaction: &Transaction) -> Result<(), SaleError> {
-    transaction.table::<Lot>().try_update(1, Lot::take_one).await??;
-    transaction.table().create(Sale { id: 0, lot_id: 1 }).await?;
+async fn sell(storage: &Storage) -> Result<(), DomainError> {
+    let lot = Table::new(storage).change(1, Lot::take_one).await?;
+    Table::new(storage).create(Sale { id: 0, lot_id: lot.id }).await?;
 
     Ok(())
 }
 
-async fn sell_and_commit(storage: &Storage) -> Result<(), SaleError> {
+async fn sell_and_commit(storage: &Storage) -> Result<(), DomainError> {
     let transaction = storage.begin().await?;
-    sell(&transaction).await?;
+    sell(transaction.storage()).await?;
 
     Ok(transaction.commit().await?)
 }
 
 /// The stock of the first lot, and the number of sales.
-async fn stored(storage: &Storage) -> Result<(Option<i64>, u64), StorageError> {
+async fn stored(storage: &Storage) -> Result<(i64, u64), DomainError> {
     let lot = Table::<Lot>::new(storage).find(1).await?;
 
-    Ok((lot.map(|lot| lot.stock), Table::<Sale>::new(storage).select().count().await?))
+    Ok((lot.stock, Table::<Sale>::new(storage).select().paginate(Paging::default()).await?.meta().total))
 }
 
 async fn stores_what_it_commits(storage: &Storage) -> Test {
     Table::new(storage).create(Lot { id: 0, stock: 5 }).await?;
     sell_and_commit(storage).await?;
 
-    assert_eq!(stored(storage).await?, (Some(4), 1));
+    assert_eq!(stored(storage).await?, (4, 1));
     Ok(())
 }
 
 async fn forgets_what_it_does_not_commit(storage: &Storage) -> Test {
     let transaction = storage.begin().await?;
-    sell(&transaction).await?;
+    let sales = Table::<Sale>::new(transaction.storage());
+    sell(transaction.storage()).await?;
     // It reads its own changes.
-    assert_eq!(transaction.table::<Sale>().select().count().await?, 2);
-    assert!(transaction.table::<Sale>().delete(2).await?);
+    let last = sales.select().first().await?.ok_or("no sale")?;
+    assert_eq!(sales.select().paginate(Paging::default()).await?.meta().total, 2);
+    sales.delete(last.id, Check::default()).await?;
     drop(transaction);
 
-    assert_eq!(stored(storage).await?, (Some(4), 1));
+    assert_eq!(stored(storage).await?, (4, 1));
     Ok(())
 }
 
-async fn goes_on_without_a_missing_model(storage: &Storage) -> Test {
+/// A query of the project is part of the transaction, as the changes of its tables.
+async fn runs_a_query_of_its_own(storage: &Storage) -> Test {
     let transaction = storage.begin().await?;
+    let sql = "UPDATE lots SET stock = 0";
 
-    assert!(!transaction.table::<Sale>().delete(9).await?);
-    assert!(transaction.table::<Lot>().update(9, |lot| lot.stock = 0).await?.is_none());
-    Ok(transaction.commit().await?)
+    let emptied = match transaction.connection().await? {
+        Connection::Sqlite(mut one) => raw_sql(sql).execute(&mut **one).await.map(drop),
+        Connection::Postgres(mut one) => raw_sql(sql).execute(&mut **one).await.map(drop),
+        Connection::MySql(mut one) => raw_sql(sql).execute(&mut **one).await.map(drop),
+    };
+
+    assert!(emptied.is_ok());
+    assert_eq!(Table::<Lot>::new(transaction.storage()).find(1).await?.stock, 0);
+    drop(transaction);
+    assert_eq!(stored(storage).await?, (4, 1));
+    Ok(())
 }
 
 async fn goes_on_after_a_refusal(storage: &Storage) -> Test {
     let transaction = storage.begin().await?;
-    let lots = transaction.table::<Lot>();
+    let lots = Table::<Lot>::new(transaction.storage());
 
-    assert!(lots.try_update(1, empty_and_refuse).await?.is_err());
-    assert!(lots.try_delete(1, |_| Err(OutOfStock)).await?.is_err());
+    assert!(matches!(lots.change(1, empty_and_refuse).await, Err(DomainError::Refused(_))));
+    assert!(matches!(lots.delete(1, Check::new(|_| Err(refusal()))).await, Err(DomainError::Refused(_))));
+    assert!(matches!(lots.delete(9, Check::default()).await, Err(DomainError::NotFound { .. })));
+    assert!(matches!(lots.change(9, Lot::take_one).await, Err(DomainError::NotFound { .. })));
+    lots.change(1, Lot::take_one).await?;
     transaction.commit().await?;
-    assert_eq!(stored(storage).await?, (Some(4), 1));
+    assert_eq!(stored(storage).await?, (3, 1));
     Ok(())
 }
 
 /// What it changes before it refuses is lost.
-const fn empty_and_refuse(lot: &mut Lot) -> Result<(), OutOfStock> {
+fn empty_and_refuse(lot: &mut Lot) -> Result<(), DomainError> {
     lot.stock = 0;
 
-    Err(OutOfStock)
+    Err(refusal())
+}
+
+fn refusal() -> DomainError {
+    DomainError::refused("No.")
+}
+
+async fn has_no_transaction_inside(storage: &Storage) -> Test {
+    let transaction = storage.begin().await?;
+
+    assert!(matches!(transaction.storage().begin().await, Err(StorageError::InTransaction)));
+    assert!(matches!(transaction.storage().pool(), Err(StorageError::InTransaction)));
+    assert_eq!(format!("{transaction:?}"), "Transaction { .. }");
+    Ok(transaction.commit().await?)
+}
+
+const fn is_finished<T>(answer: &Result<T, DomainError>) -> bool {
+    matches!(answer, Err(DomainError::Storage(StorageError::Finished)))
 }
 
 async fn ends_with_an_error(storage: &Storage) -> Test {
     let transaction = storage.begin().await?;
-    let sales = transaction.table::<Sale>();
-    sell(&transaction).await?;
-    assert!(transaction.table::<Lot>().select().sort_by(Some("size")).first().await.is_err());
+    let sales = Table::<Sale>::new(transaction.storage());
+    sell(transaction.storage()).await?;
+    assert!(sales.select().sort_by(Some("size")).first().await.is_err());
 
-    assert!(matches!(sales.select().count().await, Err(StorageError::Finished)));
+    assert!(is_finished(&sales.select().first().await));
+    assert!(matches!(transaction.connection().await, Err(StorageError::Finished)));
     assert!(matches!(transaction.commit().await, Err(StorageError::Finished)));
     is_over(&sales, storage).await
 }
 
 /// The transaction of the table is no longer there, and has stored nothing.
 async fn is_over(sales: &Table<Sale>, storage: &Storage) -> Test {
-    assert!(matches!(sales.delete(1).await, Err(StorageError::Finished)));
-    assert_eq!(stored(storage).await?, (Some(4), 1));
+    assert!(is_finished(&sales.delete(1, Check::default()).await));
+    assert_eq!(stored(storage).await?, (3, 1));
     Ok(())
 }
 
-/// Twelve buyers at once for a stock of four.
+/// Twelve buyers at once for a stock of three.
 async fn sells_no_more_than_the_stock(storage: &Storage) -> Test {
     let sold = join_all((0..12).map(|_| sell_and_commit(storage))).await;
 
-    let refused = sold.iter().filter(|sold| matches!(sold, Err(SaleError::OutOfStock(_)))).count();
+    let refused = sold.iter().filter(|sold| matches!(sold, Err(DomainError::Refused(_)))).count();
 
-    assert_eq!((sold.iter().filter(|sold| sold.is_ok()).count(), refused), (4, 8), "{sold:?}");
-    assert_eq!(stored(storage).await?, (Some(0), 5));
+    assert_eq!((sold.iter().filter(|sold| sold.is_ok()).count(), refused), (3, 9), "{sold:?}");
+    assert_eq!(stored(storage).await?, (0, 4));
     Ok(())
 }
 
 async fn keep_the_promises(storage: &Storage) -> Test {
     stores_what_it_commits(storage).await?;
     forgets_what_it_does_not_commit(storage).await?;
-    goes_on_without_a_missing_model(storage).await?;
+    runs_a_query_of_its_own(storage).await?;
     goes_on_after_a_refusal(storage).await?;
+    has_no_transaction_inside(storage).await?;
     ends_with_an_error(storage).await?;
 
     sells_no_more_than_the_stock(storage).await
-}
-
-#[tokio::test]
-async fn keeps_the_promises_in_json_files() -> Test {
-    let folder = tempfile::tempdir()?;
-
-    keep_the_promises(&Storage::json(folder.path())).await
 }
 
 #[tokio::test]
@@ -209,17 +213,17 @@ fn key_of(server: &str) -> &'static str {
 
 /// The storage of a database with two empty tables, whose `id` is this key.
 async fn database(url: &str, key: &str) -> Result<Storage, Box<dyn Error>> {
-    let database = Database::connect(&Secret::new(url)).await?;
+    let storage = Storage::new(&Config { database_url: url.parse()?, ..Config::default() });
     let create = format!(
         "DROP TABLE IF EXISTS lots; DROP TABLE IF EXISTS sales; CREATE TABLE lots (id {key}, stock BIGINT NOT NULL); \
          CREATE TABLE sales (id {key}, lot_id BIGINT NOT NULL)"
     );
     let create = raw_sql(sqlx::AssertSqlSafe(create));
 
-    match &database {
-        Database::Sqlite(pool) => create.execute(pool).await.map(drop),
-        Database::Postgres(pool) => create.execute(pool).await.map(drop),
-        Database::MySql(pool) => create.execute(pool).await.map(drop),
+    match storage.pool()? {
+        Pool::Sqlite(pool) => create.execute(pool).await.map(drop),
+        Pool::Postgres(pool) => create.execute(pool).await.map(drop),
+        Pool::MySql(pool) => create.execute(pool).await.map(drop),
     }?;
-    Ok(Storage::Database(database))
+    Ok(storage)
 }

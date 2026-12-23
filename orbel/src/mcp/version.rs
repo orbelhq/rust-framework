@@ -10,7 +10,7 @@ const CURRENT: &str = "2026-07-28";
 /// The version of a client that only knows the handshake of `initialize`, when it asks for one unknown here.
 const LAST_HANDSHAKE: &str = "2025-11-25";
 /// The versions that the endpoint speaks, the newest first.
-pub(super) const SUPPORTED: [&str; 4] = [CURRENT, LAST_HANDSHAKE, "2025-06-18", "2025-03-26"];
+pub(super) const SUPPORTED: [&str; 5] = [CURRENT, LAST_HANDSHAKE, "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// The version that answers `initialize`: the one asked for, or the last one with a handshake.
 pub(super) fn agreed(requested: &str) -> &str {

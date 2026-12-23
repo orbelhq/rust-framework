@@ -7,6 +7,80 @@ Before 1.0, any version may need a change. The three crates move together: write
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
+## From 0.1.0-alpha.5 to the next version
+
+An application is written another way, simpler, and the same one in every language of Orbel. The former names have no
+alias: start from the [skeleton](https://github.com/orbelhq/rust) of this version, then move your domains into it one
+by one. `cargo orbel make resource` writes a domain to compare with. The JSON that your clients read keeps its shape,
+but a taken value answers `422` with its field instead of `409`.
+
+### A domain is flat
+
+`src/users/{interface,application,domain,infrastructure}` become one folder with a file per role:
+
+| Before | After |
+| --- | --- |
+| `src/users.rs`, the façade | `src/users.rs`, which exports `routes`, and the service and the model when another domain uses them |
+| `interface/routes.rs` | `routes.rs`, `pub(crate) fn routes(app: &App) -> Routes` |
+| `interface/handlers.rs`, `interface/response.rs` | `handlers.rs`, `response.rs` |
+| `application/`: inputs and use cases | `params.rs` and `service.rs`, which other domains call |
+| `infrastructure/` | A `Table<User>` in the service |
+| `domain/user.rs` and its error | `user.rs`, whose rules return a `DomainError` |
+
+`src/context.rs` goes away: a service opens its tables from `app.storage()`, and the cache, the uploads and the
+sessions come from `app.cache()`, `app.uploads()` and `app.sessions()`.
+
+### Routes
+
+| Before | After |
+| --- | --- |
+| `Router::new().get("/users", list).post("/users", create)` | `Routes::new([get("/users", list), post("/users", create)])` |
+| `.nest("/admin", router)` | `.group("/admin", routes)` |
+| `.merge(router)` | A second `.version(1, products::routes)`, or `.group("", routes)` |
+| `.require_session()`, `.layer(...)`, `.summary(...)`, `.mcp()` after a route | The same, on the route itself; `require_session` and `layer` on `Routes` hold for the whole list |
+| `App::version(1, router)` | `App::version(1, users::routes)`, a function that receives the application |
+| `App::deprecate(1, date!(2026 - 12 - 20), Some(...))` | `App::deprecate(1, "2026-12-20", Some("2027-07-01"))` |
+| `api.build()?.run()` | `app.run()`, which also writes the log: remove `tracing_subscriber` from `main.rs` |
+| `.layer(DefaultBodyLimit::max(1 << 20))` | `.max_body(1 << 20)` |
+| `App::ready(&storage)` | Nothing: `/ready` asks the database by itself |
+| `Config::session_store` | `App::session_store(store)` |
+| `Created::new(target.member(user.id), user)` | `Created::new(user)`, whose `Location` is the path of the request and the `id` of the answer; `Created::at` takes another one |
+
+The middlewares of the application, of a group and of a route all run in the order of their declaration: the first one
+is the outermost.
+
+A handler takes three extractors at most. Two of them can share an argument, `(Path<i64>, Precondition)`.
+
+### Storage
+
+JSON files are no longer a storage: SQLite is the default, in `storage/database.sqlite`, and `STORAGE_DRIVER`,
+`STORAGE_PATH` and `SESSION_PATH` are gone. `DATABASE_URL` names PostgreSQL or MySQL. Write a migration for each table
+that lived in `storage/data`, give them to `App::migrations(sqlx::migrate!("database/migrations"))`, and apply them
+with `cargo orbel migrate`: the API no longer does it at start.
+
+| Before | After |
+| --- | --- |
+| `Storage::open(&config).await?`, `Storage::json(folder)` | `app.storage()` |
+| `Database` | `Pool`, from `app.storage().pool()?` |
+| `table.find(id).await?`, an `Option` | The model, or `DomainError::NotFound`, which answers `404` |
+| `table.try_update(id, rule).await??` | `table.change(id, rule).await?`, whose rule returns a `DomainError` |
+| `table.try_delete(id, allow).await??` | `table.delete(id, check).await?`, with a `Check<T>` |
+| `precondition.check(stored)` given to the use case | `precondition.on(UserResponse::from)`, a `Check<User>` that the use case passes to the row it holds |
+| `select().filter_range(...)`, `.take(10)`, `.count()` | `paginate(paging)`, `find_many(ids)`, or your own query on `app.storage().pool()?` |
+| `Model::id_mut`, `Model::UNIQUE` | Nothing: the table reads the id, and a `UNIQUE` constraint of the migration names the taken field |
+| An error of your own for each domain, and its status | `DomainError::refused("...")`, `NotFound`, `Taken` |
+
+### Commands and tests
+
+- `src/bin/orbel.rs` is `Console::new(api).run().await`, and `.cargo/config.toml` lets you write `cargo orbel routes`.
+  The options `--folder` and the command `cache prune` are gone.
+- A seed is `pub async fn users(seeder: &mut Seeder) -> Result<(), DomainError>`, given to `App::seeds`:
+  `seeder.add("users", 20, |fake, number| ...)` creates each row through the service.
+- `Client::new(api).await?` gives each test an API of its own, whose tables the migrations created in SQLite.
+  `Client::of` takes an `Api` that you built.
+- `cargo xtask check` allows 5 paths, 12 statements, 2 levels of nesting and 3 parameters, constructors included and
+  `self` not counted. It runs every step, also after a failure.
+
 ## From 0.1.0-alpha.4 to 0.1.0-alpha.5
 
 `Table::try_update` and `Table::try_delete` replace `update_if` and `delete_if`, and refuse with an error of your own.

@@ -6,7 +6,7 @@ use std::io::Read;
 use flate2::read::GzDecoder;
 use orbel::axum::response::{IntoResponse, Response};
 use orbel::testing::{Answer, Client};
-use orbel::{App, Config, NoContent, Path, Precondition, Resource, Result, Router, StatusCode, header};
+use orbel::{App, Config, NoContent, Path, Precondition, Resource, Result, Routes, StatusCode, get, header, patch};
 
 type Test = std::result::Result<(), Box<dyn Error>>;
 
@@ -29,9 +29,13 @@ async fn typed(Path((main, sub)): Path<(String, String)>) -> Response {
 
 /// A client that sends these headers.
 fn client(headers: &[(&str, &str)]) -> std::result::Result<Client, Box<dyn Error>> {
-    let routes =
-        Router::new().get("/long", long).patch("/long", change).get("/short", short).get("/types/{main}/{sub}", typed);
-    let client = Client::new(App::new(Config::default()).routes(routes).build()?);
+    let routes = Routes::new([
+        get("/long", long),
+        patch("/long", change),
+        get("/short", short),
+        get("/types/{main}/{sub}", typed),
+    ]);
+    let client = Client::of(App::new(Config::default()).routes(|_| routes).build()?);
 
     headers.iter().try_fold(client, |client, (name, value)| Ok(client.with_header(name.parse()?, value.parse()?)))
 }

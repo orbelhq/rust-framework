@@ -1,8 +1,11 @@
 use std::error::Error;
 use std::fmt;
 use std::io::{self, Write};
+use std::process::ExitCode;
 
 use serde_json::{Value, json};
+
+use crate::project::Source;
 
 /// What a command gives back: a JSON object for a program, a text for a person.
 #[derive(Debug)]
@@ -30,6 +33,34 @@ pub struct Outcome {
 pub(crate) type Row = Vec<String>;
 
 impl Output {
+    pub(crate) fn new(json: Value, text: impl Into<String>) -> Self {
+        Self { json, text: text.into() }
+    }
+
+    /// That of a command which has already shown all there is to say.
+    pub(crate) fn silent() -> Self {
+        Self::new(json!({ "done": true }), "")
+    }
+
+    /// The same output, with one more member in its JSON object.
+    pub(crate) fn with(mut self, name: &str, value: &Value) -> Self {
+        self.json.as_object_mut().into_iter().for_each(|members| drop(members.insert(name.to_owned(), value.clone())));
+        self
+    }
+
+    /// The same output, with one more line in its text.
+    pub(crate) fn and_line(self, line: String) -> Self {
+        Self { text: [self.text, line].join("\n").trim_start().to_owned(), ..self }
+    }
+
+    /// That of a command which wrote these files of the project.
+    pub(crate) fn written(files: &[Source], next: &str) -> Self {
+        let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+        let lines: Vec<String> = paths.iter().map(|path| format!("Written: {path}")).collect();
+
+        Self::new(json!({ "files": paths, "next": next }), [lines.join("\n"), next.to_owned()].join("\n").trim_end())
+    }
+
     fn shown(self, json: bool) -> String {
         if json { self.json.to_string() } else { self.text }
     }
@@ -40,6 +71,10 @@ impl Failure {
         let text = reason.into();
 
         Self(Output { json: json!({ "error": text }), text })
+    }
+
+    pub(crate) fn into_output(self) -> Output {
+        self.0
     }
 }
 
@@ -76,14 +111,11 @@ impl Outcome {
             return Self::printed(1, reason.json.to_string());
         }
 
-        Self { code: 1, output: String::new(), errors: reason.text + "\n" }
+        Self { code: 1, output: String::new(), errors: line_of(reason.text) }
     }
 
-    /// A command that has nothing to say prints no line.
     fn printed(code: u8, output: String) -> Self {
-        let output = if output.is_empty() { output } else { output + "\n" };
-
-        Self { code, output, errors: String::new() }
+        Self { code, output: line_of(output), errors: String::new() }
     }
 
     /// What clap says of a line that it cannot read, or the help that the line asks for.
@@ -98,11 +130,16 @@ impl Outcome {
     }
 
     /// Writes both texts, and gives the exit code: 1 when they cannot be written.
-    pub(crate) fn print(&self) -> u8 {
+    pub(crate) fn print(&self) -> ExitCode {
         let written = write!(io::stdout(), "{}", self.output).and_then(|()| write!(io::stderr(), "{}", self.errors));
 
-        if written.is_ok() { self.code } else { 1 }
+        ExitCode::from(if written.is_ok() { self.code } else { 1 })
     }
+}
+
+/// The text and the end of its line. A command that has nothing to say prints no line.
+fn line_of(text: String) -> String {
+    if text.is_empty() { text } else { text + "\n" }
 }
 
 /// The rows in columns, as wide as their longest text.

@@ -1,12 +1,14 @@
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
+use serde_json::{Value, json};
 use time::Date;
 use time::error::Parse;
 use time::macros::format_description;
 
 use crate::field::Field;
 use crate::names::Names;
+use crate::output::{Output, aligned};
 
 /// The commands of an Orbel API.
 #[derive(Debug, Parser)]
@@ -16,30 +18,40 @@ pub(crate) struct Line {
     #[arg(long, global = true)]
     pub(crate) json: bool,
     #[command(subcommand)]
-    pub(crate) command: Command,
+    pub(crate) command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// List the commands.
+    List,
     #[command(flatten)]
-    Inspect(Inspect),
-    #[command(flatten)]
-    Stored(Stored),
+    Run(Run),
     #[command(flatten)]
     Code(Code),
+    #[command(flatten)]
+    Api(Asked),
 }
 
-/// What changes the code of the project, and needs no settings.
+/// What runs a program in the project.
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub(crate) enum Run {
+    /// Run every check of the project: the work is done when this passes.
+    Check,
+    /// Build and start the API with Docker, in the background.
+    Up,
+    /// Stop and remove the containers of the project.
+    Down,
+    /// Follow the logs of the containers.
+    Logs,
+}
+
+/// What changes the code of the project.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Code {
     /// Start or end a version of the API.
-    Version {
-        /// The folder of the project.
-        #[arg(long, global = true, default_value = ".")]
-        folder: PathBuf,
-        #[command(subcommand)]
-        change: VersionChange,
-    },
+    #[command(subcommand)]
+    Version(VersionChange),
     /// Help the AI agents of the project.
     #[command(subcommand)]
     Ai(Ai),
@@ -48,13 +60,26 @@ pub(crate) enum Code {
     Make(Make),
 }
 
+/// What needs the settings of the project, and its API.
+#[derive(Debug, Subcommand)]
+pub(crate) enum Asked {
+    #[command(flatten)]
+    Inspect(Inspect),
+    /// Give the commands check, openapi and routes to an AI agent, by the standard input and output.
+    Mcp,
+    /// Serve the API on <http://127.0.0.1:8000>, or the address of HOST and PORT.
+    Serve,
+    #[command(flatten)]
+    Stored(Stored),
+}
+
 /// What describes the API.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Inspect {
-    /// List the routes.
+    /// Show the versions and the settings of the project.
+    About,
+    /// List the routes by version, with their handler.
     Routes,
-    /// Serve `routes` and `openapi` to the AI agents of the project, by the Model Context Protocol on stdio.
-    Mcp,
     /// Print the `OpenAPI` document of the routes.
     Openapi {
         /// Write the document to this file instead.
@@ -63,8 +88,8 @@ pub(crate) enum Inspect {
     },
 }
 
-/// What changes the database, the tables and the cache.
-#[derive(Debug, Subcommand)]
+/// What changes the cache and the tables.
+#[derive(Debug, Clone, Copy, Subcommand)]
 pub(crate) enum Stored {
     /// Change the cache.
     #[command(subcommand)]
@@ -72,7 +97,7 @@ pub(crate) enum Stored {
     /// Change the tables.
     #[command(subcommand)]
     Db(Db),
-    /// Apply the migrations that the database has not applied yet.
+    /// Apply the migrations of `database/migrations` that wait.
     Migrate {
         #[command(subcommand)]
         instead: Option<Migrations>,
@@ -81,67 +106,62 @@ pub(crate) enum Stored {
 
 #[derive(Debug, Clone, Copy, Subcommand)]
 pub(crate) enum CacheChange {
-    /// Forget every value.
+    /// Remove every entry of the cache, the sessions included.
     Clear,
-    /// Remove the expired values.
-    Prune,
 }
 
 #[derive(Debug, Clone, Copy, Subcommand)]
 pub(crate) enum Db {
-    /// Fill the tables with the seed of the project.
+    /// Fill the tables with the seeds of the API.
     Seed,
 }
 
 #[derive(Debug, Clone, Copy, Subcommand)]
 pub(crate) enum Migrations {
-    /// List the migrations, and tell which are applied.
+    /// List the migrations, with when each was applied.
     Status,
 }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Make {
-    /// Create the next migration, an empty SQL file.
+    /// Create the next migration of `database/migrations`: `make migration create_orders`.
     Migration {
         /// What it does, such as `create_orders`.
         name: String,
-        /// The folder of the migrations.
-        #[arg(long, default_value = "database/migrations")]
-        folder: PathBuf,
     },
-    /// Create a domain with its routes: `make resource Product name:string price:float`.
-    Resource(Box<Resource>),
-    /// Create the domain of each `POST /v1/products` of an `OpenAPI` document, with the rules of its body.
+    /// Create a domain and its table, in the last version: `make resource Product name:string price:number`.
+    Resource(Asking),
+    /// Create a domain for each `POST /v1/products` of an `OpenAPI` document, with the rules of its body.
     ///
-    /// A domain has five operations: list, create, show, change and delete. The command names the other operations of
-    /// the document, whose routes are to write by hand, and those of the domains that the document does not have. It
-    /// reads the JSON body of the `POST`; it does not read the parameters, the answers, nor the security. It exits
-    /// with 1 when it refuses a domain, and writes the others: it then prints its report as an error.
+    /// It exits with 1 when it cannot write one of them, and writes the others.
     Api {
         /// The document, in JSON.
         #[arg(default_value = "openapi.json")]
         document: PathBuf,
-        /// The folder of the project.
-        #[arg(long, default_value = ".")]
-        folder: PathBuf,
     },
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Debug, Clone, Args)]
+pub(crate) struct Asking {
+    /// The model, such as `Product` or `ProductLine`.
+    #[arg(value_name = "MODEL")]
+    pub(crate) names: Names,
+    /// Its fields, such as `name:string`: string, integer, number, boolean, date, datetime, email, url or uuid.
+    #[arg(value_name = "NAME:TYPE", required = true)]
+    pub(crate) fields: Vec<Field>,
+}
+
+#[derive(Debug, Clone, Copy, Subcommand)]
 pub(crate) enum Ai {
     /// Copy the skills of `.ai/skills` where the agents read them, `.claude/skills` and `.agents/skills`.
-    Install {
-        /// The folder of the project.
-        #[arg(long, default_value = ".")]
-        folder: PathBuf,
-    },
+    Install,
 }
 
 #[derive(Debug, Clone, Copy, Subcommand)]
 pub(crate) enum VersionChange {
     /// Start the next version from the last one.
     New,
-    /// Announce to its clients that a version ends.
+    /// Announce to its clients that a version ends: `version deprecate --sunset=2027-07-01 1`.
     Deprecate {
         /// Its number, such as `1`.
         version: u32,
@@ -155,18 +175,25 @@ fn day(text: &str) -> Result<Date, Parse> {
     Date::parse(text, format_description!("[year]-[month]-[day]"))
 }
 
-#[derive(Debug, Clone, Args)]
-pub(crate) struct Resource {
-    /// The model, such as `Product` or `ProductLine`.
-    #[arg(value_name = "MODEL")]
-    pub(crate) names: Names,
-    /// Its fields, such as `name:string`, of the types string, int, float, bool and array.
-    #[arg(value_name = "NAME:TYPE", required = true)]
-    pub(crate) fields: Vec<Field>,
-    /// The version that serves it.
-    #[arg(skip = 1_u32)]
-    pub(crate) version: u32,
-    /// The folder of the project.
-    #[arg(long, default_value = ".")]
-    pub(crate) folder: PathBuf,
+/// Every command, with what it does.
+pub(crate) fn list() -> Output {
+    let known = under("", &Line::command());
+    let listed: Vec<Value> = known.iter().map(|(name, about)| json!({ "name": name, "description": about })).collect();
+    let rows: Vec<_> = known.into_iter().map(|(name, about)| vec![name, about]).collect();
+
+    Output::new(json!({ "version": env!("CARGO_PKG_VERSION"), "commands": listed }), aligned(&rows))
+}
+
+/// The commands under these words, such as `make api` under `make`: a command that only holds others is none.
+fn under(words: &str, command: &clap::Command) -> Vec<(String, String)> {
+    command.get_subcommands().flat_map(|inside| with_those_inside(words, inside)).collect()
+}
+
+fn with_those_inside(words: &str, command: &clap::Command) -> Vec<(String, String)> {
+    let name = format!("{words} {}", command.get_name()).trim_start().to_owned();
+    let inside = under(&name, command);
+    let about = command.get_about().map(ToString::to_string).unwrap_or_default();
+    let alone = (!command.is_subcommand_required_set()).then_some((name, about));
+
+    alone.into_iter().chain(inside).collect()
 }

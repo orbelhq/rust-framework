@@ -3,24 +3,29 @@ use std::path::Path;
 
 use minijinja::value::{Serde, Value};
 use minijinja::{Environment, UndefinedBehavior};
+use orbel::{Config, Storage};
 use serde_json::json;
 use toml::Table;
 
-use crate::command::Resource;
-use crate::edit::{declared, listed};
+use crate::command::Asking;
+use crate::dialect::Dialect;
+use crate::edit::{declared, imported};
+use crate::field::Field;
+use crate::migration;
+use crate::names::Names;
 use crate::output::{Failure, Output};
 use crate::project::{Source, format, read, write};
-use crate::version::{VERSIONS, last};
+use crate::version::{API, last, served};
 
-/// The files of a domain, `*` being its module, and their templates: its façade, its four layers and its routes, its
-/// test.
-const TEMPLATES: [(&str, &str); 7] = [
-    ("src/*.rs", include_str!("../templates/facade.rs.jinja")),
-    ("src/*/interface.rs", include_str!("../templates/interface.rs.jinja")),
-    ("src/*/interface/routes.rs", include_str!("../templates/routes.rs.jinja")),
-    ("src/*/application.rs", include_str!("../templates/application.rs.jinja")),
-    ("src/*/domain.rs", include_str!("../templates/domain.rs.jinja")),
-    ("src/*/infrastructure.rs", include_str!("../templates/infrastructure.rs.jinja")),
+/// The files of a domain and their templates: `*` stands for its module, `?` for its model.
+const TEMPLATES: [(&str, &str); 8] = [
+    ("src/*.rs", include_str!("../templates/exports.rs.jinja")),
+    ("src/*/routes.rs", include_str!("../templates/routes.rs.jinja")),
+    ("src/*/handlers.rs", include_str!("../templates/handlers.rs.jinja")),
+    ("src/*/params.rs", include_str!("../templates/params.rs.jinja")),
+    ("src/*/response.rs", include_str!("../templates/response.rs.jinja")),
+    ("src/*/service.rs", include_str!("../templates/service.rs.jinja")),
+    ("src/*/?.rs", include_str!("../templates/model.rs.jinja")),
     ("tests/feature/*.rs", include_str!("../templates/test.rs.jinja")),
 ];
 
@@ -30,33 +35,56 @@ const TESTS: &str = "tests/feature/main.rs";
 /// The functions of a domain have a line for each field: a longer one would be over the limit of the project.
 const MOST_FIELDS: usize = 16;
 
+/// What to do once a domain is written.
+pub(crate) const NEXT: &str = "Create its table: cargo orbel migrate";
+
+/// A domain to write.
+#[derive(Debug)]
+pub(crate) struct Resource {
+    pub(crate) names: Names,
+    pub(crate) fields: Vec<Field>,
+    /// The version that serves it.
+    pub(crate) version: u32,
+}
+
+/// The folder of the project, and its settings, which say what its database is.
+pub(crate) type Project<'a> = (&'a Path, &'a Config);
+
 /// Writes the domain that a line asks for, in the last version.
-pub(crate) fn make(asked: &Resource) -> Result<Output, Failure> {
-    let asked = &Resource { version: last(&asked.folder)?, ..asked.clone() };
-    let created = create(asked)?;
-    format(&asked.folder)?;
+pub(crate) fn make(Asking { names, fields }: Asking, project: Project<'_>) -> Result<Output, Failure> {
+    let version = last(&read(project.0, API)?)?.max(1);
+    let written = create(&Resource { names, fields, version }, project)?;
+    format(project.0)?;
 
-    Ok(report(asked, &created))
+    Ok(Output::written(&written, NEXT))
 }
 
-/// Writes a domain and its test, and adds its routes to its version; the files that it creates.
+/// Whether the project has a file of the domain.
+pub(crate) fn is_present(resource: &Resource, folder: &Path) -> bool {
+    present(resource, folder).is_some()
+}
+
+fn present(resource: &Resource, folder: &Path) -> Option<String> {
+    TEMPLATES.iter().map(|(path, _)| placed(path, &resource.names)).find(|path| folder.join(path).exists())
+}
+
+/// Writes a domain, its table and its test, and adds its routes to its version; the files that it writes, whose code is
+/// to format.
 ///
-/// Nothing is written when a file of the domain exists,
-/// or when the project is not laid out as the skeleton is. The code is to format.
-pub(crate) fn create(asked: &Resource) -> Result<Vec<Source>, Failure> {
-    check(asked)?;
-    let created = domain(asked)?;
-    let changed = registered(asked)?;
-    created.iter().chain(&changed).try_for_each(|file| write(&asked.folder, file))?;
+/// Nothing is written when a file of the domain exists, or when the project is not laid out as the skeleton is.
+pub(crate) fn create(resource: &Resource, (folder, config): Project<'_>) -> Result<Vec<Source>, Failure> {
+    check(resource, folder)?;
+    let files = [domain(resource, folder)?, vec![table(resource, (folder, config))?], registered(resource, folder)?];
+    let files = files.concat();
+    files.iter().try_for_each(|file| write(folder, file))?;
 
-    Ok(created)
+    Ok(files)
 }
 
-fn check(asked: &Resource) -> Result<(), Failure> {
-    let names: BTreeSet<&str> = asked.fields.iter().map(|field| field.name.as_str()).collect();
-    let paths = TEMPLATES.map(|(path, _)| placed(path, asked));
+fn check(resource: &Resource, folder: &Path) -> Result<(), Failure> {
+    let names: BTreeSet<&str> = resource.fields.iter().map(|field| field.name.as_str()).collect();
 
-    if names.len() < asked.fields.len() {
+    if names.len() < resource.fields.len() {
         return Err(Failure::new("Two fields have the same name."));
     }
 
@@ -64,19 +92,18 @@ fn check(asked: &Resource) -> Result<(), Failure> {
         return Err(Failure::new(format!("{MOST_FIELDS} fields at most: put the others in a domain of their own.")));
     }
 
-    let existing = paths.iter().find(|path| asked.folder.join(path).exists());
-
-    existing.map_or(Ok(()), |path| Err(Failure::new(format!("{path} already exists."))))
+    present(resource, folder).map_or(Ok(()), |path| Err(Failure::new(format!("{path} already exists."))))
 }
 
 /// The path of a template for this domain.
-fn placed(path: &str, asked: &Resource) -> String {
-    path.replace('*', &asked.names.module)
+fn placed(path: &str, names: &Names) -> String {
+    path.replace('*', &names.module).replace('?', &names.file)
 }
 
-fn domain(asked: &Resource) -> Result<Vec<Source>, Failure> {
-    let words = words(asked)?;
-    let filled = TEMPLATES.iter().map(|(path, template)| Ok((placed(path, asked), filled(template, &words)?)));
+fn domain(resource: &Resource, folder: &Path) -> Result<Vec<Source>, Failure> {
+    let words = words(resource, &library(folder)?);
+    let filled =
+        TEMPLATES.iter().map(|(path, template)| Ok((placed(path, &resource.names), filled(template, &words)?)));
 
     filled.collect()
 }
@@ -89,10 +116,12 @@ fn filled(template: &str, words: &Value) -> Result<String, Failure> {
 }
 
 /// What the templates read.
-fn words(Resource { names, fields, version, folder }: &Resource) -> Result<Value, Failure> {
-    let library = library(folder)?;
+fn words(Resource { names, fields, version }: &Resource, library: &str) -> Value {
+    // A test changes the first field that has two values.
+    let changed = fields.iter().position(Field::has_two_samples).unwrap_or_default();
 
-    Ok(Serde(json!({ "names": names, "fields": fields, "version": version, "library": library })).into())
+    Serde(json!({ "names": names, "fields": fields, "version": version, "library": library, "changed": changed }))
+        .into()
 }
 
 /// The name of the library of the project, as its tests import it.
@@ -103,14 +132,21 @@ fn library(folder: &Path) -> Result<String, Failure> {
     name.map(|name| name.replace('-', "_")).ok_or_else(|| Failure::new("Cargo.toml names no package."))
 }
 
-/// The files of the project that declare the domain, its routes and its test.
-fn registered(asked: &Resource) -> Result<[Source; 3], Failure> {
-    let module = &asked.names.module;
-    let library = declared(&read(&asked.folder, "src/lib.rs")?, module)?;
-    let versions = listed(&read(&asked.folder, VERSIONS)?, asked.version, &format!("crate::{module}::routes"))?;
-    let tests = declared(&tests(&asked.folder)?, module)?;
+/// The migration that creates the table of the domain, in the SQL of the database of the project.
+fn table(Resource { names, fields, .. }: &Resource, (folder, config): Project<'_>) -> Result<Source, Failure> {
+    let dialect = Dialect::of(Storage::new(config).pool()?);
 
-    Ok([(String::from("src/lib.rs"), library), (String::from(VERSIONS), versions), (String::from(TESTS), tests)])
+    migration::next(folder, &format!("create_{}", names.module), &dialect.table(names, fields))
+}
+
+/// The files of the project that declare the domain, its routes and its test.
+fn registered(Resource { names, version, .. }: &Resource, folder: &Path) -> Result<Vec<Source>, Failure> {
+    let module = &names.module;
+    let library = declared(&read(folder, "src/lib.rs")?, module)?;
+    let api = served(&imported(&read(folder, API)?, module)?, *version, &format!("{module}::routes"))?;
+    let tests = declared(&tests(folder)?, module)?;
+
+    Ok(vec![(String::from("src/lib.rs"), library), (API.to_owned(), api), (TESTS.to_owned(), tests)])
 }
 
 /// The code of the program of the tests, which the first domain starts.
@@ -120,17 +156,4 @@ fn tests(folder: &Path) -> Result<String, Failure> {
     }
 
     Ok(String::from("//! The API, as a client calls it.\n\n"))
-}
-
-fn report(asked: &Resource, created: &[Source]) -> Output {
-    let files: Vec<&str> = created.iter().map(|(path, _)| path.as_str()).collect();
-    let route = format!("/v{}/{}", asked.version, asked.names.path);
-    let text = format!(
-        "Created: {}\nAdded to {VERSIONS}: the routes are served under {route}.\n\
-         With STORAGE_DRIVER=database, create the table: orbel make migration create_{}.",
-        files.join(", "),
-        asked.names.module,
-    );
-
-    Output { json: json!({ "files": files, "routes": route }), text }
 }

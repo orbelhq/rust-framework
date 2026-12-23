@@ -5,14 +5,14 @@ use sea_query::{
 };
 use sea_query_sqlx::{SqlxBinder, SqlxValues};
 use serde_json::Value;
-use sqlx::error::DatabaseError;
-use sqlx::{AssertSqlSafe, Executor, FromRow, IntoArguments, Pool, query_as_with, query_with};
+use sqlx::{AssertSqlSafe, Executor, FromRow, IntoArguments, query_as_with, query_with};
 use time::OffsetDateTime;
 use tower_sessions_core::session::{Id, Record};
 use tower_sessions_core::session_store::{Error, Result};
 use tower_sessions_core::{ExpiredDeletion, SessionStore};
 
-use crate::database::Database;
+use crate::database::Pool;
+use crate::storage::{Storage, StorageError};
 
 const TABLE: &str = "sessions";
 const ID: &str = "id";
@@ -35,20 +35,20 @@ type Row = (String, i64);
 ///
 /// An expired session opens nothing, but its row stays: remove these rows now and then, on one server or on each.
 ///
-/// ```no_run
-/// use std::sync::Arc;
+/// ```
 /// use std::time::Duration;
 ///
-/// use orbel::{Config, Database, DatabaseSessions, ExpiredDeletion, Secret};
+/// use orbel::{App, Config, DatabaseSessions, ExpiredDeletion};
 ///
-/// # #[tokio::main(flavor = "current_thread")]
-/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// # let mut config = Config::default();
-/// let database = Database::connect(&Secret::new("postgres://api:secret@db.internal/api")).await?;
-/// let sessions = DatabaseSessions::new(database);
-/// config.session_store = Some(Arc::new(sessions.clone()));
+/// fn app(config: Config) -> App {
+///     let app = App::new(config);
+///     let sessions = DatabaseSessions::new(app.storage());
 ///
-/// tokio::spawn(async move {
+///     app.session_store(sessions)
+/// }
+///
+/// /// To spawn beside the API.
+/// async fn clean(sessions: DatabaseSessions) {
 ///     loop {
 ///         tokio::time::sleep(Duration::from_mins(15)).await;
 ///
@@ -56,50 +56,49 @@ type Row = (String, i64);
 ///             tracing::error!(%error, "expired sessions not deleted");
 ///         }
 ///     }
-/// });
-/// # Ok(())
-/// # }
+/// }
 /// ```
 #[derive(Debug, Clone)]
-pub struct DatabaseSessions(Database);
+pub struct DatabaseSessions(Storage);
 
 impl DatabaseSessions {
-    /// The sessions in the table `sessions` of this database.
+    /// The sessions in the table `sessions` of this storage, that of [`App::storage`](crate::App::storage).
     #[must_use]
-    pub const fn new(database: Database) -> Self {
-        Self(database)
+    pub fn new(storage: &Storage) -> Self {
+        Self(storage.clone())
     }
 
     /// Inserts the record, and tells whether its id was free: the key of the table lets one insertion succeed, whatever
     /// the servers that try at once.
     async fn insert(&self, record: &Record) -> Result<bool> {
-        let inserted = self.execute(&insertion(record)).await;
-
-        if inserted.as_ref().is_err_and(is_taken) {
-            return Ok(false);
+        match self.execute(&insertion(record)).await {
+            Err(StorageError::Duplicate(_)) => Ok(false),
+            inserted => inserted.map(|()| true).map_err(|error| failure(&error)),
         }
-
-        inserted.map(|()| true).map_err(|error| failure(&error))
     }
 
     async fn change(&self, statement: &(impl SqlxBinder + Sync)) -> Result<()> {
         self.execute(statement).await.map_err(|error| failure(&error))
     }
 
-    async fn execute(&self, statement: &(impl SqlxBinder + Sync)) -> sqlx::Result<()> {
-        match &self.0 {
-            Database::Sqlite(pool) => execute(pool, statement.build_sqlx(SqliteQueryBuilder)).await,
-            Database::Postgres(pool) => execute(pool, statement.build_sqlx(PostgresQueryBuilder)).await,
-            Database::MySql(pool) => execute(pool, statement.build_sqlx(MysqlQueryBuilder)).await,
-        }
+    async fn execute(&self, statement: &(impl SqlxBinder + Sync)) -> std::result::Result<(), StorageError> {
+        let executed = match self.0.pool()? {
+            Pool::Sqlite(pool) => execute(pool, statement.build_sqlx(SqliteQueryBuilder)).await,
+            Pool::Postgres(pool) => execute(pool, statement.build_sqlx(PostgresQueryBuilder)).await,
+            Pool::MySql(pool) => execute(pool, statement.build_sqlx(MysqlQueryBuilder)).await,
+        };
+
+        Ok(executed?)
     }
 
-    async fn select(&self, statement: &SelectStatement) -> sqlx::Result<Option<Row>> {
-        match &self.0 {
-            Database::Sqlite(pool) => select(pool, statement.build_sqlx(SqliteQueryBuilder)).await,
-            Database::Postgres(pool) => select(pool, statement.build_sqlx(PostgresQueryBuilder)).await,
-            Database::MySql(pool) => select(pool, statement.build_sqlx(MysqlQueryBuilder)).await,
-        }
+    async fn select(&self, statement: &SelectStatement) -> std::result::Result<Option<Row>, StorageError> {
+        let selected = match self.0.pool()? {
+            Pool::Sqlite(pool) => select(pool, statement.build_sqlx(SqliteQueryBuilder)).await,
+            Pool::Postgres(pool) => select(pool, statement.build_sqlx(PostgresQueryBuilder)).await,
+            Pool::MySql(pool) => select(pool, statement.build_sqlx(MysqlQueryBuilder)).await,
+        };
+
+        Ok(selected?)
     }
 }
 
@@ -174,16 +173,11 @@ fn key(Id(number): &Id) -> String {
     format!("{number:032x}")
 }
 
-/// Tells whether another row has the id.
-fn is_taken(error: &sqlx::Error) -> bool {
-    error.as_database_error().is_some_and(DatabaseError::is_unique_violation)
-}
-
-fn failure(error: &sqlx::Error) -> Error {
+fn failure(error: &StorageError) -> Error {
     Error::Backend(error.to_string())
 }
 
-async fn execute<D: sqlx::Database>(pool: &Pool<D>, (sql, values): (String, SqlxValues)) -> sqlx::Result<()>
+async fn execute<D: sqlx::Database>(pool: &sqlx::Pool<D>, (sql, values): (String, SqlxValues)) -> sqlx::Result<()>
 where
     SqlxValues: IntoArguments<D>,
     for<'connection> &'connection mut D::Connection: Executor<'connection, Database = D>,
@@ -191,7 +185,10 @@ where
     query_with(AssertSqlSafe(sql), values).execute(pool).await.map(drop)
 }
 
-async fn select<D: sqlx::Database>(pool: &Pool<D>, (sql, values): (String, SqlxValues)) -> sqlx::Result<Option<Row>>
+async fn select<D: sqlx::Database>(
+    pool: &sqlx::Pool<D>,
+    (sql, values): (String, SqlxValues),
+) -> sqlx::Result<Option<Row>>
 where
     Row: for<'row> FromRow<'row, D::Row>,
     SqlxValues: IntoArguments<D>,

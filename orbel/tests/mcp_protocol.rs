@@ -4,7 +4,7 @@ use std::error::Error;
 
 use http::Request;
 use orbel::testing::{Answer, Client};
-use orbel::{App, Config, Resource, Result, Router, StatusCode};
+use orbel::{App, Config, Resource, Result, Routes, StatusCode, get};
 use serde_json::{Value, json};
 
 type Test = std::result::Result<(), Box<dyn Error>>;
@@ -16,9 +16,9 @@ async fn latest() -> Result<Resource<&'static str>> {
 }
 
 fn client() -> std::result::Result<Client, orbel::RouteError> {
-    let routes = Router::new().get("/latest", latest).mcp();
+    let routes = Routes::new([get("/latest", latest).mcp()]);
 
-    App::new(Config { name: "Notes".into(), ..Config::default() }).routes(routes).build().map(Client::new)
+    App::new(Config { name: "Notes".into(), ..Config::default() }).routes(|_| routes).build().map(Client::of)
 }
 
 /// Sends a message with these headers.
@@ -119,22 +119,31 @@ async fn refuses_the_page_of_another_site() -> Test {
 
 #[tokio::test]
 async fn needs_a_tool_to_answer() -> Test {
-    let api = App::new(Config::default()).routes(Router::new().get("/latest", latest)).build()?;
+    let api = App::new(Config::default()).routes(|_| Routes::new([get("/latest", latest)])).build()?;
 
-    assert_eq!(Client::new(api).get("/mcp").await?.status(), StatusCode::NOT_FOUND);
+    assert_eq!(Client::of(api).get("/mcp").await?.status(), StatusCode::NOT_FOUND);
     Ok(())
+}
+
+#[test]
+fn keeps_its_path_for_itself() {
+    let routes = Routes::new([get("/latest", latest).mcp(), orbel::post("/mcp", latest)]);
+    let refused = App::new(Config::default()).routes(|_| routes).build().err();
+
+    assert_eq!(refused, Some(orbel::RouteError::Duplicate(String::from("POST /mcp"))));
 }
 
 #[test]
 fn names_each_tool_once() -> Test {
     let api = |path| {
-        App::new(Config::default()).routes(Router::new().get("/notes/latest", latest).mcp().get(path, latest).mcp())
+        App::new(Config::default())
+            .routes(|_| Routes::new([get("/notes/latest", latest).mcp(), get(path, latest).mcp()]))
     };
     let refused = api("/notes-latest").build().err().ok_or("built")?;
 
     assert_eq!(
         refused.to_string(),
-        "the route `GET /notes-latest` answers the same paths, or has the same tool name, as another one"
+        "the route `GET /notes-latest` answers the same requests, or has the same tool name, as another one"
     );
     Ok(())
 }

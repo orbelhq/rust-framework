@@ -4,10 +4,10 @@ use std::error::Error;
 use std::path::Path;
 
 use orbel::axum::body::Bytes;
-use orbel::axum::extract::DefaultBodyLimit;
 use orbel::testing::{Answer, Client, MultipartForm};
 use orbel::{
-    App, Config, Form, Image, Problem, Resource, Result, RouteError, Router, State, StatusCode, Upload, Uploads, header,
+    App, Config, Form, Image, Problem, Resource, Result, RouteError, Routes, State, StatusCode, Upload, Uploads,
+    header, post,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -60,10 +60,10 @@ async fn create(State(uploads): State<Uploads>, Form(input): Form<Profile>) -> R
 
 fn client(folder: &Path) -> std::result::Result<Client, RouteError> {
     let uploads = Uploads::new(folder);
-    let small = Router::new().post("/small", create).layer(DefaultBodyLimit::max(100));
-    let router = Router::new().post("/profiles", create).merge(small).with_state(uploads);
+    let small = Routes::new([post("/small", create).max_body(100)]);
+    let router = Routes::new([post("/profiles", create)]).group("", small).with_state(uploads);
 
-    Ok(Client::new(App::new(Config::default()).routes(router).build()?))
+    Ok(Client::of(App::new(Config::default()).routes(|_| router).build()?))
 }
 
 /// The answer to a form sent as it is.
@@ -207,8 +207,8 @@ async fn refuses_a_body_that_is_no_form() -> Test {
 
 #[tokio::test]
 async fn the_document_shows_a_form() -> Test {
-    let router = Router::new().post("/profiles", create).with_state(Uploads::new("unused"));
-    let api = App::new(Config::default()).routes(router).build()?;
+    let router = Routes::new([post("/profiles", create)]).with_state(Uploads::new("unused"));
+    let api = App::new(Config::default()).routes(|_| router).build()?;
     let body = api.openapi().pointer("/paths/~1profiles/post/requestBody").cloned().unwrap_or_default();
     let avatar = body.pointer("/content/multipart~1form-data/schema/properties/avatar/format");
 

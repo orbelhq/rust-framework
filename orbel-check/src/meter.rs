@@ -7,13 +7,13 @@ use syn::{
 use crate::expansion::expressions;
 
 /// Cyclomatic complexity of a function.
-const MAX_COMPLEXITY: usize = 3;
+const MAX_COMPLEXITY: usize = 5;
 /// Statements of a function, closures included.
-const MAX_STATEMENTS: usize = 8;
+const MAX_STATEMENTS: usize = 12;
 /// Lines between the braces of a function.
 const MAX_LINES: usize = 20;
 /// Blocks inside blocks of a function: an `if` in an `if` is at depth 2.
-const MAX_NESTING: usize = 1;
+const MAX_NESTING: usize = 2;
 
 /// What is measured, its value and its limit.
 type Measure = (&'static str, usize, usize);

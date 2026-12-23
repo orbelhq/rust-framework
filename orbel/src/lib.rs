@@ -7,27 +7,34 @@
 //!
 //! ```
 //! use orbel::testing::Client;
-//! use orbel::{App, Config, Created, Json, Router, Target};
+//! use orbel::{App, Config, Json, Resource, Routes, post};
 //! use schemars::JsonSchema;
 //! use serde::Deserialize;
 //!
 //! #[derive(Debug, Deserialize, JsonSchema)]
-//! struct CreateGreeting {
+//! struct GreetParams {
 //!     #[schemars(length(min = 1, max = 80))]
 //!     name: String,
 //! }
 //!
-//! async fn create(target: Target, Json(input): Json<CreateGreeting>) -> Created<String> {
-//!     Created::new(target.member(1), format!("Hello {}", input.name))
+//! async fn greet(Json(params): Json<GreetParams>) -> Resource<String> {
+//!     Resource(format!("Hello {}", params.name))
+//! }
+//!
+//! fn routes(_: &App) -> Routes {
+//!     Routes::new([post("/greetings", greet).summary("Greet someone")])
+//! }
+//!
+//! fn api(config: Config) -> App {
+//!     App::new(config).version(1, routes)
 //! }
 //!
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-//! let api = App::new(Config::default()).version(1, Router::new().post("/greetings", create)).build()?;
-//! let created = Client::new(api).post("/v1/greetings", &serde_json::json!({ "name": "Ada" })).await?;
+//! let client = Client::new(api).await?;
+//! let greeting = client.post("/v1/greetings", &serde_json::json!({ "name": "Ada" })).await?;
 //!
-//! assert_eq!(created.header("location"), Some("/v1/greetings/1"));
-//! assert_eq!(created.body(), br#"{"data":"Hello Ada"}"#);
+//! assert_eq!(greeting.body(), br#"{"data":"Hello Ada"}"#);
 //! # Ok(())
 //! # }
 //! ```
@@ -39,12 +46,15 @@ mod client;
 mod conditional;
 mod config;
 mod database;
+mod date_time;
 mod deprecation;
 mod docs;
+mod domain;
 mod extract;
 mod file;
 mod gzip;
 mod handler;
+mod health;
 mod input;
 mod mcp;
 mod middleware;
@@ -62,16 +72,18 @@ mod token;
 mod upload;
 mod version;
 
-pub use api::Api;
+pub use api::{Api, Endpoint};
 pub use app::App;
 pub use axum;
 pub use axum::extract::State;
 pub use cache::Cache;
 pub use client::ClientIp;
 pub use conditional::Precondition;
-pub use config::{Config, ConfigError, Secret, StorageDriver, Variables};
-pub use database::Database;
-pub use extract::{Form, Json, Path, Query, Target};
+pub use config::{Config, ConfigError, Secret, Variables};
+pub use database::{DatabaseUrl, DatabaseUrlError, Pool};
+pub use date_time::DateTime;
+pub use domain::DomainError;
+pub use extract::{Form, Json, Path, Query};
 pub use handler::DescribeHandler;
 pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 pub use input::Patch;
@@ -79,8 +91,10 @@ pub use middleware::{Host, HostError, RateCounter, Throttle, cors};
 pub use page::{Meta, Page, Paging};
 pub use problem::Problem;
 pub use reply::{Created, NoContent, Resource, Result};
-pub use router::{RouteError, Router};
+pub use router::{Middleware, Route, RouteError, Routes, delete, get, patch, post, put};
 pub use session::{DatabaseSessions, Session, Sessions};
-pub use storage::{JsonFolder, Model, Selection, Storage, StorageError, Table, Transaction, Values};
+pub use storage::{
+    Check, Connection, Fake, Model, Seed, Seeder, Selection, Storage, StorageError, Table, Transaction, Values,
+};
 pub use tower_sessions_core::{ExpiredDeletion, SessionStore};
 pub use upload::{Image, Upload, Uploads};

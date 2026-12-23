@@ -3,7 +3,7 @@ use serde_json::Value;
 /// The character that `PostgreSQL` cannot keep in a text.
 const NUL: char = '\0';
 
-/// The place of the first text that holds a NUL character, such as `.seats[1].row`: that of a value, or of the name of
+/// The place of the first text that holds a NUL character, such as `.seats.1.row`: that of a value, or of the name of
 /// a member. It reads the whole input once, and allocates only for the place it finds.
 pub(super) fn place(value: &Value) -> Option<String> {
     match value {
@@ -19,7 +19,7 @@ fn here(text: &str) -> Option<String> {
 }
 
 fn entry((index, value): (usize, &Value)) -> Option<String> {
-    place(value).map(|inside| format!("[{index}]{inside}"))
+    place(value).map(|inside| format!(".{index}{inside}"))
 }
 
 fn member((name, value): (&String, &Value)) -> Option<String> {

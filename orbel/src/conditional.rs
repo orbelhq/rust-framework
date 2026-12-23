@@ -1,4 +1,5 @@
 use std::convert::Infallible;
+use std::io;
 
 use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::{FromRequestParts, Request};
@@ -11,10 +12,12 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use crate::domain::DomainError;
 use crate::gzip::gzip_tag;
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
 use crate::reply::{Result, enveloped};
+use crate::storage::Check;
 
 /// The bytes of a digest that an `ETag` keeps: 128 bits.
 const TAG_BYTES: usize = 16;
@@ -43,17 +46,43 @@ impl Precondition {
     ///
     /// A `412` when `If-Match` names another version, or `If-None-Match` this one.
     pub fn check<T: Serialize>(&self, current: &T) -> Result<()> {
+        let refusal = self.refusal(current).map_err(Problem::internal)?;
+
+        refusal.map_or(Ok(()), |reason| Err(Problem::new(StatusCode::PRECONDITION_FAILED, reason)))
+    }
+
+    /// The same check of the stored row, seen as its `GET` shows it, for [`Table::delete`](crate::Table::delete) or
+    /// the rule of a [`Table::change`](crate::Table::change): no other change comes between the check and the write.
+    ///
+    /// ```
+    /// # use orbel::{Check, DomainError, Precondition};
+    /// # #[derive(Clone)] struct User { name: String }
+    /// # #[derive(serde::Serialize)] struct UserResponse { name: String }
+    /// # impl From<User> for UserResponse { fn from(user: User) -> Self { Self { name: user.name } } }
+    /// fn unchanged(precondition: Precondition) -> Check<User> {
+    ///     precondition.on(UserResponse::from)
+    /// }
+    /// ```
+    #[must_use]
+    pub fn on<T: Clone, R: Serialize>(self, view: impl FnOnce(T) -> R + Send + 'static) -> Check<T> {
+        Check::new(move |stored: &T| {
+            let refusal = self.refusal(&view(stored.clone())).map_err(io::Error::from)?;
+
+            refusal.map_or(Ok(()), |reason| Err(DomainError::Outdated(reason)))
+        })
+    }
+
+    /// Why the request does not go on, when the resource is not the one it names.
+    fn refusal<T: Serialize>(&self, current: &T) -> serde_json::Result<Option<&'static str>> {
         let tags = representations(entity_tag(&enveloped(current)?));
 
         if self.if_match.as_deref().is_some_and(|header| named(header, &tags, Comparison::Strong).is_none()) {
-            return Err(failed("If-Match does not name the current version: read the resource again."));
+            return Ok(Some("If-Match does not name the current version: read the resource again."));
         }
 
-        if self.if_none_match.as_deref().is_some_and(|header| named(header, &tags, Comparison::Weak).is_some()) {
-            return Err(failed("If-None-Match names the current version: the resource was not changed."));
-        }
-
-        Ok(())
+        let is_known = |header: &str| named(header, &tags, Comparison::Weak).is_some();
+        let refusal = "If-None-Match names the current version: the resource was not changed.";
+        Ok(self.if_none_match.as_deref().is_some_and(is_known).then_some(refusal))
     }
 }
 
@@ -187,8 +216,4 @@ fn entity_tag(body: &[u8]) -> String {
 
     tag.push('"');
     tag
-}
-
-fn failed(detail: &str) -> Problem {
-    Problem::new(StatusCode::PRECONDITION_FAILED, detail)
 }

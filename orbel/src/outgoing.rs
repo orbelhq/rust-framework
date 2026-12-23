@@ -21,7 +21,7 @@ use tracing::Span;
 
 use crate::gzip::{compression, tagged};
 use crate::problem::Problem;
-use crate::version::has_version;
+use crate::version::{has_version, without_last_slash};
 
 /// A whole API as one service of tower.
 pub(crate) type ApiService = BoxCloneSyncService<Request, Response, std::convert::Infallible>;
@@ -46,6 +46,7 @@ pub(crate) fn finished(routes: axum::Router) -> ApiService {
         .map_response(tagged)
         .layer(compression())
         .map_response(without_false_length)
+        .map_request(without_last_slash)
         .service(routes);
 
     BoxCloneSyncService::new(service.map_response(IntoResponse::into_response))

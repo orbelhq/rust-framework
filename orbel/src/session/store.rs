@@ -38,19 +38,19 @@ const MARK_LIFETIME: Duration = Duration::from_hours(401 * 24);
 /// Only a hash of each token is stored, for `SESSION_LIFETIME` seconds: a copy of what is stored opens no session.
 /// Each request with a session reads the store twice: for the session, and for the end of those of its account.
 ///
-/// The sessions are in the files of `SESSION_PATH`, for one server. For several servers, set
-/// [`Config::session_store`] to a store that they share: [`DatabaseSessions`](crate::DatabaseSessions) for the database
+/// The sessions are in the files of `CACHE_PATH`, for one server. For several servers, give a store that they share to
+/// [`App::session_store`](crate::App::session_store): [`DatabaseSessions`](crate::DatabaseSessions) for the database
 /// of the API, or any [`SessionStore`] of [tower-sessions](https://docs.rs/tower-sessions), such as
 /// `tower-sessions-redis-store` for Redis.
 ///
 /// ```
-/// use orbel::{Config, Sessions};
+/// use orbel::{App, Config};
 ///
 /// # #[tokio::main(flavor = "current_thread")]
 /// # async fn main() -> std::io::Result<()> {
 /// # let folder = tempfile::tempdir()?;
-/// # let config = Config { session_path: folder.path().into(), ..Config::default() };
-/// let sessions = Sessions::new(&config);
+/// # let config = Config { cache_path: folder.path().into(), ..Config::default() };
+/// let sessions = App::new(config).sessions();
 /// let started = sessions.start("1", String::from("Ada")).await?;
 /// let found = sessions.find::<String>(started.token()).await?;
 ///
@@ -73,11 +73,9 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    /// The sessions of the API that has these settings.
-    #[must_use]
-    pub fn new(config: &Config) -> Self {
-        let shared = config.session_store.clone();
-        let store = shared.unwrap_or_else(|| Arc::new(CachedSessions(Cache::new(&config.session_path))));
+    /// The sessions of an API, in its cache unless it has a store for them.
+    pub(crate) fn new(config: &Config, store: Option<Arc<dyn SessionStore>>) -> Self {
+        let store = store.unwrap_or_else(|| Arc::new(CachedSessions(Cache::new(&config.cache_path))));
 
         Self { store, lifetime: config.session_lifetime.min(LONGEST) }
     }
@@ -98,7 +96,7 @@ impl Sessions {
     async fn open<T: Serialize + Send + Sync>(&self, owner: Owner, values: T) -> io::Result<Session<T>> {
         let session = Session { token: token::random()?, owner, values };
         let kept = serde_json::to_value((&session.owner, &session.values))?;
-        let mut record = record(&session.token, SESSION, kept, self.lifetime);
+        let mut record = record(&session.token, (SESSION, kept), self.lifetime);
         self.store.create(&mut record).await.map_err(io::Error::other)?;
 
         Ok(session)
@@ -124,7 +122,7 @@ impl Sessions {
     /// When the store cannot be read or written: the sessions may then go on.
     pub async fn end_all(&self, account: &str) -> io::Result<()> {
         let key = owner::key(account);
-        let mut record = record(&key, MARK, token::random()?.into(), MARK_LIFETIME);
+        let mut record = record(&key, (MARK, token::random()?.into()), MARK_LIFETIME);
         self.store.save(&record).await.map_err(io::Error::other)?;
 
         // Some stores, such as that of Redis, save only a record that exists. When two calls create the first mark at
@@ -184,7 +182,7 @@ impl Sessions {
     /// Marks the token as rotated: the id of the mark, and whether it is the first. The others ask for an id that is
     /// taken, so that the store gives them another one.
     async fn mark_rotated(&self, token: &str) -> Result<(Id, bool)> {
-        let mut mark = record(&format!("rotated:{token}"), ROTATED, Value::Null, self.lifetime);
+        let mut mark = record(&format!("rotated:{token}"), (ROTATED, Value::Null), self.lifetime);
         let asked = mark.id;
         self.store.create(&mut mark).await.map_err(Problem::internal)?;
 
@@ -209,14 +207,17 @@ impl Sessions {
     ///
     /// ```
     /// use orbel::header::{HeaderName, SET_COOKIE};
-    /// use orbel::{NoContent, Result, Router, Sessions, State};
+    /// use orbel::{App, NoContent, Result, Routes, Sessions, State, post};
     ///
     /// async fn sign_in(State(sessions): State<Sessions>) -> Result<([(HeaderName, String); 1], NoContent)> {
     ///     let session = sessions.start("1", String::from("Ada")).await?;
     ///
     ///     Ok(([(SET_COOKIE, sessions.cookie(&session))], NoContent))
     /// }
-    /// # let router: Router = Router::new().post("/", sign_in).with_state(Sessions::new(&orbel::Config::default()));
+    ///
+    /// fn routes(app: &App) -> Routes {
+    ///     Routes::new([post("/sign-in", sign_in).summary("Sign in")]).with_state(app.sessions())
+    /// }
     /// ```
     #[must_use]
     pub fn cookie<T>(&self, session: &Session<T>) -> String {
@@ -230,7 +231,8 @@ impl Sessions {
     }
 }
 
-fn record(key: &str, place: &str, kept: Value, lifetime: Duration) -> Record {
+/// A record that has one value, at its place.
+fn record(key: &str, (place, kept): (&str, Value), lifetime: Duration) -> Record {
     let expiry_date = OffsetDateTime::now_utc() + lifetime;
 
     Record { id: id(key), data: HashMap::from([(place.to_owned(), kept)]), expiry_date }

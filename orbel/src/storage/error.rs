@@ -1,5 +1,4 @@
 use std::error::Error;
-use std::io;
 
 use http::StatusCode;
 use http::header::{HeaderValue, RETRY_AFTER};
@@ -7,6 +6,8 @@ use sqlx::error::{DatabaseError, ErrorKind};
 use sqlx::mysql::MySqlDatabaseError;
 use thiserror::Error as ThisError;
 
+use super::Model;
+use crate::domain::DomainError;
 use crate::problem::Problem;
 
 /// The codes of a refusal that changed nothing and that passes: `SQLite` waited too long for another writer (`5`,
@@ -21,51 +22,23 @@ const ENDING: [&str; 2] = ["57P01", "08S01"];
 const RESTRICTED: [&str; 1] = ["23001"];
 /// The code and the message of `SQLite` for the same: the code alone is that of any trigger.
 const SQLITE_RESTRICTED: (&str, &str) = ("1811", "FOREIGN KEY constraint failed");
-/// The codes of a disk without room, `SQLite` then `PostgreSQL`.
-const FULL: [&str; 2] = ["13", "53100"];
-/// The refusals of `MySQL` for the same, which only their number tells: the disk or the table is full.
-const MYSQL_FULL: [u16; 2] = [1021, 1114];
 
-/// Why a table cannot answer: a missing model is no error, but `None`.
+/// Why the database cannot answer, or refuses a change.
 ///
 /// Its [`Problem`] is a `409` for a duplicate or a broken reference, a `503` when the database is down or too busy,
-/// with `Retry-After` when nothing changed, a `507` when a JSON table or the disk is full, and a `500` otherwise.
+/// with `Retry-After` when nothing changed, and a `500` otherwise.
 #[derive(Debug, ThisError)]
 #[non_exhaustive]
 pub enum StorageError {
-    /// Another row has a value that no two share, such as an email that another request has just taken: a `UNIQUE` or
-    /// an `EXCLUDE` constraint of the database, or [`Model::UNIQUE`](super::Model::UNIQUE) in a JSON file.
+    /// Another row has values that no two share: a `UNIQUE` constraint on several columns, or an `EXCLUDE` one. A table
+    /// answers [`DomainError::Taken`] when the constraint is that of one column of the model. `MySQL` calls a
+    /// constraint without a name after its first column: name those of several columns.
     #[error(transparent)]
     Duplicate(Box<dyn Error + Send + Sync>),
     /// The change breaks a `FOREIGN KEY`: it deletes a row that another one names, or names a row that does not exist.
-    /// A JSON file has no such constraint.
     #[error(transparent)]
     Reference(Box<dyn Error + Send + Sync>),
-    /// The model has no such column to filter or to sort by. A JSON table without a model cannot tell it.
-    #[error("the table `{table}` has no column `{column}`")]
-    UnknownColumn {
-        /// The name of the table.
-        table: &'static str,
-        /// The name of the column.
-        column: &'static str,
-    },
-    /// [`Model::values`](super::Model::values) forgets a field of the model, which a database would lose.
-    #[error("the `values` of the model of `{table}` have no column `{column}` for its field")]
-    MissingColumn {
-        /// The name of the table.
-        table: &'static str,
-        /// The name of the field.
-        column: String,
-    },
-    /// There is no room for the change: the JSON file of the table would be larger than 8 MiB, or the disk of the
-    /// database is full.
-    #[error(transparent)]
-    Full(Box<dyn Error + Send + Sync>),
-    /// The file of the table cannot be read or written, or holds something else than its models.
-    #[error(transparent)]
-    File(#[from] io::Error),
-    /// The database is down or too busy to answer, or the transactions keep the JSON files too long. Nothing changed:
-    /// the same request can succeed in a moment.
+    /// The database is down or too busy to answer. Nothing changed: the same request can succeed in a moment.
     #[error(transparent)]
     Unavailable(Box<dyn Error + Send + Sync>),
     /// The connection broke before the answer: the database may have made the change, or not.
@@ -74,23 +47,44 @@ pub enum StorageError {
     /// The transaction has ended: with its commit, with an error of one of its changes, or because it was dropped.
     #[error("the transaction has ended: nothing more can be read or changed in it")]
     Finished,
-    /// The database has no valid address, or refuses the query, such as a value that a `CHECK` refuses.
+    /// The tables of a transaction cannot start another one, nor give the connections of the database: a query of its
+    /// own takes that of [`Transaction::connection`](crate::Transaction::connection).
+    #[error("the storage is already in a transaction")]
+    InTransaction,
+    /// The database refuses the query, such as an unknown column or a value that a `CHECK` refuses.
     #[error(transparent)]
     Database(sqlx::Error),
 }
 
-impl StorageError {
-    /// The JSON file of the table has no room for the change.
-    pub(super) fn full(table: &str) -> Self {
-        let reason = "is full: move the tables to a database with STORAGE_DRIVER=database";
+/// How the database ends the name that it gives to the constraint of a column, or a migration that writes it.
+const ENDINGS: [&str; 5] = ["", "_key", "_unique", "_index", "_idx"];
 
-        Self::Full(format!("the JSON file of `{table}` {reason}").into())
-    }
+/// The error of a write of the model: [`DomainError::Taken`] when another row has the value of one of its columns.
+pub(super) fn refused<T: Model>(model: &T, error: sqlx::Error) -> DomainError {
+    let refusal = error.as_database_error().filter(|refusal| refusal.is_unique_violation());
+    let name = refusal.and_then(|refusal| constraint(refusal, T::TABLE));
+    let taken =
+        name.and_then(|name| model.values().into_iter().map(|(column, _)| column).find(|column| is_of(name, column)));
 
-    /// Another model has the value of this column, which is one of [`Model::UNIQUE`](super::Model::UNIQUE).
-    pub(super) fn taken(table: &str, column: &str) -> Self {
-        Self::Duplicate(format!("another model of `{table}` has this `{column}`").into())
-    }
+    taken.map_or_else(|| error.into(), DomainError::Taken)
+}
+
+/// The name of the constraint, without the table that it starts with. `PostgreSQL` gives it apart, the others at the
+/// end of their message, `SQLite` as the columns: `UNIQUE constraint failed: users.email`, `Duplicate entry 'ada' for
+/// key 'users.email'`.
+fn constraint<'refusal>(refusal: &'refusal dyn DatabaseError, table: &str) -> Option<&'refusal str> {
+    let message = refusal.message();
+    let at_the_end = || message.rsplit_once("for key ").or_else(|| message.split_once("failed: "));
+    let name = refusal.constraint().or_else(|| Some(at_the_end()?.1))?.trim_matches('\'');
+
+    // A migration for MySQL can name its constraint `users_email_unique`, which the server writes after `users.`.
+    let name = name.strip_prefix(table).map_or(name, |rest| rest.trim_start_matches('.'));
+    Some(name.strip_prefix(table).unwrap_or(name).trim_start_matches('_'))
+}
+
+/// Tells whether the constraint is that of this column alone.
+fn is_of(constraint: &str, column: &str) -> bool {
+    constraint.strip_prefix(column).is_some_and(|ending| ENDINGS.contains(&ending))
 }
 
 impl From<sqlx::Error> for StorageError {
@@ -108,10 +102,9 @@ type Applies = fn(&dyn DatabaseError) -> bool;
 type Kind = fn(sqlx::Error) -> StorageError;
 
 /// What a refusal of the database is, the first that applies: a mistake of the API when none does.
-const REFUSALS: [(Applies, Kind); 5] = [
+const REFUSALS: [(Applies, Kind); 4] = [
     (is_duplicate, |error| StorageError::Duplicate(error.into())),
     (is_reference, |error| StorageError::Reference(error.into())),
-    (is_full, |error| StorageError::Full(error.into())),
     (is_busy, |error| StorageError::Unavailable(error.into())),
     (is_ending, StorageError::Interrupted),
 ];
@@ -132,10 +125,6 @@ fn is_restricted(refusal: &dyn DatabaseError) -> bool {
     let (code, message) = SQLITE_RESTRICTED;
 
     has_code(refusal, &[code]) && refusal.message() == message
-}
-
-fn is_full(refusal: &dyn DatabaseError) -> bool {
-    has_code(refusal, &FULL) || has_number(refusal, &MYSQL_FULL)
 }
 
 fn is_busy(refusal: &dyn DatabaseError) -> bool {
@@ -186,7 +175,7 @@ fn failed(error: StorageError) -> Problem {
     match error {
         StorageError::Interrupted(_) => Problem::new(StatusCode::SERVICE_UNAVAILABLE, broken).with_cause(error),
         StorageError::Duplicate(_) | StorageError::Reference(_) => conflicting(error),
-        _ => stuck(error),
+        _ => Problem::internal(error),
     }
 }
 
@@ -197,13 +186,4 @@ fn conflicting(error: StorageError) -> Problem {
     };
 
     Problem::new(StatusCode::CONFLICT, detail).with_cause(error)
-}
-
-/// The answer to an error that lasts until someone repairs it.
-fn stuck(error: StorageError) -> Problem {
-    match error {
-        StorageError::Full(_) => Problem::full(error),
-        StorageError::File(error) => error.into(),
-        _ => Problem::internal(error),
-    }
 }

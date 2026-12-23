@@ -51,14 +51,14 @@ fn accepted(schema: &Value) -> Result<[Value; 2], String> {
     Ok([first.clone(), second.unwrap_or(first)])
 }
 
-pub(crate) fn validator(schema: &Value) -> Result<Validator, String> {
+fn validator(schema: &Value) -> Result<Validator, String> {
     let options = jsonschema::options().should_validate_formats(true);
 
     options.build(schema).map_err(|error| error.to_string())
 }
 
 /// The value as the type of the field gives it back: `2.0` for the `2` of a number, none for the `2.0` of an integer.
-pub(crate) fn read(schema: &Value, value: Value) -> Option<Value> {
+fn read(schema: &Value, value: Value) -> Option<Value> {
     let (kind, _) = kind(schema).ok()?;
 
     if kind == "array" { elements(schema.get("items")?, value) } else { alone(kind, value) }

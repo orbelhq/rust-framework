@@ -32,11 +32,11 @@ const MAX_TEXT_BYTES: usize = 1 << 20;
 /// has one file, the last one sent.
 ///
 /// A body that is not a form answers `415`, an unreadable one `400`, one that takes more than 30 seconds `408`, and a
-/// wrong field `422` with every error. A form over 10 MB, 1000 fields, 20 files or 1 MB of texts answers `413`. The
-/// layer [`DefaultBodyLimit`](axum::extract::DefaultBodyLimit) of Axum gives a route another limit than 10 MB.
+/// wrong field `422` with every error. A form over 10 MB, 1000 fields, 20 files or 1 MB of texts answers `413`.
+/// [`Route::max_body`](crate::Route::max_body) gives a route another limit than 10 MB.
 ///
 /// ```
-/// use orbel::{Created, Form, Image, Result, State, Target, Uploads};
+/// use orbel::{Created, Form, Image, Result, State, Uploads};
 /// use schemars::JsonSchema;
 /// use serde::Deserialize;
 ///
@@ -45,14 +45,10 @@ const MAX_TEXT_BYTES: usize = 1 << 20;
 ///     avatar: Image,
 /// }
 ///
-/// async fn create(
-///     State(uploads): State<Uploads>,
-///     target: Target,
-///     Form(input): Form<CreateAvatar>,
-/// ) -> Result<Created<String>> {
+/// async fn create(State(uploads): State<Uploads>, Form(input): Form<CreateAvatar>) -> Result<Created<String>> {
 ///     let path = uploads.store(input.avatar.0, "avatars").await?;
 ///
-///     Ok(Created::new(target.member(1), path))
+///     Ok(Created::at(format!("/files/{path}"), path))
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

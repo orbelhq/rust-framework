@@ -2,9 +2,10 @@
 
 use std::env::{args_os, current_exe};
 use std::error::Error;
+use std::path::Path;
 use std::process::ExitCode;
 
-use orbel::{Api, App, Config, NoContent, Router};
+use orbel::{App, Config, NoContent, Routes, get};
 use orbel_console::Console;
 use rmcp::model::{CallToolRequestParams, ContentBlock};
 use rmcp::transport::TokioChildProcess;
@@ -15,23 +16,25 @@ use tokio::process::Command;
 type Test = Result<(), Box<dyn Error>>;
 
 /// The commands that are tools too.
-const COMMANDS: [&str; 2] = ["routes", "openapi"];
+const COMMANDS: [&str; 3] = ["check", "routes", "openapi"];
 
 async fn nothing() -> NoContent {
     NoContent
 }
 
-async fn api(config: Config) -> Result<Api, Box<dyn Error>> {
-    Ok(App::new(config).version(1, Router::new().get("/users", nothing)).build()?)
+fn api(config: Config) -> App {
+    App::new(config).version(1, |_| Routes::new([get("/users", nothing)]))
 }
 
 /// Starts the server, and asks it everything that it answers.
 async fn agent() -> Test {
+    // Out of a repository: the tool `check` has nothing to run.
+    let folder = tempfile::tempdir()?;
     let mut command = Command::new(current_exe()?);
-    command.arg("mcp");
+    command.arg("mcp").current_dir(folder.path());
     let server = ().serve(TokioChildProcess::new(command)?).await?;
     lists(server.peer()).await?;
-    answers(server.peer()).await?;
+    answers(server.peer(), folder.path()).await?;
 
     Ok(server.cancel().await.map(drop)?)
 }
@@ -46,9 +49,9 @@ async fn lists(server: &Peer<RoleClient>) -> Test {
 }
 
 /// A tool answers what its command prints.
-async fn answers(server: &Peer<RoleClient>) -> Test {
+async fn answers(server: &Peer<RoleClient>, folder: &Path) -> Test {
     for name in COMMANDS {
-        let printed = Console::new(api).call(Config::default(), &["orbel", name, "--json"]).await;
+        let printed = Console::new(api).call(folder, Config::default(), &[name, "--json"]).await;
         let answer = server.call_tool(CallToolRequestParams::new(name)).await?;
         let text = answer.content.first().and_then(ContentBlock::as_text).ok_or("no text")?;
 
@@ -61,7 +64,7 @@ async fn answers(server: &Peer<RoleClient>) -> Test {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<ExitCode, Box<dyn Error>> {
     if args_os().any(|argument| argument == "mcp") {
-        return Ok(Console::new(api).run(args_os()).await);
+        return Ok(Console::new(api).run().await);
     }
 
     agent().await?;

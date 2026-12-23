@@ -18,7 +18,7 @@ pub(crate) fn install(folder: &Path) -> Result<Output, Failure> {
     let files = copies.concat();
     let text = format!("Installed {} skill files in {}.", files.len(), TARGETS.join(" and "));
 
-    Ok(Output { json: json!({ "files": files }), text })
+    Ok(Output::new(json!({ "files": files }), text))
 }
 
 /// The files of the skills, by their path in the source.

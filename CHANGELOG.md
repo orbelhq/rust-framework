@@ -6,16 +6,63 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+An application is written another way, simpler, and the same one in every language of Orbel. [UPGRADE.md](UPGRADE.md)
+gives the replacement of each name, setting and command.
+
 ### Added
 
+- A route is a value: `get("/users/{id}", handlers::show)`, and a domain gives the list of its own, `Routes`. A group
+  writes a guard once: `Routes::group("/admin", routes)`.
+- `Table::change` applies a rule of the model to the row that it holds, and `Precondition::on` gives the `If-Match` of
+  the request to that write: of two requests at once, the second gets what the first stored.
+- `DomainError`: a business rule refuses without naming HTTP. The client reads the message in a `409`, a `404` or a
+  `422` problem document, from a route and from an MCP tool.
+- `DateTime`, one type for the JSON, the OpenAPI document and the three databases.
+- `App::migrations`, `App::seeds` with `Seeder` and `Fake`, `App::cache`, `App::uploads` and `App::sessions`.
+- `Table::find_many` reads the rows of a list of ids at once, and `Transaction::connection` runs a query of the project
+  in the transaction.
+- `Route::max_body` gives a route another limit for its body.
+- `HOST` takes a name too, such as `localhost`.
+- `cargo orbel serve`, `check`, `up`, `down`, `logs` and `about`. `make resource` takes the types `date`, `datetime`,
+  `email`, `url` and `uuid`, and writes the migration of the table and the tests of the domain.
+- `GET /ready` answers `503` while the database does not answer.
+- `DATABASE_MAX_CONNECTIONS` in `.env`.
+- The check holds each file of a domain to its role: storage in the service, HTTP in the handlers, and another domain
+  through its service.
 - `UPGRADE.md` says what a project changes for each version, and `ARCHITECTURE.md` what each module of the core holds.
+
+### Changed
+
+- **Breaking:** `App::version` takes a function, `fn routes(app: &App) -> Routes`, and `App::run` builds and serves the
+  API.
+- **Breaking:** a domain is a flat folder with a file per role. The façade and the four layers are gone.
+- **Breaking:** SQLite is the default storage, in `storage/database.sqlite`, and the migrations are applied by `orbel
+  migrate`, no longer at start.
+- **Breaking:** a taken value answers `422` with its field, no longer `409`.
+- **Breaking:** the first middleware declared is the outermost, on a route as on the application.
+- **Breaking:** `App::deprecate` takes the days as texts, `"2026-12-20"`.
+- **Breaking:** a handler takes three extractors at most, and `Created::new` finds the `Location` by itself.
+- The limits of the code are 5 paths, 12 statements, 20 lines, 2 levels of nesting and 3 parameters: they were 3, 8,
+  20, 1 and 2 or 4.
+- **Breaking:** `orbel routes --json` gives the `input` of a route in one JSON Schema, whether it is a `tool`, and an
+  empty `summary` when it has none. `orbel migrate` names a migration by its file, `0001_create_users.sql`.
+- **Breaking:** a full disk answers `500`, no longer `507`: only its log helps to repair it.
+- `cargo xtask check` runs every step, also after a failure.
+
+### Removed
+
+- **Breaking:** the storage in JSON files, `Router`, `Target`, `Database`, `JsonFolder`, `StorageDriver`,
+  `Table::try_update`, `Table::try_delete`, `Model::UNIQUE`, `Config::session_store`, `App::ready`,
+  `Selection::filter_range`, `Selection::take`, `Selection::count`, `StorageError::Full`, `STORAGE_DRIVER`,
+  `STORAGE_PATH`, `SESSION_PATH` (the sessions are in `CACHE_PATH`), the command `cache prune` and the option
+  `--folder`.
 
 ### Fixed
 
 - A cached value whose type changed, by a deployment for example, is computed again: `Cache::get` and `Cache::remember`
   answered an error until it expired.
-- A session whose values changed of type answers `401`, and the client signs in again: it answered `500` until the end of
-  the session.
+- A session whose values changed of type answers `401`, and the client signs in again: it answered `500` until the end
+  of the session.
 - `Accept-Version` no longer hides a path without a version, such as `/openapi.json`, `/docs` or `/mcp`.
 
 ## [0.1.0-alpha.5] - 2026-12-22

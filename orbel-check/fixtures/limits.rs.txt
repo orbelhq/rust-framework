@@ -1,9 +1,12 @@
 fn complex(left: bool, right: bool) -> u8 {
-    if left && right {
+    if left && right || left {
         return 1;
     }
     while left {
         break;
+    }
+    if right {
+        return 2;
     }
     0
 }
@@ -11,6 +14,8 @@ fn complex(left: bool, right: bool) -> u8 {
 fn guarded(code: Option<u16>) -> u8 {
     match code {
         Some(value) if value > 400 => 2,
+        Some(value) if value > 300 => 3,
+        Some(200) => 4,
         Some(_) => 1,
         None => 0,
     }
@@ -20,7 +25,9 @@ fn looping(limit: u32) -> u32 {
     let Some(start) = limit.checked_sub(1) else { return 0 };
     for step in 0..start {
         loop {
-            break;
+            while step > 1 {
+                if step > 2 { break }
+            }
         }
     }
     start
@@ -35,7 +42,11 @@ fn crowded() -> u32 {
     let sixth = 6;
     let seventh = 7;
     let eighth = 8;
-    first + second + third + fourth + fifth + sixth + seventh + eighth
+    let ninth = 9;
+    let tenth = 10;
+    let eleventh = 11;
+    let twelfth = 12;
+    first + second + third + fourth + fifth + sixth + seventh + eighth + ninth + tenth + eleventh + twelfth
 }
 
 fn long() -> u32 {
@@ -63,7 +74,7 @@ fn long() -> u32 {
 }
 
 fn blocks() -> u32 {
-    let inner = { { 1 } };
+    let inner = { { { 1 } } };
     let later = async { unsafe { 2 } };
     let fixed = const { 3 };
     let tried = try { 4 };
@@ -76,25 +87,25 @@ fn blocks() -> u32 {
 
 trait Shape {
     fn measured(&self, width: u32) -> u32 {
-        if width > 1 { if width > 2 { return 2 } }
+        if width > 1 { if width > 2 { if width > 3 { return 2 } } }
         width
     }
 }
 
-const CLASSIFY: fn(bool) -> u8 = |left| { if left { if left { 1 } else { 2 } } else { 3 } };
+const CLASSIFY: fn(bool) -> u8 = |left| { if left { if left { if left { 1 } else { 2 } } else { 3 } } else { 4 } };
 
 fn asserted(left: bool) {
     assert!(left && left && left && left, "{left}");
-    select! { _ = left => { if left { return } } }
+    select! { _ = left => { if left { if left { return } } } }
     let answer = json!({ "a": {}, "b": [{ "c": 1 }, {}] });
 }
 
 const RULES: [fn(u8) -> bool; 3] = [|size| size > 3 && size < 9, |size| size == 1 || size == 2, |size| size > 8];
 
 static MIXED: (fn() -> u8, [fn(bool) -> u8; 1]) =
-    (|| 1, once![|left| if left { if left { 1 } else { 2 } } else { 3 }]);
+    (|| 1, once![|left| if left { if left { if left { 1 } else { 2 } } else { 3 } } else { 4 }]);
 
 trait Classed {
-    const CLASS: fn(bool) -> u8 = |left| if left { if left { 1 } else { 2 } } else { 3 };
+    const CLASS: fn(bool) -> u8 = |left| if left { if left { if left { 1 } else { 2 } } else { 3 } } else { 4 };
     const LEVEL: u8;
 }

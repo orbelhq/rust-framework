@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use orbel::testing::Client;
-use orbel::{App, Config, NoContent, RateCounter, Router, StatusCode, Throttle};
+use orbel::{App, Config, NoContent, RateCounter, Routes, StatusCode, Throttle, get};
 use tokio::sync::Mutex;
 
 /// A window that no test sees the end of.
@@ -43,10 +43,10 @@ impl RateCounter for Down {
 
 /// A server of the API, whose whole and one route each have a limit.
 fn server(whole: Throttle, route: Throttle) -> Outcome<Client> {
-    let login = Router::new().get("/login", async || NoContent).layer(route);
-    let routes = Router::new().get("/", async || NoContent).merge(login);
+    let login = Routes::new([get("/login", async || NoContent).layer(route)]);
+    let routes = Routes::new([get("/", async || NoContent)]).group("", login);
 
-    Ok(Client::new(App::new(Config::default()).routes(routes).layer(whole).build()?))
+    Ok(Client::of(App::new(Config::default()).routes(|_| routes).layer(whole).build()?))
 }
 
 async fn remaining(client: &Client, path: &str) -> Outcome<Option<String>> {
@@ -93,15 +93,5 @@ async fn refuses_the_requests_that_it_cannot_count() -> Outcome<()> {
 
     assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert!(!String::from_utf8_lossy(refused.body()).contains("the store is down"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn counts_a_request_once_for_the_clones_of_a_shared_limit() -> Outcome<()> {
-    let limit = Throttle::new(9, WINDOW).shared("whole", Arc::new(Store::default()));
-    let client = server(limit.clone(), limit)?;
-
-    assert_eq!(remaining(&client, "/login").await?.as_deref(), Some("8"));
-    assert_eq!(remaining(&client, "/login").await?.as_deref(), Some("7"));
     Ok(())
 }

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{self, Command};
 use std::time::Duration;
 
-use orbel::{App, Config, Json, NoContent, Resource, Result, Router, Sessions, State};
+use orbel::{App, Config, Json, NoContent, Resource, Result, Routes, State, get, post};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -33,8 +33,12 @@ async fn read(Json(Nothing {}): Json<Nothing>) -> Result<NoContent> {
     Ok(NoContent)
 }
 
+fn in_memory() -> std::result::Result<Config, Box<dyn Error>> {
+    Ok(Config { database_url: "sqlite::memory:".parse()?, ..Config::default() })
+}
+
 fn app(config: Config, pause: Duration) -> App {
-    App::new(config).routes(Router::new().get("/slow", slow).post("/read", read).with_state(pause))
+    App::new(config).routes(|_| Routes::new([get("/slow", slow), post("/read", read)]).with_state(pause))
 }
 
 /// A server, the sender that stops it, and its address.
@@ -148,8 +152,8 @@ async fn refuses_a_body_cut_short() -> Test {
 /// The settings of an API that has an expired session in the folder.
 async fn with_expired_session(folder: &Path) -> std::result::Result<Config, Box<dyn Error>> {
     let (address, session_lifetime) = ("127.0.0.1:0".parse()?, Duration::ZERO);
-    let config = Config { address, session_path: folder.into(), session_lifetime, ..Config::default() };
-    Sessions::new(&config).start("1", "expired").await?;
+    let config = Config { address, cache_path: folder.into(), session_lifetime, ..in_memory()? };
+    App::new(config.clone()).sessions().start("1", "expired").await?;
 
     Ok(config)
 }
@@ -158,12 +162,12 @@ async fn with_expired_session(folder: &Path) -> std::result::Result<Config, Box<
 async fn run_until(signal: &str) -> Test {
     let folder = tempfile::tempdir()?;
     let config = with_expired_session(folder.path()).await?;
-    let served = tokio::spawn(app(config, Duration::ZERO).build()?.run());
+    let served = tokio::spawn(app(config, Duration::ZERO).run());
     sleep(Duration::from_millis(200)).await;
     let sent = Command::new("kill").args([signal, &process::id().to_string()]).status()?;
 
     assert_eq!((sent.success(), folder.path().read_dir()?.count()), (true, 0));
-    Ok(served.await??)
+    served.await?.map_err(|error| -> Box<dyn Error> { error })
 }
 
 #[tokio::test]
@@ -184,9 +188,9 @@ async fn ends_its_tasks_when_it_is_given_up() -> Test {
 #[tokio::test]
 async fn fails_on_an_address_already_in_use() -> Test {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let config = Config { address: listener.local_addr()?, ..Config::default() };
-    let error = app(config, Duration::ZERO).build()?.run().await.err();
+    let config = Config { address: listener.local_addr()?, ..in_memory()? };
+    let error = app(config, Duration::ZERO).run().await.err();
 
-    assert_eq!(error.map(|error| error.kind()), Some(io::ErrorKind::AddrInUse));
+    assert_eq!(error.and_then(|error| Some(error.downcast_ref::<io::Error>()?.kind())), Some(io::ErrorKind::AddrInUse));
     Ok(())
 }

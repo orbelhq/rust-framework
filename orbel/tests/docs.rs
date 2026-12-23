@@ -8,7 +8,7 @@ use orbel::{App, Config, RouteError, StatusCode};
 type Test = Result<(), Box<dyn Error>>;
 
 fn client(debug: bool) -> Result<Client, RouteError> {
-    Ok(Client::new(App::new(Config { debug, ..Config::default() }).build()?))
+    Ok(Client::of(App::new(Config { debug, ..Config::default() }).build()?))
 }
 
 #[tokio::test]

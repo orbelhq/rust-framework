@@ -1,4 +1,4 @@
-use std::io;
+use std::io::{self, IsTerminal, stdout};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -9,10 +9,10 @@ use tokio::net::TcpListener;
 use tokio::signal;
 use tokio::task::JoinSet;
 use tower::ServiceExt as _;
+use tracing::Level;
 
 use crate::api::Api;
 use crate::cache::Cache;
-use crate::config::Config;
 
 /// How long a client may take to send the headers of a request, or to send the next request of its connection.
 const HEADERS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -21,12 +21,12 @@ const HEADERS_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEADERS_BYTES: usize = 64 * 1024;
 /// How long the requests in flight have to finish once the server stops.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often the expired entries of the cache and the expired sessions are removed.
+/// How often the expired entries of the cache, the sessions among them, are removed.
 const PRUNE_INTERVAL: Duration = Duration::from_mins(15);
 
 impl Api {
     /// Serves the API on the address of its configuration until an interrupt or, on Unix, a `SIGTERM`. Meanwhile, it
-    /// removes the expired files of `CACHE_PATH` and `SESSION_PATH` every 15 minutes.
+    /// removes the expired files of `CACHE_PATH` every 15 minutes.
     ///
     /// # Errors
     ///
@@ -34,8 +34,7 @@ impl Api {
     pub async fn run(self) -> io::Result<()> {
         let listener = TcpListener::bind(self.config().address).await?;
         let stop = stop_signal()?;
-        let folders = expiring(self.config()).into_iter();
-        let pruning: JoinSet<_> = folders.map(|folder| folder.prune_every(PRUNE_INTERVAL)).collect();
+        let pruning = JoinSet::from_iter([Cache::new(&self.config().cache_path).prune_every(PRUNE_INTERVAL)]);
         let served = self.serve(listener, stop).await;
         drop(pruning);
 
@@ -59,17 +58,6 @@ impl Api {
 
         served
     }
-}
-
-/// What expires in files: the cache, and the sessions unless a store keeps them.
-fn expiring(config: &Config) -> Vec<Cache> {
-    let mut folders = vec![Cache::new(&config.cache_path)];
-
-    if config.session_store.is_none() {
-        folders.push(Cache::new(&config.session_path));
-    }
-
-    folders
 }
 
 async fn stop_after(stop: impl Future<Output = ()> + Send, handle: Handle<SocketAddr>) {
@@ -110,6 +98,14 @@ fn stop_signal() -> io::Result<impl Future<Output = ()> + Send> {
     let mut interrupt = signal::windows::ctrl_c()?;
 
     Ok(async move { drop(interrupt.recv().await) })
+}
+
+/// Writes the log for a person on a terminal, and without colours to a file or a collector.
+pub(crate) fn log(level: Level) {
+    let subscriber = tracing_subscriber::fmt().with_max_level(level).with_ansi(stdout().is_terminal());
+
+    // The project may have set its own.
+    subscriber.try_init().unwrap_or_default();
 }
 
 #[cfg(test)]

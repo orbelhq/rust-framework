@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use orbel::testing::Client;
-use orbel::{App, Config, NoContent, Problem, Resource, Result, Router, State};
+use orbel::{App, Config, NoContent, Problem, Resource, Result, Routes, State, get};
 use tracing_subscriber::fmt::MakeWriter;
 
 type Test = std::result::Result<(), Box<dyn Error>>;
@@ -70,8 +70,8 @@ async fn log_of(path: &str) -> std::result::Result<String, Box<dyn Error>> {
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(tracing::Level::DEBUG);
     let _guard = tracing::subscriber::set_default(subscriber.with_writer(log.clone()).finish());
-    let router = Router::new().get("/user", show).get("/fail", fail).with_state("Ada");
-    let client = Client::new(App::new(Config::default()).routes(router).build()?);
+    let router = Routes::new([get("/user", show), get("/fail", fail)]).with_state("Ada");
+    let client = Client::of(App::new(Config::default()).routes(|_| router).build()?);
     client.with_header("x-request-id".parse()?, "req-1".parse()?).get(path).await?;
 
     Ok(log.text())

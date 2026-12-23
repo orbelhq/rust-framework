@@ -1,3 +1,4 @@
 # Pinned by orbel-check: the strict rules refuse any other content, such as a rustflags that quiets a lint.
 [alias]
 xtask = "run --quiet --locked --package xtask --"
+orbel = "run --quiet --bin orbel --"

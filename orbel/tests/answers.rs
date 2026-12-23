@@ -6,8 +6,8 @@ use std::panic::resume_unwind;
 use orbel::axum::response::{IntoResponse, Response};
 use orbel::testing::{Answer, Client};
 use orbel::{
-    App, Config, Created, NoContent, Page, Paging, Path, Precondition, Problem, Resource, Result, Router, StatusCode,
-    Target, header,
+    App, Config, Created, NoContent, Page, Paging, Path, Precondition, Problem, Resource, Result, Routes, StatusCode,
+    get, header, patch, post,
 };
 use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
@@ -29,12 +29,21 @@ async fn show() -> Result<Resource<&'static str>> {
     Ok(Resource("Ada"))
 }
 
-async fn create(target: Target) -> Result<Created<&'static str>> {
-    Ok(Created::new(target.member("ada l/1"), "Ada"))
+async fn create() -> Created<Value> {
+    Created::new(json!({ "id": "ada l/1" }))
 }
 
-async fn misplaced() -> Result<Created<&'static str>> {
-    Ok(Created::new(String::from("\n"), "Ada"))
+/// Creates a resource, or fails to, by the place that the path names.
+async fn place(Path(place): Path<String>) -> Result<Created<Value>> {
+    match place.as_str() {
+        "elsewhere" => Ok(Created::at("/names/ada", json!("Ada"))),
+        "malformed" => Ok(Created::at("\n", json!("Ada"))),
+        _ => Ok(Created::new(json!("Ada"))),
+    }
+}
+
+async fn unwritable_created() -> Created<Unwritable> {
+    Created::new(Unwritable)
 }
 
 async fn change(precondition: Precondition) -> Result<NoContent> {
@@ -77,14 +86,18 @@ async fn panicking(Path(kind): Path<String>) -> Result<NoContent> {
 }
 
 fn client(debug: bool) -> std::result::Result<Client, orbel::RouteError> {
-    let users = Router::new().get("/user", show).post("/user", create).patch("/user", change).get("/users", list);
-    let errors = Router::new().get("/unwritable", unwritable).get("/conflict", conflict).get("/refused", refused);
-    let rest =
-        Router::new().get("/session", signed_in).get("/misplaced", misplaced).get("/odd", odd).get("/created", create);
+    let users = Routes::new([get("/user", show), post("/user", create), patch("/user", change), get("/users", list)]);
+    let errors = Routes::new([get("/unwritable", unwritable), get("/conflict", conflict), get("/refused", refused)]);
+    let rest = Routes::new([
+        get("/session", signed_in),
+        post("/places/{place}", place),
+        get("/odd", odd),
+        post("/unwritable", unwritable_created),
+    ]);
     let config = Config { debug, ..Config::default() };
-    let router = users.merge(errors).merge(rest).merge(Router::new().get("/panics/{kind}", panicking));
+    let routes = users.group("", errors).group("", rest).group("", Routes::new([get("/panics/{kind}", panicking)]));
 
-    App::new(config).version(1, router).build().map(Client::new)
+    App::new(config).version(1, |_| routes).build().map(Client::of)
 }
 
 fn with(client: Client, name: &'static str, value: &str) -> std::result::Result<Client, Box<dyn Error>> {
@@ -114,7 +127,20 @@ async fn locates_a_created_resource() -> Test {
     assert_eq!(created.status(), StatusCode::CREATED);
     assert_eq!(created.header("location"), Some("/v1/user/ada%20l%2F1"));
     assert_eq!(versioned.header("location"), Some("/v1/user/ada%20l%2F1"));
-    assert_eq!(client.get("/v1/misplaced").await?.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(client.post("/v1/places/elsewhere", &json!({})).await?.header("location"), Some("/names/ada"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn needs_the_address_of_a_created_resource() -> Test {
+    let client = client(false)?;
+
+    for path in ["/v1/places/malformed", "/v1/places/unknown", "/v1/unwritable"] {
+        let answer = client.post(path, &json!({})).await?;
+
+        assert_eq!((answer.status(), answer.header("location")), (StatusCode::INTERNAL_SERVER_ERROR, None), "{path}");
+    }
+
     Ok(())
 }
 
@@ -182,7 +208,6 @@ struct NoFields {}
 #[tokio::test]
 async fn tags_only_the_200_of_a_read() -> Test {
     assert_eq!(client(false)?.get("/v1/session").await?.header("etag").map(str::len), Some(34));
-    assert_eq!(client(false)?.get("/v1/created").await?.header("etag"), None);
     assert_eq!(client(false)?.post("/v1/user", &json!({})).await?.header("etag"), None);
     Ok(())
 }

@@ -3,7 +3,7 @@
 use std::error::Error;
 
 use orbel::testing::Client;
-use orbel::{App, Config, Page, Paging, Result, RouteError, Router, StatusCode};
+use orbel::{App, Config, Page, Paging, Result, RouteError, Routes, StatusCode, get};
 use serde_json::{Value, json};
 
 type Test = std::result::Result<(), Box<dyn Error>>;
@@ -13,7 +13,7 @@ async fn paged(paging: Paging) -> Result<Page<i64>> {
 }
 
 fn client() -> std::result::Result<Client, RouteError> {
-    App::new(Config::default()).routes(Router::new().get("/pages", paged)).build().map(Client::new)
+    App::new(Config::default()).routes(|_| Routes::new([get("/pages", paged)])).build().map(Client::of)
 }
 
 #[tokio::test]

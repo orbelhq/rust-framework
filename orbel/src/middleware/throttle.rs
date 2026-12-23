@@ -27,9 +27,8 @@ const REMAINING: HeaderName = HeaderName::from_static("ratelimit-remaining");
 /// Every answer carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`. The requests are counted in
 /// the memory of the process, so each instance of the API has its own count, unless they share one: see
 /// [`Throttle::shared`]. Behind a load balancer, set `TRUSTED_PROXIES`, or every client shares the address of the
-/// balancer. An IPv6 client is counted by its /64. That memory has an end: past
-/// 100,000 clients in a window, the new ones are counted by network. A flood from many networks is stopped in front of
-/// the API, not here.
+/// balancer. An IPv6 client is counted by its /64. That memory has an end: past 100,000 clients in a window, the new
+/// ones are counted by network. A flood from many networks is stopped in front of the API, not here.
 ///
 /// ```
 /// use std::time::Duration;
@@ -37,9 +36,9 @@ const REMAINING: HeaderName = HeaderName::from_static("ratelimit-remaining");
 /// let throttle = orbel::Throttle::new(60, Duration::from_mins(1));
 /// ```
 ///
-/// Its clones share the same count, which a request adds to once, however many of them it goes through. A request that
-/// goes through several limits shows the one that has the fewest requests left. A window starts at a fixed time, not at
-/// the first request of the client, so that the requests of two windows may follow each other.
+/// Its clones share the same count, for one limit on two routes. A request that goes through several limits shows the
+/// one that has the fewest requests left. A window starts at a fixed time, not at the first request of the client, so
+/// that the requests of two windows may follow each other.
 #[derive(Debug, Clone)]
 pub struct Throttle {
     requests: u32,
@@ -57,18 +56,13 @@ impl Throttle {
 
     /// Counts in a counter that several servers share, under a name that no other limit has there, such as `login`.
     ///
-    /// To put the same limit in two places of an API, clone it: a second one of the same name counts a request again.
     /// When the counter fails, the request gets a `500`: a limit that stops an attack is never lifted in silence.
     #[must_use]
     pub fn shared(self, name: &str, counter: Arc<dyn RateCounter>) -> Self {
         Self { limit: Arc::new(Limit { name: name.to_owned(), counter }), ..self }
     }
 
-    async fn count(self, ClientIp(client): ClientIp, mut request: Request, next: Next) -> Result<Response> {
-        if !request.extensions_mut().get_or_insert_default::<Counted>().add(&self.limit) {
-            return Ok(next.run(request).await);
-        }
-
+    async fn count(self, ClientIp(client): ClientIp, request: Request, next: Next) -> Result<Response> {
         let usage = self.hit(client).await?;
 
         if usage.count > usage.limit {
@@ -107,23 +101,6 @@ struct Limit {
 impl Default for Limit {
     fn default() -> Self {
         Self { name: String::new(), counter: Arc::new(Memory::default()) }
-    }
-}
-
-/// The limits that counted a request. The request of a tool carries those of its message, which counts for both.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Counted(Vec<Arc<Limit>>);
-
-impl Counted {
-    /// Tells whether the limit has not counted the request yet, and remembers it.
-    fn add(&mut self, limit: &Arc<Limit>) -> bool {
-        let first = !self.0.iter().any(|known| Arc::ptr_eq(known, limit));
-
-        if first {
-            self.0.push(Arc::clone(limit));
-        }
-
-        first
     }
 }
 

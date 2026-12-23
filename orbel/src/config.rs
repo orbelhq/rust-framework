@@ -3,17 +3,16 @@ mod variables;
 use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use ipnet::IpNet;
-use tower_sessions_core::SessionStore;
 use tracing::Level;
 
+use crate::database::DatabaseUrl;
 use crate::middleware::Host;
 
 pub use variables::Variables;
@@ -31,14 +30,12 @@ const DEBUG_ENVIRONMENTS: [&str; 3] = ["local", "development", "testing"];
 /// | `APP_HOSTS` | none | The hosts that the API answers, besides localhost: `api.example.com,10.0.0.2` |
 /// | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where the API listens |
 /// | `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn` or `error` |
-/// | `STORAGE_PATH` | `storage/data` | The folder of the tables of [`Storage::json`](crate::Storage::json) |
-/// | `STORAGE_DRIVER` | `json` | Where the tables are: `json`, or `database` for those of `DATABASE_URL` |
-/// | `CACHE_PATH` | `storage/cache` | The folder of the [`Cache`](crate::Cache) |
-/// | `SESSION_PATH` | `storage/sessions` | The folder of the [`Sessions`](crate::Sessions) |
-/// | `UPLOAD_PATH` | `storage/uploads` | The folder of the [`Uploads`](crate::Uploads) |
+/// | `CACHE_PATH` | `storage/cache` | The folder of the cache and of the sessions |
+/// | `UPLOAD_PATH` | `storage/uploads` | The folder of the uploads |
 /// | `SESSION_LIFETIME` | `7200` | How long a session lasts, in seconds, 400 days at most |
 /// | `SESSION_COOKIE` | `false` | Reads the session of a browser from its cookie too |
-/// | `DATABASE_URL` | none | The database: `sqlite:storage/api.sqlite`, `postgres://...` or `mysql://...` |
+/// | `DATABASE_URL` | `sqlite:storage/database.sqlite` | `sqlite:...`, `postgres://...` or `mysql://...` |
+/// | `DATABASE_MAX_CONNECTIONS` | `25` | The most connections open at once to the database |
 /// | `TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` names the client: `10.0.0.0/8,192.168.1.10` |
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -56,51 +53,23 @@ pub struct Config {
     pub address: SocketAddr,
     /// The lowest level written to the log.
     pub log_level: Level,
-    /// The folder of the tables, a JSON file each.
-    pub storage_path: PathBuf,
-    /// Where [`Storage::open`](crate::Storage::open) keeps the tables.
-    pub storage_driver: StorageDriver,
-    /// The folder of the cache.
+    /// The address of the database, with its password.
+    pub database_url: DatabaseUrl,
+    /// The most connections open at once to the database.
+    pub database_max_connections: NonZeroU32,
+    /// The folder of the cache, and of the sessions unless [`App::session_store`](crate::App::session_store) has
+    /// them.
     pub cache_path: PathBuf,
-    /// The folder of the sessions, unless `session_store` keeps them.
-    pub session_path: PathBuf,
     /// The folder of the files that the clients send.
     pub upload_path: PathBuf,
     /// How long a session lasts after it starts, 400 days at most.
     pub session_lifetime: Duration,
     /// Reads the session of a browser from its cookie too, with a CSRF token on a request that changes something.
     pub session_cookie: bool,
-    /// Where the sessions are kept: `None` keeps them in `session_path`, for one server. No variable sets it, see
-    /// [`Sessions`](crate::Sessions).
-    pub session_store: Option<Arc<dyn SessionStore>>,
-    /// The address of the database, with its password.
-    pub database_url: Option<Secret>,
     /// The proxies in front of the API.
     pub trusted_proxies: Vec<IpNet>,
     /// The variables themselves, where the project reads its own settings.
     pub variables: Variables,
-}
-
-/// Where the tables of the API are.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum StorageDriver {
-    /// In JSON files, enough to start without a database.
-    #[default]
-    Json,
-    /// In the database of `DATABASE_URL`.
-    Database,
-}
-
-impl FromStr for StorageDriver {
-    type Err = ();
-
-    fn from_str(text: &str) -> Result<Self, ()> {
-        match text {
-            "json" => Ok(Self::Json),
-            "database" => Ok(Self::Database),
-            _ => Err(()),
-        }
-    }
 }
 
 /// A setting that no log shows: its `Debug` hides the value.
@@ -161,15 +130,12 @@ impl Default for Config {
             hosts: Vec::new(),
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)),
             log_level: Level::INFO,
-            storage_path: PathBuf::from("storage/data"),
-            storage_driver: StorageDriver::default(),
+            database_url: DatabaseUrl::default(),
+            database_max_connections: NonZeroU32::new(25).unwrap_or(NonZeroU32::MIN),
             cache_path: PathBuf::from("storage/cache"),
-            session_path: PathBuf::from("storage/sessions"),
             upload_path: PathBuf::from("storage/uploads"),
             session_lifetime: Duration::from_hours(2),
             session_cookie: false,
-            session_store: None,
-            database_url: None,
             trusted_proxies: Vec::new(),
             variables: Variables::default(),
         }
@@ -193,6 +159,7 @@ impl Config {
     /// When a variable has a value that it cannot take.
     pub fn from_variables(variables: &Variables) -> Result<Self, ConfigError> {
         let defaults = Self { variables: variables.clone(), ..Self::default() };
+        let most = variables.get("DATABASE_MAX_CONNECTIONS")?.unwrap_or(defaults.database_max_connections);
 
         Ok(Self {
             name: variables.get("APP_NAME")?.unwrap_or(defaults.name),
@@ -201,14 +168,12 @@ impl Config {
             hosts: variables.list("APP_HOSTS", str::parse)?,
             address: address(variables, defaults.address)?,
             log_level: variables.get("LOG_LEVEL")?.unwrap_or(defaults.log_level),
-            storage_path: variables.get("STORAGE_PATH")?.unwrap_or(defaults.storage_path),
-            storage_driver: variables.get("STORAGE_DRIVER")?.unwrap_or_default(),
+            database_url: variables.get("DATABASE_URL")?.unwrap_or(defaults.database_url),
+            database_max_connections: most,
             cache_path: variables.get("CACHE_PATH")?.unwrap_or(defaults.cache_path),
-            session_path: variables.get("SESSION_PATH")?.unwrap_or(defaults.session_path),
             upload_path: variables.get("UPLOAD_PATH")?.unwrap_or(defaults.upload_path),
             session_lifetime: variables.get("SESSION_LIFETIME")?.map_or(defaults.session_lifetime, seconds),
             session_cookie: variables.get("SESSION_COOKIE")?.unwrap_or(false),
-            database_url: variables.get("DATABASE_URL")?,
             trusted_proxies: variables.list("TRUSTED_PROXIES", range)?,
             ..defaults
         })
@@ -223,12 +188,13 @@ fn debug(variables: &Variables) -> Result<bool, ConfigError> {
     Ok(is_asked && DEBUG_ENVIRONMENTS.contains(&environment.as_str()))
 }
 
-/// Where the API listens, by `HOST` and `PORT`.
+/// Where the API listens, by `HOST`, an address or a name such as `localhost`, and `PORT`.
 fn address(variables: &Variables, default: SocketAddr) -> Result<SocketAddr, ConfigError> {
-    let host: IpAddr = variables.get("HOST")?.unwrap_or_else(|| default.ip());
-    let port = variables.get("PORT")?.unwrap_or_else(|| default.port());
+    let host = variables.get("HOST")?.unwrap_or_else(|| default.ip().to_string());
+    let port: u16 = variables.get("PORT")?.unwrap_or_else(|| default.port());
+    let known = (host, port).to_socket_addrs().ok().and_then(|mut known| known.next());
 
-    Ok(SocketAddr::from((host, port)))
+    known.ok_or(ConfigError::Variable("HOST"))
 }
 
 /// A lifetime of 0 would open no session.

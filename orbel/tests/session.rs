@@ -6,7 +6,10 @@ use std::{fs, io};
 
 use orbel::header::{HeaderName, SET_COOKIE};
 use orbel::testing::{Answer, Client};
-use orbel::{App, Config, NoContent, Resource, Result, RouteError, Router, Session, Sessions, State, StatusCode};
+use orbel::{
+    App, Config, NoContent, Resource, Result, RouteError, Routes, Session, Sessions, State, StatusCode, delete, get,
+    post, put,
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -54,27 +57,26 @@ async fn sign_out(State(sessions): State<Sessions>, session: Session<String>) ->
     Ok(([(SET_COOKIE, sessions.expired_cookie())], NoContent))
 }
 
-/// The client of an API that keeps its sessions at `session_path`.
-fn client(session_path: &Path, session_cookie: bool) -> std::result::Result<Client, RouteError> {
-    let config = Config { session_path: session_path.into(), session_cookie, ..Config::default() };
-    let routes = Router::new()
-        .post("/sessions", sign_in)
-        .put("/sessions", rotate)
-        .require_session()
-        .delete("/sessions", sign_out)
-        .require_session()
-        .get("/me", me)
-        .summary("Who am I")
-        .mcp()
-        .require_session()
-        .get("/count", count)
-        .require_session()
-        .get("/open", me)
-        .summary("A route that forgot the session")
-        .mcp()
-        .with_state(Sessions::new(&config));
+/// The client of an API that keeps its sessions at `cache_path`.
+fn client(cache_path: &Path, session_cookie: bool) -> std::result::Result<Client, RouteError> {
+    let config = Config { cache_path: cache_path.into(), session_cookie, ..Config::default() };
+    let routes = |app: &App| {
+        Routes::new([
+            post("/sessions", sign_in),
+            get("/me", me).summary("Who am I").mcp().require_session(),
+            get("/count", count).require_session(),
+            get("/open", me).summary("A route that forgot the session").mcp(),
+        ])
+        .group("/sessions", Routes::new([put("", rotate), delete("", sign_out)]).require_session())
+        .with_state(app.sessions())
+    };
 
-    App::new(config).routes(routes).build().map(Client::new)
+    App::new(config).routes(routes).build().map(Client::of)
+}
+
+/// The sessions in the files of the folder.
+fn sessions(folder: &Path) -> Sessions {
+    App::new(Config { cache_path: folder.into(), ..Config::default() }).sessions()
 }
 
 /// An API in a folder of its own, and the answer to a client that signs in.
@@ -271,15 +273,14 @@ async fn answers_500_when_the_sessions_cannot_be_kept() -> Test {
 /// Puts a folder in place of the only file of the sessions, so that it cannot be removed.
 fn lock(folder: &Path) -> io::Result<()> {
     let entry = folder.read_dir()?.next().ok_or(io::ErrorKind::NotFound)??.path();
-    fs::remove_file(&entry)?;
 
-    fs::create_dir(entry)
+    fs::remove_file(&entry).and_then(|()| fs::create_dir(entry))
 }
 
 #[tokio::test]
 async fn leaves_no_new_session_behind_when_the_old_one_cannot_end() -> Test {
     let folder = tempfile::tempdir()?;
-    let sessions = Sessions::new(&Config { session_path: folder.path().into(), ..Config::default() });
+    let sessions = sessions(folder.path());
     let session = sessions.start("1", String::from("Ada")).await?;
     lock(folder.path())?;
 
@@ -291,7 +292,7 @@ async fn leaves_no_new_session_behind_when_the_old_one_cannot_end() -> Test {
 #[tokio::test]
 async fn hides_the_token_in_a_log() -> Test {
     let folder = tempfile::tempdir()?;
-    let sessions = Sessions::new(&Config { session_path: folder.path().into(), ..Config::default() });
+    let sessions = sessions(folder.path());
     let session = sessions.start("1", 7).await?;
 
     assert_eq!(format!("{session:?}"), "Session { values: 7, .. }");

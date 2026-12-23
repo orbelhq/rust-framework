@@ -3,8 +3,8 @@
 The single source of rules for every agent and every human. `CLAUDE.md`, `.github/copilot-instructions.md` and
 `.cursor/rules/project.mdc` only point here: never copy a rule into them.
 
-This is the core of the Orbel framework for Rust: the library crate `orbel` and the
-checker `orbel-check`.
+This is the core of the Orbel framework for Rust: the library crate `orbel`, the checker `orbel-check` and
+`orbel-console`, the command of a project.
 Application code never lives here: it lives in a project started from the skeleton `orbelhq/rust`, whose
 `cargo xtask check` runs the same `orbel-check`.
 
@@ -21,9 +21,10 @@ it: no placeholder, no empty layer.
 | Install the git hooks (pre-commit: `fast`; pre-push: `check`) | `cargo xtask hooks` |
 | Format | `cargo fmt --all` |
 
-`cargo xtask check` runs, in order and stopping at the first failure: `cargo fmt --check`, the strict rules,
-`cargo clippy --all-targets --all-features -- -D warnings`, `cargo doc` with warnings denied, the tests through
-`cargo llvm-cov` with 100 % line coverage, the doctests, and `cargo audit --deny warnings`. CI runs the same command.
+`cargo xtask check` runs every step, also after a failure, and ends with `1` if one failed: `cargo fmt --check`, the
+strict rules, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo doc` with warnings denied, the tests
+through `cargo llvm-cov` with 100 % line coverage, the doctests, and `cargo audit --deny warnings`. CI runs the same
+command.
 `cargo-llvm-cov` 0.9.4 and `cargo-audit` 0.23.0 must be installed (`cargo install --locked ...`). A task is finished
 only when `cargo xtask check` passes. The 100 % includes the lines of PostgreSQL and MySQL: without the two servers that
 `TEST_DATABASES` names, as in `.github/workflows/ci.yml`, the coverage step fails on these lines alone. A step you could
@@ -41,12 +42,12 @@ On a pull request, the CI also refuses:
 
 | Rule | Limit | Checked by |
 | --- | --- | --- |
-| Cyclomatic complexity of a function | 3 | strict rules |
-| Statements of a function, closures included | 8 | strict rules |
+| Cyclomatic complexity of a function | 5 | strict rules |
+| Statements of a function, closures included | 12 | strict rules |
 | Lines between the braces of a function | 20 | strict rules, clippy `too_many_lines` |
-| Nesting of blocks, closures included | 1 | strict rules |
-| Parameters of a constructor (an associated function without `self` that returns `Self`) | 2 | strict rules |
-| Parameters of any function, `self` included | 4 | clippy `too_many_arguments` |
+| Nesting of blocks, closures included | 2 | strict rules |
+| Parameters of a function or a constructor, beside `self` | 3 | strict rules |
+| Uses of a file of a domain against its role: a table outside its service, HTTP in its service, the handlers of another domain | 0 | strict rules |
 | Vague names (`data`, `item(s)`, `temp`, `tmp`, `helper(s)`, `manager(s)`, `util(s)`, `foo`, `bar`, `baz`), as a whole name or a word of one, `data2` too | 0 | strict rules, clippy `disallowed_names` |
 | Lines of a file / characters of a line | 300 / 120 | strict rules, rustfmt |
 | `#[allow]`, `#[expect]`, `#[warn]`, `#[ignore]`, `#[path]`, `#[rustfmt::skip]`, `#[coverage]`, also inside `cfg_attr` or written `r#allow`; an example marked `ignore` | 0 | strict rules |
@@ -95,8 +96,7 @@ These cannot be checked by a tool; the reviewer refuses the pull request.
 Known blind spots of the tools, left to review: what a macro call holds that is neither an expression nor a block, the
 limits in doctests, branches inside combinators (`map_or`, `and_then`), a branch on the line of another one, which the
 coverage counts as covered, a test that asserts nothing, a `let _outcome` that drops an error, an index of a map,
-another name for a thing of an outer layer, the code of a git submodule, a condition that no platform meets, and what a
-module of a domain beside its four layers uses.
+another name for a thing that a role never uses, the code of a git submodule, and a condition that no platform meets.
 
 ## Parity
 
@@ -114,22 +114,22 @@ says where each one keeps each concept.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before your first change, and keep it true. The rules are here.
 
-- Each module is a folder or a file under `src/` whose façade is its own file: `http.rs` declares its private
-  submodules (`mod router;`) and re-exports by name what others may use (`pub use router::Router;`). Only a crate
-  root (`lib.rs`, `main.rs`) declares a `pub mod`; a public glob re-export (`pub use x::*`) is refused.
-- A module uses another only through that façade. rustc enforces it: a private submodule cannot be named from
-  outside its parent.
-- A domain of an application has a façade and four layers: `interface` (HTTP: handlers, responses) calls `application`
-  (use cases, inputs), which calls `infrastructure` (the access to its table); each may use `domain` (the model), which
-  uses none and holds what several share. A layer cannot name one that it does not call, nor the façade; only
-  `interface` names `http`, `hyper`, `axum`, `tower` or what is of HTTP in `orbel`, such as `Problem`; only
-  `infrastructure` names `sqlx`, except inside an attribute such as `#[derive(sqlx::FromRow)]`. `orbel-check` refuses
-  the rest. The façade joins them.
+- Each module is a file under `src/`, with its private submodules in the folder of its name: `storage.rs` declares
+  `mod table;` and re-exports by name what others may use (`pub use table::Table;`). Only a crate root (`lib.rs`,
+  `main.rs`) declares a `pub mod`; a public glob re-export (`pub use x::*`) is refused.
+- A module uses another only through that file. rustc enforces it: a private submodule cannot be named from outside its
+  parent.
+- A domain of an application is one flat folder with a file for each role, `routes`, `handlers`, `params`, `response`,
+  `service` and the model, and `src/users.rs` exports what the others use. `orbel-check` holds each file to its role:
+  only `routes` and `handlers` know HTTP, only the service and the files beside it open a table, and a domain uses
+  another one through its service, the params that it takes and its model.
 - Files use `name.rs` next to `name/`, never `mod.rs` (clippy `mod_module_files`).
 - Dependencies are explicit: a function receives what it uses. No global mutable state.
 - HTTP belongs to Axum, tower and tower-http: use what they bring before you write a part of it, and never a trait of
   Orbel where they have one.
 - A mistake in the declaration of a route is a `RouteError` of `App::build`, at start, never an error of a request.
+- The core never writes a rule that the database holds: `UNIQUE` and `FOREIGN KEY` refuse, and the core gives their
+  refusal its answer. A check on a row runs while the row is held.
 - What an extractor reads or an answer holds, its `describe` says in the OpenAPI document: change both together.
 - An input derives `Deserialize` and `JsonSchema`, never a trait of Orbel. Its rules are attributes of `schemars`, so
   that the check and the OpenAPI document cannot differ; a rule that JSON Schema cannot write is a type that checks
@@ -166,7 +166,7 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) before your first change, and keep it tr
 
 ## Before you hand back
 
-1. Reread your diff: over-engineering, dead code, useless comments, vague names, a layer crossed.
+1. Reread your diff: over-engineering, dead code, useless comments, vague names, a role crossed.
 2. Check the parity: a change of a module, a concept or a behaviour matches the other cores and their table, or a
    named idiom explains the difference.
 3. Run `cargo xtask check` and read its whole output.

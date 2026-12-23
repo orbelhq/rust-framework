@@ -35,7 +35,7 @@ toml.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-child-process"] }
 sqlx = { workspace = true, features = ["macros"] }
 tempfile.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [[test]]
 name = "mcp"

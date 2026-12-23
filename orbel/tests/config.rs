@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 use std::{env, fs, io, process};
 
-use orbel::{Config, ConfigError, Host, Secret, StorageDriver};
+use orbel::{Config, ConfigError, DatabaseUrl, Host, Secret};
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -41,7 +41,7 @@ fn reads_each_variable() -> Test {
     assert_eq!((read.name.as_str(), read.version.as_str()), ("Shop", "2.1.0"));
     assert_eq!(read.address.to_string(), "[::1]:9000");
     assert_eq!(read.log_level.as_str(), "DEBUG");
-    assert_eq!(read.database_url, Some(Secret::new("postgres://api:s3cret@db/api")));
+    assert_eq!(format!("{:?}", read.database_url), format!("{:?}", "postgres://db".parse::<DatabaseUrl>()?));
     assert_eq!(read.trusted_proxies, ["10.0.0.0/8".parse()?, "192.168.1.10/32".parse()?]);
     Ok(())
 }
@@ -66,20 +66,11 @@ fn refuses_what_is_no_host() {
 
 #[test]
 fn reads_the_folders() -> Test {
-    let read = config(&[
-        ("CACHE_PATH", "/var/cache/api"),
-        ("SESSION_PATH", "/var/lib/sessions"),
-        ("UPLOAD_PATH", "/srv/files"),
-        ("STORAGE_PATH", "/var/lib/api"),
-    ])?;
+    let read = config(&[("CACHE_PATH", "/var/cache/api"), ("UPLOAD_PATH", "/srv/files")])?;
 
     assert_eq!(
         (read.cache_path.as_path(), read.upload_path.as_path()),
         (Path::new("/var/cache/api"), Path::new("/srv/files"))
-    );
-    assert_eq!(
-        (read.session_path.as_path(), read.storage_path.as_path()),
-        (Path::new("/var/lib/sessions"), Path::new("/var/lib/api"))
     );
     Ok(())
 }
@@ -93,20 +84,20 @@ fn reads_the_settings_of_the_sessions() -> Test {
 }
 
 #[test]
-fn reads_where_the_tables_are() -> Test {
-    assert_eq!(config(&[])?.storage_driver, StorageDriver::Json);
-    assert_eq!(config(&[("STORAGE_DRIVER", "json")])?.storage_driver, StorageDriver::Json);
-    assert_eq!(config(&[("STORAGE_DRIVER", "database")])?.storage_driver, StorageDriver::Database);
-    assert!(config(&[("STORAGE_DRIVER", "redis")]).is_err());
+fn reads_the_database() -> Test {
+    let read = config(&[("DATABASE_MAX_CONNECTIONS", "5"), ("DATABASE_URL", "postgres://api:s3cret@db/api")])?;
+
+    assert_eq!((config(&[])?.database_max_connections.get(), read.database_max_connections.get()), (25, 5));
+    assert!(!format!("{read:?}").contains("s3cret"));
     Ok(())
 }
 
 #[test]
-fn hides_the_password_of_the_database() -> Test {
-    let read = config(&[("DATABASE_URL", "postgres://api:s3cret@db/api")])?;
+fn hides_a_secret() -> Test {
+    let secret: Secret = "s3cret".parse()?;
 
-    assert!(!format!("{read:?}").contains("s3cret"));
-    assert_eq!(read.database_url.as_ref().map(Secret::expose), Some("postgres://api:s3cret@db/api"));
+    assert_eq!((format!("{secret:?}").contains("s3cret"), secret.expose()), (false, "s3cret"));
+    assert_eq!(secret, Secret::new("s3cret"));
     Ok(())
 }
 
@@ -130,9 +121,11 @@ fn names_the_variable_that_is_wrong() {
     let expected = |name| Some(format!("{name} has a value that it cannot take"));
 
     assert_eq!(message("APP_DEBUG", "yes"), expected("APP_DEBUG"));
-    assert_eq!(message("HOST", "localhost"), expected("HOST"));
+    assert_eq!(message("HOST", "no host"), expected("HOST"));
     assert_eq!(message("PORT", "99999"), expected("PORT"));
     assert_eq!(message("LOG_LEVEL", "loud"), expected("LOG_LEVEL"));
+    assert_eq!(message("DATABASE_URL", "redis://localhost"), expected("DATABASE_URL"));
+    assert_eq!(message("DATABASE_MAX_CONNECTIONS", "0"), expected("DATABASE_MAX_CONNECTIONS"));
     assert_eq!(message("SESSION_LIFETIME", "0"), expected("SESSION_LIFETIME"));
     assert_eq!(message("TRUSTED_PROXIES", "10.0.0.0/8,"), expected("TRUSTED_PROXIES"));
 }

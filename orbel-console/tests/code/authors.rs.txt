@@ -2,75 +2,44 @@
 
 use std::error::Error;
 
+use orbel::StatusCode;
 use orbel::testing::Client;
-use orbel::{Config, StatusCode};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 
 type Test = Result<(), Box<dyn Error>>;
 
-async fn client() -> Result<(TempDir, Client), Box<dyn Error>> {
-    let folder = tempfile::tempdir()?;
-    let config = Config { storage_path: folder.path().into(), debug: true, ..Config::default() };
-
-    Ok((folder, Client::new(my_api::api(config).await?)))
-}
-
 #[tokio::test]
-async fn takes_null_and_gives_the_defaults() -> Test {
-    let (_folder, client) = client().await?;
-    let input = json!({ "name": "Awa", "bio": null, "country": null, "language": "wo" });
-    let expected = json!({
-        "id": 1, "name": "Awa", "bio": null, "country": null, "active": true, "language": "wo", "rate": 2.0,
-        "stage": "draft", "signature": "",
-        "notice": (["All the texts of this author are free to read."; 10].join(" ")), "level": 3,
-        "roles": ["writer"], "marks": [1, null], "links": [],
-        "options": { "theme": "dark", "size": 2 }, "extras": {},
-    });
+async fn takes_null_and_what_is_left_out() -> Test {
+    let client = Client::new(my_api::api).await?;
+    let input = json!({ "name": "Awa", "bio": null, "country": null, "language": "wo", "marks": [1, null] });
+    let author = client.post("/v1/authors", &input).await?.at("/data")?;
 
-    // The text also tells the order of the fields, that of the document.
-    assert_eq!(client.post("/v1/authors", &input).await?.at("/data")?.to_string(), expected.to_string());
+    assert_eq!(author.get("country"), Some(&Value::Null));
+    assert_eq!(author.get("rate"), Some(&Value::Null));
+    assert_eq!(author.get("marks"), Some(&json!([1, null])));
+    // The order of the fields is that of the document.
+    assert!(author.to_string().starts_with(r#"{"id":1,"name":"Awa","bio":null,"country":null,"active":null"#));
     Ok(())
 }
 
 #[tokio::test]
-async fn takes_null_in_place_of_a_default() -> Test {
-    let (_folder, client) = client().await?;
-    let input = json!({ "name": "Awa", "country": "SN", "language": "wo", "level": null });
+async fn clears_only_a_field_that_takes_null() -> Test {
+    let client = Client::new(my_api::api).await?;
+    client.post("/v1/authors", &json!({ "name": "Awa", "bio": "A poet", "country": "SN", "language": "wo" })).await?;
+    let cleared = client.patch("/v1/authors/1", &json!({ "bio": null })).await?;
+    let refused = client.patch("/v1/authors/1", &json!({ "name": null })).await?;
 
-    assert_eq!(client.post("/v1/authors", &input).await?.at("/data/level")?, Value::Null);
+    assert_eq!(cleared.at("/data/bio")?, Value::Null);
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
     Ok(())
 }
 
 #[tokio::test]
-async fn refuses_null_where_the_document_does() -> Test {
-    let (_folder, client) = client().await?;
-    let input = json!({ "name": "Awa", "country": "SN", "language": "wo", "active": null });
+async fn asks_for_a_required_field_that_takes_null() -> Test {
+    let client = Client::new(my_api::api).await?;
+    let refused = client.post("/v1/authors", &json!({ "name": "Awa", "language": "wo" })).await?;
 
-    assert_eq!(client.post("/v1/authors", &input).await?.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    Ok(())
-}
-
-#[tokio::test]
-async fn asks_for_a_required_field_that_takes_null_or_has_a_default() -> Test {
-    let (_folder, client) = client().await?;
-
-    for input in [json!({ "name": "Awa", "country": "SN" }), json!({ "name": "Awa", "language": "wo" })] {
-        assert_eq!(client.post("/v1/authors", &input).await?.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    }
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn shows_the_defaults_in_the_document() -> Test {
-    let (_folder, client) = client().await?;
-    let body = "/paths/~1v1~1authors/post/requestBody/content/application~1json/schema/properties";
-    let properties = client.get("/openapi.json").await?.at(body)?;
-
-    for (name, value) in [("active", json!(true)), ("language", json!("fr")), ("level", json!(3))] {
-        assert_eq!(properties.pointer(&format!("/{name}/default")), Some(&value), "{name}");
-    }
-
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.at("/errors/country")?.is_array());
     Ok(())
 }

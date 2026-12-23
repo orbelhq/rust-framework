@@ -1,71 +1,76 @@
 use std::collections::{HashMap, HashSet};
-use std::error::Error;
-use std::fmt;
 
 use http::Method;
 
-use super::Route;
-
-/// A route that can never answer as it is written, found when the API is built.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RouteError {
-    /// The path does not start with `/`, ends with `/`, has an empty segment, or a parameter that is not `{name}`.
-    MalformedPath(String),
-    /// Another route answers the same requests, or names a parameter at the same place differently, or another tool of
-    /// the AI agents has the same name.
-    Duplicate(String),
-    /// The handler does not take each parameter of the path in its [`Path`](crate::Path).
-    Parameters(String),
-    /// The JSON Schema of an input is not valid, for example because of the pattern of a field: the route, then the
-    /// reason.
-    Input(String, String),
-    /// The version has no route, or stops answering before it is deprecated.
-    Deprecation(u32),
-    /// A `summary`, `mcp`, `require_session` or `layer` of a router comes before any route.
-    Misplaced,
-}
+use super::template::Template;
+use super::{Route, RouteError};
 
 /// The paths of the routes, matched as Axum does: by the same crate.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Paths {
+    /// The routes that a path leads to, as it is declared.
     matcher: matchit::Router<String>,
     methods: HashMap<String, HashSet<Method>>,
+    /// The name of the parameter at each place, by the path before it.
+    parameters: HashMap<String, String>,
 }
 
 impl Paths {
-    /// The paths of `routes`, or the first route that Axum would refuse with a panic.
+    /// The paths of `routes`, or the first route that Axum would refuse with a panic or that hides another one.
     pub(crate) fn new<S>(routes: &[Route<S>]) -> Result<Self, RouteError> {
         routes.iter().try_fold(Self::default(), Self::with)
     }
 
     fn with<S>(mut self, route: &Route<S>) -> Result<Self, RouteError> {
-        if !self.methods.contains_key(route.path()) {
-            self.insert(route)?;
+        if !route.path().is_well_formed() {
+            return Err(RouteError::MalformedPath(route.to_string()));
         }
 
-        if !self.methods.entry(route.path().to_owned()).or_default().insert(route.method().clone()) {
-            return Err(RouteError::Duplicate(format!("{route:?}")));
+        if !self.agrees_with(route.path()) {
+            return Err(RouteError::Conflict(route.to_string()));
+        }
+
+        if !self.insert(route.method(), route.path().to_string()) {
+            return Err(RouteError::Duplicate(route.to_string()));
         }
 
         Ok(self)
     }
 
-    fn insert<S>(&mut self, route: &Route<S>) -> Result<(), RouteError> {
-        let path = route.path();
+    /// Remembers the parameters of the path, and tells whether no other path calls one differently at the same place.
+    fn agrees_with(&mut self, path: &Template) -> bool {
+        let mut before = String::new();
+        let mut agrees = true;
 
-        if !is_well_formed(path) {
-            return Err(RouteError::MalformedPath(format!("{route:?}")));
+        for segment in path.segments() {
+            agrees &= segment.parameter().is_none_or(|name| self.is_named(&before, name));
+            before.extend(["/", &segment.to_string()]);
         }
 
-        // The path is well formed: only another one that matches the same requests is left to refuse.
-        self.matcher.insert(path, path.to_owned()).map_err(|_| RouteError::Duplicate(format!("{route:?}")))
+        agrees
     }
 
-    /// Tells whether a request of `path` reaches a route, with a `/` at its end or without.
-    pub(crate) fn contain(&self, path: &str) -> bool {
-        let trimmed = path.trim_end_matches('/');
+    /// Tells whether the parameter after this path has this name, that of the first route that has one there.
+    fn is_named(&mut self, before: &str, name: &str) -> bool {
+        self.parameters.entry(before.to_owned()).or_insert_with(|| name.to_owned()) == name
+    }
 
-        self.matcher.at(if trimmed.is_empty() { "/" } else { trimmed }).is_ok()
+    /// Adds a route, and tells whether no other one answers the same requests.
+    fn insert(&mut self, method: &Method, path: String) -> bool {
+        let known = self.methods.contains_key(&path);
+        let is_new = self.methods.entry(path.clone()).or_default().insert(method.clone());
+
+        is_new && (known || self.matcher.insert(path.clone(), path).is_ok())
+    }
+
+    /// Adds a path of the framework, and tells whether no route has it.
+    pub(crate) fn reserve(&mut self, path: &str) -> bool {
+        !self.methods.contains_key(path) && self.insert(&Method::POST, path.to_owned())
+    }
+
+    /// Tells whether a request of `path` reaches a route.
+    pub(crate) fn contain(&self, path: &str) -> bool {
+        self.matcher.at(path).is_ok()
     }
 
     /// Tells whether a request of `path` reaches the route declared as `declared`.
@@ -73,55 +78,3 @@ impl Paths {
         self.matcher.at(path).is_ok_and(|found| found.value == declared)
     }
 }
-
-/// Tells whether the path is `/`, or a `/` before each of its segments.
-fn is_well_formed(path: &str) -> bool {
-    path == "/" || path.strip_prefix('/').is_some_and(|rest| rest.split('/').all(is_segment))
-}
-
-/// Tells whether the text is a word or a parameter `{name}`. Axum takes `x{name}` and `{*rest}` too, which `OpenAPI`
-/// cannot describe.
-fn is_segment(text: &str) -> bool {
-    let word = text.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')).unwrap_or(text);
-
-    !word.is_empty() && !word.contains(['{', '}', '*'])
-}
-
-impl fmt::Display for RouteError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Input(route, reason) => {
-                write!(formatter, "the route `{route}` reads an input whose JSON Schema is not valid: {reason}")
-            }
-            Self::MalformedPath(route) | Self::Duplicate(route) | Self::Parameters(route) => {
-                write!(formatter, "the route `{route}` {}", self.fault())
-            }
-            Self::Deprecation(_) | Self::Misplaced => self.fmt_without_route(formatter),
-        }
-    }
-}
-
-impl RouteError {
-    /// Writes an error that no route of the API holds.
-    fn fmt_without_route(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Self::Deprecation(version) = self {
-            return write!(
-                formatter,
-                "version {version} has no route to deprecate, or stops answering before it is deprecated"
-            );
-        }
-
-        formatter.write_str("`summary`, `mcp`, `require_session` and `layer` come after the routes that they are for")
-    }
-
-    /// What is wrong with the path of a route.
-    const fn fault(&self) -> &'static str {
-        match self {
-            Self::MalformedPath(_) => "has a malformed path",
-            Self::Duplicate(_) => "answers the same paths, or has the same tool name, as another one",
-            _ => "has a handler that does not take each parameter of the path in its `Path`",
-        }
-    }
-}
-
-impl Error for RouteError {}

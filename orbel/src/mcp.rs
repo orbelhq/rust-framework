@@ -12,6 +12,7 @@ use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
+use axum::routing;
 use http::{HeaderMap, StatusCode};
 use serde_json::{Map, Value, json};
 use tower::ServiceExt;
@@ -20,11 +21,12 @@ use crate::extract::read_object;
 use crate::middleware::Hosts;
 use crate::problem::Problem;
 use crate::reply::Result;
-use crate::router::{Paths, Route, RouteError, Router};
+use crate::router::{Paths, Route, RouteError, refuse_method};
 use crate::session::SessionGuard;
 use message::{Message, Refusal};
 use sender::Sender;
 use tool::Tool;
+pub(crate) use tool::input;
 
 /// The path of the endpoint.
 const PATH: &str = "/mcp";
@@ -60,7 +62,8 @@ enum Received {
     Call(Request),
 }
 
-/// The endpoint: the tools, and the routes behind their middlewares, which answer a call.
+/// The endpoint: the tools, and the routes that answer a call. The middlewares of the application, around them both,
+/// have already run for the message.
 #[derive(Clone)]
 struct Endpoint {
     toolbox: Arc<Toolbox>,
@@ -69,8 +72,7 @@ struct Endpoint {
 
 async fn receive(
     State(endpoint): State<Endpoint>,
-    Extension(guard): Extension<SessionGuard>,
-    Extension(hosts): Extension<Hosts>,
+    (Extension(guard), Extension(hosts)): (Extension<SessionGuard>, Extension<Hosts>),
     request: Request,
 ) -> Result<Response> {
     let sender = Sender::of(&request, &hosts)?;
@@ -87,7 +89,7 @@ async fn receive(
 }
 
 impl Endpoint {
-    /// Sends the request of a tool through the middlewares again, so that one that guards a path sees that of the tool.
+    /// Sends the request of a tool to its route.
     async fn call(self, id: Option<&Value>, request: Request) -> Result<Response> {
         let response = self.routes.oneshot(request).await.map_err(Problem::internal)?;
         let status = response.status();
@@ -98,20 +100,26 @@ impl Endpoint {
 }
 
 impl Toolbox {
-    /// The routes marked as tools, for the API that the document describes.
-    pub(crate) fn new(openapi: &Value, routes: &[Route]) -> std::result::Result<Self, RouteError> {
+    /// The routes marked as tools, for the API that the document describes. Their endpoint takes its path.
+    pub(crate) fn new(openapi: &Value, routes: &[Route], paths: &mut Paths) -> std::result::Result<Self, RouteError> {
         let identity = json!({ "name": openapi.pointer("/info/title"), "version": openapi.pointer("/info/version") });
+        let tools = tool::marked(openapi, routes)?;
 
-        Ok(Self { identity, tools: tool::marked(openapi, routes)?, paths: Paths::new(routes)? })
-    }
-
-    /// The route of the endpoint, none without a tool. `routes` answers the calls.
-    pub(crate) fn into_router(self, routes: axum::Router) -> Router {
-        if self.tools.is_empty() {
-            return Router::new();
+        if !tools.is_empty() && !paths.reserve(PATH) {
+            return Err(RouteError::Duplicate(format!("POST {PATH}")));
         }
 
-        Router::new().post(PATH, receive).with_state(Endpoint { toolbox: Arc::new(self), routes })
+        Ok(Self { identity, tools, paths: paths.clone() })
+    }
+
+    /// The routes, with the endpoint that calls them when one is a tool.
+    pub(crate) fn beside(self, routes: axum::Router) -> axum::Router {
+        if self.tools.is_empty() {
+            return routes;
+        }
+
+        let endpoint = Endpoint { toolbox: Arc::new(self), routes: routes.clone() };
+        routes.route(PATH, routing::post(receive).fallback(refuse_method).with_state(endpoint))
     }
 
     /// Answers a message, unless it calls a tool. A tool that needs a session exists only for a signed-in sender.
@@ -145,7 +153,7 @@ impl Toolbox {
     fn request(&self, tool: &Tool, message: &Message, sender: &Sender) -> Option<Request> {
         let request = tool.call(message, sender)?;
 
-        self.paths.lead_to(request.uri().path(), &tool.path).then_some(request)
+        self.paths.lead_to(request.uri().path(), &tool.path.to_string()).then_some(request)
     }
 
     fn list(&self, message: &Message) -> Value {

@@ -5,66 +5,89 @@ use tempfile::TempDir;
 
 use crate::project::{Test, orbel, project, read, write};
 
-/// The file of the versions of a project whose last one is 3.
-const LAST: &str = "/// Version 3 of the API, under `/v3`.
-const V3: &[Routes] = &[crate::people::routes];
+/// The routes of a project whose last version is 3.
+const LAST: &str = r#"use orbel::App;
 
-fn api() {
-    app.version(3, served(V3, &context)).build()
+use crate::{orders, people};
+
+pub fn api(config: Config) -> App {
+    App::new(config)
+        .version(2, people::routes)
+        .deprecate(2, "2026-01-01", None)
+        .version(3, people::routes)
+        .version(3, orders::routes)
+        .migrations(sqlx::migrate!("database/migrations"))
 }
-";
+"#;
 
-/// The file of the versions, once version 4 has started from version 3.
-async fn started() -> Result<String, Box<dyn Error>> {
+/// A project with these routes.
+fn with_routes(code: &str) -> Result<TempDir, Box<dyn Error>> {
     let project = project()?;
-    write(&project, "src/routes/api.rs", LAST)?;
-    let made = orbel(&project, &["version", "new", "--json"]).await?;
-    let next = "Change in v4 only what breaks clients; v3 keeps working.";
-    let expected = json!({ "files": ["src/routes/api.rs"], "next": next });
+    write(&project, "src/routes/api.rs", code)?;
 
-    assert_eq!(serde_json::from_str::<Value>(&made.output)?, expected);
-    Ok(read(&project, "src/routes/api.rs")?)
+    Ok(project)
+}
+
+/// The routes of the project, on one line.
+fn compact(project: &TempDir) -> std::io::Result<String> {
+    Ok(read(project, "src/routes/api.rs")?.split_whitespace().collect())
 }
 
 #[tokio::test]
 async fn starts_from_the_last_version() -> Test {
-    let versions = started().await?;
-    let compact: String = versions.split_whitespace().collect();
-    let list = "/// Version 4 of the API, under `/v4`.\nconst V4: &[Routes] = &[crate::people::routes];\n";
+    let project = with_routes(LAST)?;
+    let made = orbel(&project, &["version", "new", "--json"]).await;
+    let next = "Change in v4 only what breaks clients; v3 keeps working.";
+    let started = ".version(3,orders::routes).version(4,people::routes).version(4,orders::routes).migrations(";
 
-    assert!(versions.contains(&format!("\n\n{list}")), "{versions}");
-    assert!(compact.contains("app.version(3,served(V3,&context)).version(4,served(V4,&context)).build()"));
+    assert_eq!(serde_json::from_str::<Value>(&made.output)?, json!({ "files": ["src/routes/api.rs"], "next": next }));
+    assert!(compact(&project)?.contains(started));
     Ok(())
 }
 
-/// The file of the versions, once this line has deprecated version 1.
-async fn deprecated(project: &TempDir, line: &[&str]) -> Result<String, Box<dyn Error>> {
-    let made = orbel(project, &[&["version", "deprecate", "1"], line].concat()).await?;
+#[tokio::test]
+async fn announces_the_end_of_a_version() -> Test {
+    let project = with_routes(LAST)?;
+    let made = orbel(&project, &["version", "deprecate", "3", "--sunset", "9999-07-01"]).await;
 
-    assert!(made.output.contains("Every v1 response now carries the header Deprecation"), "{made:?}");
-    Ok(read(project, "src/routes/api.rs")?)
+    assert!(made.output.contains("Every v3 response now carries the header Deprecation and Sunset 9999-07-01."));
+    assert!(compact(&project)?.contains(r#".version(3,orders::routes).deprecate(3,"20"#));
+    assert!(compact(&project)?.contains(r#"Some("9999-07-01")).migrations("#));
+    Ok(())
 }
 
 #[tokio::test]
-async fn announces_the_end_of_a_version_once() -> Test {
-    let project = project()?;
-    let dated = deprecated(&project, &["--sunset", "9999-07-01"]).await?;
-    let undated = deprecated(&project, &[]).await?;
+async fn announces_a_deprecation_without_an_end() -> Test {
+    let project = with_routes(LAST)?;
+    let made = orbel(&project, &["version", "deprecate", "3"]).await;
 
-    assert!(dated.contains("Some(time::macros::date!(9999 - 07 - 01))"));
-    assert_eq!((undated.matches(".deprecate(1, ").count(), undated.contains("9999")), (1, false));
-    assert!(read(&project, "Cargo.toml")?.contains("\ntime = "));
+    assert!(made.output.contains("Every v3 response now carries the header Deprecation."), "{made:?}");
+    assert!(compact(&project)?.contains(r#"",None).migrations("#));
+    Ok(())
+}
+
+/// Its clients have read the first date.
+#[tokio::test]
+async fn keeps_the_day_of_an_announcement() -> Test {
+    let project = with_routes(LAST)?;
+    let made = orbel(&project, &["version", "deprecate", "2", "--sunset", "9999-07-01"]).await;
+
+    assert_eq!(made.code, 0, "{made:?}");
+    assert!(
+        compact(&project)?
+            .contains(r#".version(2,people::routes).deprecate(2,"2026-01-01",Some("9999-07-01")).version(3"#)
+    );
     Ok(())
 }
 
 #[tokio::test]
 async fn refuses_what_is_no_version_and_no_date() -> Test {
-    let project = project()?;
+    let project = with_routes(LAST)?;
     let lines =
-        [(["2", "9999-01-01"], 1), (["1", "2020-01-01"], 1), (["1", "9999-02-30"], 2), (["one", "9999-01-01"], 2)];
+        [(["7", "9999-01-01"], 1), (["3", "2020-01-01"], 1), (["3", "9999-02-30"], 2), (["one", "9999-01-01"], 2)];
 
     for ([version, sunset], code) in lines {
-        let refused = orbel(&project, &["version", "deprecate", version, "--sunset", sunset]).await?;
+        let refused = orbel(&project, &["version", "deprecate", version, "--sunset", sunset]).await;
 
         assert_eq!(refused.code, code, "{refused:?}");
     }
@@ -74,10 +97,8 @@ async fn refuses_what_is_no_version_and_no_date() -> Test {
 
 #[tokio::test]
 async fn needs_a_version_to_start_from() -> Test {
-    let project = project()?;
-    write(&project, "src/routes/api.rs", "fn api() {}\n")?;
-    let refused = orbel(&project, &["version", "new"]).await?;
+    let refused = orbel(&project()?, &["version", "new"]).await;
 
-    assert_eq!(refused.errors, "src/routes/api.rs has no list `V1`: there is no version to start from.\n");
+    assert_eq!(refused.errors, "src/routes/api.rs has no `.version(1, ...)` to start from.\n");
     Ok(())
 }

@@ -1,38 +1,88 @@
 use std::error::Error;
 
-use orbel_console::Outcome;
+use orbel::{App, Config};
+use orbel_console::{Console, Outcome};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::project::{Test, orbel, project, read, write};
 
-async fn make(project: &TempDir, arguments: &[&str]) -> Result<Outcome, Box<dyn Error>> {
+async fn make(project: &TempDir, arguments: &[&str]) -> Outcome {
     orbel(project, &[&["make", "resource"], arguments].concat()).await
 }
 
 #[tokio::test]
 async fn lists_the_files_that_it_writes() -> Test {
-    let made = make(&project()?, &["Category", "name:string", "--json"]).await?;
-    let layers = ["interface", "interface/routes", "application", "domain", "infrastructure"];
-    let layers = layers.map(|layer| format!("src/categories/{layer}.rs"));
-    let files =
-        [&[String::from("src/categories.rs")], layers.as_slice(), &[String::from("tests/feature/categories.rs")]]
-            .concat();
-    let expected = json!({ "files": files, "routes": "/v1/categories" });
+    let project = project()?;
+    let made = make(&project, &["ProductLine", "name:string", "--json"]).await;
+    let domain = ["routes", "handlers", "params", "response", "service", "product_line"];
+    let domain = domain.map(|file| format!("src/product_lines/{file}.rs"));
+    let others = [
+        "tests/feature/product_lines.rs",
+        "database/migrations/0001_create_product_lines.sql",
+        "src/lib.rs",
+        "src/routes/api.rs",
+        "tests/feature/main.rs",
+    ];
+    let files = [&[String::from("src/product_lines.rs")], domain.as_slice(), &others.map(String::from)].concat();
+    let expected = json!({ "files": files, "next": "Create its table: cargo orbel migrate" });
 
     assert_eq!(serde_json::from_str::<Value>(&made.output)?, expected);
     Ok(())
 }
 
 #[tokio::test]
-async fn adds_each_domain_to_the_version() -> Test {
+async fn creates_the_table_of_the_domain() -> Test {
     let project = project()?;
-    make(&project, &["Category", "name:string"]).await?;
-    make(&project, &["Address", "lines:array"]).await?;
-    let version = read(&project, "src/routes/api.rs")?;
+    make(&project, &["Order", "name:string", "at:datetime", "day:date", "page:url", "total:number"]).await;
+    let expected = "-- create_orders: applied once by `orbel migrate`, in a transaction.
+CREATE TABLE orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    \"name\" VARCHAR(255) NOT NULL,
+    \"at\" TIMESTAMP NOT NULL,
+    \"day\" VARCHAR(10) NOT NULL,
+    \"page\" TEXT NOT NULL,
+    \"total\" DOUBLE PRECISION NOT NULL
+);
+";
 
-    assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod categories;\nmod context;\n\nmod routes {\n"));
-    assert!(version.contains("= &[crate::categories::routes, crate::addresses::routes];\n"), "{version}");
+    assert_eq!(read(&project, "database/migrations/0001_create_orders.sql")?, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn writes_the_sql_of_the_database_of_the_project() -> Test {
+    let servers = [
+        ("mysql://localhost/api", "id BIGINT AUTO_INCREMENT PRIMARY KEY,\n    `at` DATETIME(6) NOT NULL\n"),
+        (
+            "postgres://localhost/api",
+            "id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    \"at\" TIMESTAMPTZ NOT NULL\n",
+        ),
+    ];
+
+    for (address, columns) in servers {
+        let project = project()?;
+        let config = Config { database_url: address.parse()?, ..Config::default() };
+        let line = ["make", "resource", "Visit", "at:datetime"];
+        let made = Console::new(App::new).call(project.path(), config, &line).await;
+
+        assert_eq!(made.code, 0, "{made:?}");
+        assert!(read(&project, "database/migrations/0001_create_visits.sql")?.contains(columns));
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn adds_each_domain_to_the_last_version() -> Test {
+    let project = project()?;
+    make(&project, &["Category", "name:string"]).await;
+    make(&project, &["Address", "city:string"]).await;
+    let api = read(&project, "src/routes/api.rs")?;
+
+    assert!(read(&project, "src/lib.rs")?.contains("mod addresses;\nmod categories;\nmod routes {\n"));
+    assert!(api.contains("use crate::addresses;\nuse crate::categories;\n"), "{api}");
+    assert!(api.contains("        .version(1, categories::routes)\n        .version(1, addresses::routes)\n"), "{api}");
     assert!(read(&project, "tests/feature/main.rs")?.ends_with("\n\nmod addresses;\nmod categories;\n"));
     Ok(())
 }
@@ -46,16 +96,16 @@ async fn refuses_a_name_that_the_code_cannot_carry() -> Test {
         "OrderItem",
         "Equipment",
         "Self",
-        "Send",
+        "Route",
         "Datum",
-        "Migration",
+        "Service",
         "AModelWhoseNameIsLongerThanTheLimit",
     ];
-    let fields = ["name", "name:text", "Name:string", "id:int", "data:string", "self:string"];
+    let fields = ["name", "name:text", "Name:string", "id:integer", "data:string", "self:string"];
     let lines = models.map(|model| [model, "name:string"]).into_iter().chain(fields.map(|field| ["Product", field]));
 
     for line in lines {
-        assert_eq!(make(&project, &line).await?.code, 2, "{line:?}");
+        assert_eq!(make(&project, &line).await.code, 2, "{line:?}");
     }
 
     Ok(())
@@ -65,8 +115,8 @@ async fn refuses_a_name_that_the_code_cannot_carry() -> Test {
 async fn never_writes_over_a_file() -> Test {
     let project = project()?;
     write(&project, "tests/feature/products.rs", "// Mine.\n")?;
-    let refused = make(&project, &["Product", "name:string"]).await?;
-    let twice = make(&project, &["Price", "amount:int", "amount:float"]).await?;
+    let refused = make(&project, &["Product", "name:string"]).await;
+    let twice = make(&project, &["Price", "amount:integer", "amount:number"]).await;
 
     assert_eq!(refused.errors, "tests/feature/products.rs already exists.\n");
     assert_eq!(twice.errors, "Two fields have the same name.\n");
@@ -76,9 +126,9 @@ async fn never_writes_over_a_file() -> Test {
 
 #[tokio::test]
 async fn refuses_more_fields_than_a_function_can_hold() -> Test {
-    let fields: Vec<String> = ('a'..='q').map(|letter| format!("{letter}_size:int")).collect();
+    let fields: Vec<String> = ('a'..='q').map(|letter| format!("{letter}_size:integer")).collect();
     let line = [vec!["Price"], fields.iter().map(String::as_str).collect()].concat();
-    let refused = make(&project()?, &line).await?;
+    let refused = make(&project()?, &line).await;
 
     assert_eq!(refused.errors, "16 fields at most: put the others in a domain of their own.\n");
     Ok(())
@@ -88,7 +138,7 @@ async fn refuses_more_fields_than_a_function_can_hold() -> Test {
 async fn made_with(path: &str, code: &str) -> Result<(String, bool), Box<dyn Error>> {
     let project = project()?;
     write(&project, path, code)?;
-    let refused = make(&project, &["Product", "name:string"]).await?;
+    let refused = make(&project, &["Product", "name:string"]).await;
 
     Ok((refused.errors, project.path().join("src/products.rs").exists()))
 }
@@ -96,14 +146,13 @@ async fn made_with(path: &str, code: &str) -> Result<(String, bool), Box<dyn Err
 #[tokio::test]
 async fn writes_nothing_in_a_project_laid_out_otherwise() -> Test {
     let unnamed = made_with("Cargo.toml", "[package]\n").await?;
-    let empty = made_with("src/routes/api.rs", "const V1: &[u8] = LIST;\n\nfn routes() {}\n").await?;
-    let folder = tempfile::tempdir()?;
-    let nothing = make(&folder, &["Product", "name:string"]).await?;
+    let otherwise = made_with("src/routes/api.rs", "fn api() { app(1); (app)(1) }\n").await?;
+    let nothing = make(&tempfile::tempdir()?, &["Product", "name:string"]).await;
 
     assert_eq!(unnamed, (String::from("Cargo.toml names no package.\n"), false));
     assert_eq!(
-        empty,
-        (String::from("src/routes/api.rs: write the list of a version as `&[crate::users::routes]`.\n"), false)
+        otherwise,
+        (String::from("src/routes/api.rs declares no API: write it as `App::new(config)`.\n"), false)
     );
     assert!(nothing.errors.starts_with("src/routes/api.rs: No such file"));
     Ok(())

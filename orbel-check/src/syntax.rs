@@ -2,8 +2,7 @@ use std::path::Path;
 
 use proc_macro2::{Ident, TokenTree};
 use syn::ext::IdentExt;
-use syn::visit::Visit;
-use syn::{FnArg, Meta, Signature, UseTree};
+use syn::{Meta, UseTree};
 
 /// Files that start a crate inside `src/`, with the files of `src/bin/`.
 const ROOT_FILES: [&str; 2] = ["src/lib.rs", "src/main.rs"];
@@ -14,26 +13,6 @@ pub(crate) fn is_crate_root(file: &Path) -> bool {
     let root_file = ROOT_FILES.iter().any(|root| file.ends_with(root));
 
     !inside_src || root_file || file.parent().is_some_and(|folder| folder.ends_with("src/bin"))
-}
-
-/// An associated function without `self` that returns `Self`, alone or inside another type.
-pub(crate) fn is_constructor(signature: &Signature) -> bool {
-    let mut finder = SelfFinder::default();
-    finder.visit_return_type(&signature.output);
-
-    finder.found && !matches!(signature.inputs.first(), Some(FnArg::Receiver(_)))
-}
-
-/// Whether a return type names `Self`.
-#[derive(Debug, Default)]
-struct SelfFinder {
-    found: bool,
-}
-
-impl<'ast> Visit<'ast> for SelfFinder {
-    fn visit_ident(&mut self, node: &'ast Ident) {
-        self.found |= node == "Self";
-    }
 }
 
 /// The text of a name: `allow` for `r#allow`, which is the same one.

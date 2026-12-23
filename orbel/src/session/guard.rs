@@ -8,7 +8,6 @@ use serde_json::Value;
 
 use super::claim::Claim;
 use super::{Session, Sessions};
-use crate::config::Config;
 use crate::problem::Problem;
 use crate::reply::Result;
 
@@ -26,8 +25,8 @@ pub(crate) struct SessionGuard {
 }
 
 impl SessionGuard {
-    pub(crate) fn new(config: &Config) -> Self {
-        Self { sessions: Sessions::new(config), cookies: config.session_cookie }
+    pub(crate) const fn new(sessions: Sessions, cookies: bool) -> Self {
+        Self { sessions, cookies }
     }
 
     /// Tells whether the claim opens a session, for the list of the tools.

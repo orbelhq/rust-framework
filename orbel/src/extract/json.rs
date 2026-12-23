@@ -22,7 +22,7 @@ const MAX_DEPTH: usize = 32;
 /// An unreadable body, or one that nests more than 32 arrays or objects, answers `400`, one that is not JSON `415`, one
 /// over 128 KiB `413`, one that takes more than 30 seconds `408`, and a wrong field `422` with every error, up to 100.
 /// A text with a NUL character is wrong too. A request without a body is an empty object. The layer
-/// [`DefaultBodyLimit`](axum::extract::DefaultBodyLimit) of Axum gives a route another limit than 128 KiB.
+/// [`Route::max_body`](crate::Route::max_body) gives a route another limit than 128 KiB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Json<T>(pub T);
 

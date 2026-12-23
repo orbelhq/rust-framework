@@ -1,0 +1,23 @@
+use axum::Json;
+use orbel::{Created, DomainError, Table};
+use sqlx::FromRow;
+use sqlx::PgPool;
+use super::handlers::list;
+use super::params::CreateParams;
+use super::response::UserResponse;
+use super::service::UserService;
+use super::routes::routes;
+use super::User;
+use crate::orders::OrderService;
+use crate::orders::handlers::list as list_orders;
+use crate::reports::Problem;
+use crate::users::*;
+
+fn show(response: u8) -> orbel::Result<()> {
+    super::user::rename(response)
+}
+
+mod tests {
+    use super::show;
+    use super::super::User;
+}

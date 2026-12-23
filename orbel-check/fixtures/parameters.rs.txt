@@ -1,0 +1,29 @@
+struct Point;
+
+impl Point {
+    fn new(x: i32, y: i32, z: i32, name: String) -> Self {
+        Self
+    }
+
+    fn moved(&self, x: i32, y: i32, z: i32) -> Self {
+        Self
+    }
+
+    fn moved_and_named(&self, x: i32, y: i32, z: i32, name: String) -> Self {
+        Self
+    }
+}
+
+fn sum(first: i32, second: i32, third: i32, fourth: i32) -> i32 {
+    [first, second, third, fourth].iter().sum()
+}
+
+trait Build {
+    fn build(x: i32, y: i32, z: i32, name: String) -> Self;
+}
+
+impl Build for Point {
+    fn build(x: i32, y: i32, z: i32, name: String) -> Self {
+        Self
+    }
+}

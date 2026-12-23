@@ -2,8 +2,7 @@ use axum::extract::Request;
 use http::header::{HeaderMap, ORIGIN};
 use http::{Extensions, StatusCode, Uri};
 
-use crate::client::ClientIp;
-use crate::middleware::{Counted, Hosts, called};
+use crate::middleware::{Hosts, called};
 use crate::problem::Problem;
 use crate::reply::Result;
 
@@ -11,7 +10,7 @@ use crate::reply::Result;
 #[derive(Debug)]
 pub(super) struct Sender {
     pub(super) headers: HeaderMap,
-    /// The address of the client, and the limits that counted its message.
+    /// What the middlewares know of its request, such as the address of the client.
     pub(super) known: Extensions,
 }
 
@@ -23,18 +22,7 @@ impl Sender {
             return Err(Problem::new(StatusCode::FORBIDDEN, "MCP messages from another origin are refused."));
         }
 
-        let mut known = Extensions::new();
-        keep::<ClientIp>(request, &mut known);
-        keep::<Counted>(request, &mut known);
-
-        Ok(Self { headers: request.headers().clone(), known })
-    }
-}
-
-/// Copies what the request knows of this type, if anything.
-fn keep<T: Clone + Send + Sync + 'static>(request: &Request, known: &mut Extensions) {
-    if let Some(value) = request.extensions().get::<T>() {
-        known.insert(value.clone());
+        Ok(Self { headers: request.headers().clone(), known: request.extensions().clone() })
     }
 }
 

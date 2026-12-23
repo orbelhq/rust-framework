@@ -2,9 +2,8 @@
 
 use std::error::Error;
 
-use orbel::axum::extract::DefaultBodyLimit;
 use orbel::testing::Client;
-use orbel::{App, Config, Json, Resource, RouteError, Router};
+use orbel::{App, Config, Json, Resource, RouteError, Routes, post};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,10 +23,10 @@ async fn write(Json(note): Json<Note>) -> Resource<bool> {
 }
 
 fn client() -> Result<Client, RouteError> {
-    let long = Router::new().post("/long", write).layer(DefaultBodyLimit::max(1 << 20));
-    let routes = Router::new().post("/notes", write).mcp().merge(long);
+    let long = Routes::new([post("/long", write).max_body(1 << 20)]);
+    let routes = Routes::new([post("/notes", write).mcp()]).group("", long);
 
-    App::new(Config::default()).routes(routes).build().map(Client::new)
+    App::new(Config::default()).routes(|_| routes).build().map(Client::of)
 }
 
 /// A note whose body has this many bytes.

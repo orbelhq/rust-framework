@@ -1,4 +1,0 @@
-use super::application::Users;
-use super::domain::User;
-use super::infrastructure::table;
-use super::interface::list;
