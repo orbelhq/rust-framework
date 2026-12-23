@@ -130,10 +130,9 @@ fn part(pointer: &str) -> std::result::Result<Value, Box<dyn Error + Send + Sync
 
 #[test]
 fn names_the_api_and_its_operations() -> Test {
-    assert_eq!(part("/openapi")?, "3.1.1");
+    assert_eq!(part("/openapi")?, "3.1.0");
     assert_eq!(part("/info")?, json!({ "title": "Tickets", "version": "2.1.0" }));
     assert_eq!(part("/paths/~1v1~1tickets~1{id}/delete/operationId")?, "delete_v1_tickets_id");
-    assert_eq!(part("/paths/~1v1~1tickets~1{id}/delete/tags")?, json!(["tickets"]));
     Ok(())
 }
 
@@ -173,7 +172,7 @@ fn describes_an_input_that_contains_itself() -> Test {
 fn describes_the_parameters() -> Test {
     let sort = json!({ "type": "string", "enum": ["name", "-id"] });
     let name = json!({ "type": "string", "maxLength": 80 });
-    let page = json!({ "type": "integer", "minimum": 1, "default": 1 });
+    let page = json!({ "type": "integer", "minimum": 1, "maximum": 1_000_000_000, "default": 1 });
     let size = json!({ "type": "integer", "minimum": 1, "maximum": 100, "default": 20 });
     let expected = json!([
         { "name": "name", "in": "query", "required": false, "schema": name },
@@ -210,18 +209,20 @@ fn describes_the_answers() -> Test {
 
     assert_eq!(shown, json!({ "type": "object", "properties": { "data": ticket }, "required": ["data"] }));
     assert_eq!(part("/components/schemas/TicketResponse/properties/id/type")?, "integer");
+    assert_eq!(part("/paths/~1v1~1tickets~1{id}/get/responses/404/description")?, "Not Found");
+    assert_eq!(part("/paths/~1v1~1tickets/post/responses/400/description")?, "Bad Request");
     assert_eq!(part("/components/schemas/Problem/required")?, json!(["type", "title", "status"]));
-    assert_eq!(part("/paths/~1v1~1tickets~1{id}/get/security")?, json!([{ "bearer": [] }]));
+    assert_eq!(part("/paths/~1v1~1tickets~1{id}/get/security")?, json!([{ "Session": [] }]));
     Ok(())
 }
 
 #[test]
 fn lists_the_statuses_of_each_operation() -> Test {
     assert_eq!(statuses("/paths/~1v1~1tickets/get")?, ["200", "400", "422", "default"]);
-    assert_eq!(statuses("/paths/~1v1~1tickets/post")?, ["201", "422", "default"]);
-    assert_eq!(statuses("/paths/~1v1~1tickets~1{id}/get")?, ["200", "401", "default"]);
-    assert_eq!(statuses("/paths/~1v1~1tickets~1{id}/delete")?, ["204", "412", "default"]);
-    assert_eq!(statuses("/paths/~1{file}~1raw/get")?, ["200", "default"]);
+    assert_eq!(statuses("/paths/~1v1~1tickets/post")?, ["201", "400", "422", "default"]);
+    assert_eq!(statuses("/paths/~1v1~1tickets~1{id}/get")?, ["200", "401", "404", "default"]);
+    assert_eq!(statuses("/paths/~1v1~1tickets~1{id}/delete")?, ["204", "404", "412", "default"]);
+    assert_eq!(statuses("/paths/~1{file}~1raw/get")?, ["200", "404", "default"]);
     Ok(())
 }
 

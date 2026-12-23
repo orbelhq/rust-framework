@@ -34,19 +34,20 @@ impl<T: DeserializeOwned + JsonSchema + 'static, S: Send + Sync> FromRequest<S> 
     async fn from_request(request: Request, _: &S) -> Result<Self> {
         let contract = Contracts::find::<T>(request.extensions())?;
 
-        contract.read(read_object(request).await?).map(Self)
+        contract.read(object(&read_content(request).await?)?).map(Self)
     }
 }
 
 impl<T: JsonSchema + 'static> Describe for Json<T> {
     fn describe(operation: &mut Operation<'_>) {
         operation.body::<T>();
+        operation.refusal(StatusCode::BAD_REQUEST);
         operation.refusal(StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
 
-/// The object of the JSON body, empty without a body.
-pub(crate) async fn read_object(request: Request) -> Result<Map<String, Value>> {
+/// The JSON body, not parsed yet, empty without a body.
+pub(crate) async fn read_content(request: Request) -> Result<Bytes> {
     readable(request.headers())?;
     let (declared, method) = (media_type(request.headers()), request.method().clone());
 
@@ -61,7 +62,7 @@ pub(crate) async fn read_object(request: Request) -> Result<Map<String, Value>> 
         return Err(unsupported_media(&method));
     }
 
-    object(&content)
+    Ok(content)
 }
 
 /// The bytes of the body.
@@ -83,20 +84,21 @@ fn object(content: &[u8]) -> Result<Map<String, Value>> {
         return Ok(Map::new());
     }
 
-    parsed(content)
+    match parsed(content)? {
+        Value::Object(members) => Ok(members),
+        _ => Err(refusal("The request body must be a JSON object.")),
+    }
 }
 
-fn parsed(content: &[u8]) -> Result<Map<String, Value>> {
+/// The value of a JSON body.
+pub(crate) fn parsed(content: &[u8]) -> Result<Value> {
     let value = serde_json::from_slice(content).map_err(|_| refusal("The request body is not valid JSON."))?;
 
     if depth(&value) > MAX_DEPTH {
         return Err(refusal("The request body is nested too deeply."));
     }
 
-    match value {
-        Value::Object(members) => Ok(members),
-        _ => Err(refusal("The request body must be a JSON object.")),
-    }
+    Ok(value)
 }
 
 fn refusal(detail: &str) -> Problem {

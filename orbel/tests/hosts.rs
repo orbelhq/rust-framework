@@ -78,3 +78,13 @@ async fn takes_the_messages_of_the_pages_of_its_hosts() -> Test {
     assert_eq!(status(Config::default(), "rebound.dev", ("POST", "/mcp")).await?, StatusCode::FORBIDDEN);
     Ok(())
 }
+
+#[tokio::test]
+async fn refuses_two_hosts() -> Test {
+    let api =
+        App::new(Config::default()).routes(|_| Routes::new([get("/latest", async || Resource("latest"))])).build()?;
+    let request = Request::get("/latest").header("host", "api.example.com").header("host", "evil.dev");
+
+    assert_eq!(Client::of(api).send(request.body("".into())?).await?.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}

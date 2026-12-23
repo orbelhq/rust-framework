@@ -84,7 +84,7 @@ impl<'document> Operation<'document> {
 
     /// Asks for the bearer token of a session.
     pub(crate) fn secured(&mut self) {
-        self.members.insert(String::from("security"), json!([{ "bearer": [] }]));
+        self.members.insert(String::from("security"), json!([{ "Session": [] }]));
         self.refusal(StatusCode::UNAUTHORIZED);
     }
 

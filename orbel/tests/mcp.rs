@@ -228,9 +228,13 @@ fn refusal(answer: &Answer) -> serde_json::Result<(u16, Value)> {
 #[tokio::test]
 async fn never_leads_a_tool_to_another_route() -> Test {
     for arguments in [json!({ "key": "latest" }), json!({ "key": "" }), json!({ "key": null }), json!({})] {
-        let refused = send("tools/call", json!({ "name": "get_v1_notes_key", "arguments": arguments })).await?;
+        let mistake = call("get_v1_notes_key", arguments.clone()).await?;
 
-        assert_eq!(refusal(&refused)?, (200, json!(-32602)), "{arguments}");
+        assert_eq!(mistake.get("isError"), Some(&json!(true)), "{arguments}");
+        assert_eq!(
+            mistake.pointer("/content/0/text"),
+            Some(&json!("Send a valid value for each parameter of the path."))
+        );
     }
 
     Ok(())

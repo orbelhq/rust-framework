@@ -32,9 +32,10 @@ fn parameter(texts: Vec<String>, schema: &Value) -> Value {
     if list.is_some() { values.collect() } else { values.next_back().unwrap_or_default() }
 }
 
-/// The number or the boolean that the text writes, or the text when the schema asks for none.
+/// The number or the boolean that the text writes as JSON does, or the text when the schema asks for none. The parser
+/// takes the spaces around a value, which are not part of it.
 fn typed(text: String, schema: &Value) -> Value {
-    let read = is_scalar(schema).then(|| text.parse::<Value>().ok()).flatten();
+    let read = (is_scalar(schema) && text.trim() == text).then(|| text.parse::<Value>().ok()).flatten();
 
     read.unwrap_or(Value::String(text))
 }

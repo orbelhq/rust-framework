@@ -26,11 +26,12 @@ impl Kind {
 
     /// Tells whether a part of the path of a request, still encoded, is a value of this kind.
     pub(super) fn accepts(self, encoded: &str) -> bool {
-        percent_decode_str(encoded).decode_utf8().is_ok_and(|value| match self {
-            Self::Text => is_safe(&value),
-            Self::Integer => is_integer(&value),
-            Self::Uuid => is_uuid(&value),
-        })
+        is_encoded(encoded)
+            && percent_decode_str(encoded).decode_utf8().is_ok_and(|value| match self {
+                Self::Text => is_safe(&value),
+                Self::Integer => is_integer(&value),
+                Self::Uuid => is_uuid(&value),
+            })
     }
 
     /// The JSON Schema of the parameter, from that of the type that reads it.
@@ -42,10 +43,17 @@ impl Kind {
     }
 }
 
-/// Tells whether a text names one resource: a slash or a relative name, once decoded, could lead a file or another API
-/// elsewhere, and no storage looks for a control character.
+/// Tells whether two hexadecimal digits follow each `%`: the decoder leaves the others as they are.
+fn is_encoded(value: &str) -> bool {
+    let is_byte = |text: &str| text.bytes().take(2).filter(u8::is_ascii_hexdigit).count() == 2;
+
+    value.split('%').skip(1).all(is_byte)
+}
+
+/// Tells whether a text names one resource: a slash, which some systems also write `\`, or a relative name, once
+/// decoded, could lead a file or another API elsewhere, and no storage looks for a control character.
 fn is_safe(value: &str) -> bool {
-    !value.contains(|letter: char| letter == '/' || letter.is_control()) && value != "." && value != ".."
+    !value.contains(|letter: char| matches!(letter, '/' | '\\') || letter.is_control()) && value != "." && value != ".."
 }
 
 /// Tells whether a text is an integer from 0, in the only way to write it.

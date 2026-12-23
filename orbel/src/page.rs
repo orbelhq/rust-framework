@@ -14,10 +14,14 @@ impl Paging {
     /// The most records of a page.
     pub const MAX_SIZE: u32 = 100;
 
-    /// The page `number`, from 1, of `size` records, from 1 to [`MAX_SIZE`](Self::MAX_SIZE); `None` out of range.
+    /// The last page that a client may ask for.
+    pub const MAX_NUMBER: u32 = 1_000_000_000;
+
+    /// The page `number`, from 1 to [`MAX_NUMBER`](Self::MAX_NUMBER), of `size` records, from 1 to
+    /// [`MAX_SIZE`](Self::MAX_SIZE); `None` out of range.
     #[must_use]
     pub fn new(number: u32, size: u32) -> Option<Self> {
-        let in_range = number >= 1 && (1..=Self::MAX_SIZE).contains(&size);
+        let in_range = (1..=Self::MAX_NUMBER).contains(&number) && (1..=Self::MAX_SIZE).contains(&size);
 
         in_range.then_some(Self { number, size })
     }
@@ -52,6 +56,7 @@ impl Default for Paging {
 
 /// The position of a page in its list, answered as `meta`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[schemars(rename = "PageMeta")]
 pub struct Meta {
     /// The number of the page, from 1.
     pub page: u32,

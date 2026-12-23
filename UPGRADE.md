@@ -7,6 +7,12 @@ Before 1.0, any version may need a change. The three crates move together: write
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
+## From 0.1.0-alpha.7 to the next version
+
+- Nothing changes in the code of a project. A client that was generated from the OpenAPI document finds the scheme
+  `Session` instead of `bearer`, `PageMeta` instead of `Meta`, and no `tags`.
+- An email address without a dot in its domain is refused.
+
 ## From 0.1.0-alpha.6 to 0.1.0-alpha.7
 
 - An API with an idempotent route needs its table before it starts: `cargo orbel make migration idempotency`, then

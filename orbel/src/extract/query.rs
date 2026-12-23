@@ -1,5 +1,3 @@
-use std::str::FromStr;
-
 use axum::extract::FromRequestParts;
 use http::StatusCode;
 use http::request::Parts;
@@ -41,7 +39,8 @@ impl<S: Sync> FromRequestParts<S> for Paging {
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
         paging(parts.uri.query().unwrap_or_default()).ok_or_else(|| {
-            let detail = format!("Send page from 1, and per_page from 1 to {}.", Self::MAX_SIZE);
+            let detail =
+                format!("Use page between 1 and {} and per_page between 1 and {}.", Self::MAX_NUMBER, Self::MAX_SIZE);
 
             Problem::new(StatusCode::BAD_REQUEST, detail)
         })
@@ -50,9 +49,10 @@ impl<S: Sync> FromRequestParts<S> for Paging {
 
 impl Describe for Paging {
     fn describe(operation: &mut Operation<'_>) {
+        let number = json!({ "type": "integer", "minimum": 1, "maximum": Self::MAX_NUMBER, "default": 1 });
         let size = json!({ "type": "integer", "minimum": 1, "maximum": Self::MAX_SIZE, "default": Self::DEFAULT_SIZE });
 
-        operation.parameter(in_query("page", &json!({ "type": "integer", "minimum": 1, "default": 1 })));
+        operation.parameter(in_query("page", &number));
         operation.parameter(in_query("per_page", &size));
         operation.refusal(StatusCode::BAD_REQUEST);
     }
@@ -66,9 +66,10 @@ fn paging(query: &str) -> Option<Paging> {
     Paging::new(parameter(query, "page", 1)?, parameter(query, "per_page", Paging::DEFAULT_SIZE)?)
 }
 
-/// The number of the parameter `name`, `default` when it is missing or empty, `None` when it is no number.
-fn parameter<T: FromStr>(query: &str, name: &str, default: T) -> Option<T> {
-    let sent = form_urlencoded::parse(query.as_bytes()).find(|(key, text)| key == name && !text.is_empty());
+/// The last number of the parameter `name`, `default` when it is missing or empty, `None` when it is no number in the
+/// only way to write it: `+1` and `01` are none.
+fn parameter(query: &str, name: &str, default: u32) -> Option<u32> {
+    let sent = form_urlencoded::parse(query.as_bytes()).filter(|(key, text)| key == name && !text.is_empty()).last();
 
-    sent.map_or(Some(default), |(_, text)| text.parse().ok())
+    sent.map_or(Some(default), |(_, text)| text.parse().ok().filter(|number: &u32| number.to_string() == text))
 }

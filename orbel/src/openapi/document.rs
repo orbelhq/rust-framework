@@ -8,8 +8,7 @@ use super::operation::{Operation, describe_header};
 use crate::conditional::{TAG_ROLE, is_change};
 use crate::config::Config;
 use crate::input::Contracts;
-use crate::router::{Kind, Kinds, Route, RouteError, Segment};
-use crate::version::is_version;
+use crate::router::{Kind, Kinds, Route, RouteError};
 
 /// What the types of the handlers say of the routes.
 #[derive(Debug)]
@@ -49,12 +48,12 @@ pub(crate) fn document(config: &Config, routes: &[Route]) -> Result<Document, Ro
 /// The `OpenAPI` document of these paths.
 fn whole(config: &Config, paths: &BTreeMap<String, Map<String, Value>>, schemas: &Map<String, Value>) -> Value {
     json!({
-        "openapi": "3.1.1",
+        "openapi": "3.1.0",
         "info": { "title": config.name, "version": config.version },
         "paths": paths,
         "components": {
             "schemas": schemas,
-            "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer" } }
+            "securitySchemes": { "Session": { "type": "http", "scheme": "bearer" } }
         }
     })
 }
@@ -95,7 +94,6 @@ fn operation(route: &Route, mut operation: Operation<'_>) -> Result<Described, R
     let described = operation.finish(&route.path().names());
     let (mut members, kinds) = described.ok_or_else(|| RouteError::Parameters(route.to_string()))?;
     members.insert(String::from("operationId"), route.name().into());
-    members.insert(String::from("tags"), domain(route).into_iter().collect());
     members.extend(route.summary_text().map(|summary| (String::from("summary"), summary.into())));
     Ok((members, kinds))
 }
@@ -149,12 +147,4 @@ fn is_under(path: &str, folder: &str) -> bool {
     let id = path.strip_prefix(folder.trim_end_matches('/')).and_then(|rest| rest.strip_prefix("/{"));
 
     id.is_some_and(|id| !id.contains('/'))
-}
-
-/// The first word of the path after its version.
-fn domain(route: &Route) -> Option<&str> {
-    route.path().segments().find_map(|segment| match segment {
-        Segment::Fixed(word) if !is_version(word) => Some(word),
-        _ => None,
-    })
 }

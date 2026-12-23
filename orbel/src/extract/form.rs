@@ -72,6 +72,7 @@ impl<T: DeserializeOwned + JsonSchema + 'static, S: Send + Sync> FromRequest<S> 
 impl<T: JsonSchema + 'static> Describe for Form<T> {
     fn describe(operation: &mut Operation<'_>) {
         operation.form::<T>();
+        operation.refusal(StatusCode::BAD_REQUEST);
         operation.refusal(StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

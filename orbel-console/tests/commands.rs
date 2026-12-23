@@ -145,7 +145,7 @@ async fn prints_or_writes_the_document() -> Test {
     let written = orbel(folder.path(), &["openapi", "--output", "openapi.json"]).await?;
     let file = folder.path().join("openapi.json");
 
-    assert_eq!(printed.get("openapi"), Some(&json!("3.1.1")));
+    assert_eq!(printed.get("openapi"), Some(&json!("3.1.0")));
     assert_eq!(written.output, format!("Written: {}\n", file.display()));
     assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(file)?)?, printed);
     Ok(())

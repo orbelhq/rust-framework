@@ -54,8 +54,18 @@ fn reads_the_records_of_a_page() {
 }
 
 #[tokio::test]
+async fn takes_the_last_page_of_a_repeated_key() -> Test {
+    let position = client()?.get("/pages?page=x&page=2").await?.at("/meta/page")?;
+
+    assert_eq!(position, 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn refuses_a_page_out_of_range() -> Test {
-    for query in ["page=0", "page=-1", "page=x", "per_page=0", "per_page=101"] {
+    for query in
+        ["page=0", "page=-1", "page=x", "page=01", "page=%2B1", "page=1000000001", "per_page=0", "per_page=101"]
+    {
         let answer = client()?.get(&format!("/pages?{query}")).await?;
         assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{query}");
     }
