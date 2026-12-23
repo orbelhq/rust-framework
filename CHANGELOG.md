@@ -16,6 +16,12 @@ All notable changes to this project are documented in this file. The format foll
   a client, for a handler, and for the requests in flight once it stops.
 - `instance` in every problem: `urn:orbel:request:` and the id of the request, which the log has too.
 - `Idempotent-Replayed: true` on an answer that an `Idempotency-Key` already got.
+- `App::checks(ping_queue)`: what the API needs besides its database. The server does not start without it, and
+  `GET /ready` answers `503`.
+- `ACCESS_LOG_LEVEL` and `Config::access_log_level`, `debug` unless they are set: the level of the line that each request
+  writes in the log.
+- `Accept-Patch` on `OPTIONS` and on a `405`, for a path with a `PATCH`, and on the `415` of one that reads a form.
+- `OPTIONS *`, and a target that is a whole URL, `GET http://api.example.com/v1/users`: its host counts, not the header.
 
 ### Changed
 
@@ -31,11 +37,16 @@ All notable changes to this project are documented in this file. The format foll
   layer.
 - **Breaking:** a handler that takes more than `WRITE_TIMEOUT`, 60 seconds, answers `503`, and its transaction is rolled
   back.
+- **Breaking:** a body whose `Content-Type` names another charset than UTF-8 answers `415`, and is not decoded.
 - The `409` of a request that still runs says in `Retry-After` what is left of its lease, instead of `1`.
 
 ### Fixed
 
 - `?page=` is a parameter left out, not a wrong number.
+- A short text says `Vary: Accept-Encoding` as a long one does, and so does a `304`: a cache could give the short version
+  to every client.
+- `Allow` names `OPTIONS`, which every path answers.
+- A line of the log says its request with `LOG_LEVEL=warn` and `error` too: it had neither its id nor its path.
 - A client that takes nothing of its answer no longer holds its connection without end.
 
 ## [0.1.0-alpha.6] - 2026-12-23

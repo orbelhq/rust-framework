@@ -8,6 +8,7 @@ use tower_sessions_core::SessionStore;
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::deprecation::{Deprecation, Deprecations};
+use crate::health::{Checks, Fault};
 use crate::router::{Middleware, Route, Routes};
 use crate::server::log;
 use crate::session::Sessions;
@@ -40,7 +41,8 @@ pub(crate) type Around = Box<dyn Fn(axum::Router) -> axum::Router + Send + Sync>
 /// # assert!(api(Config::default()).build().is_ok());
 /// ```
 ///
-/// Every API answers `GET /health`, and `GET /ready`: `503` when its database does not answer. A load balancer sends
+/// Every API answers `GET /health`, and `GET /ready`: `503` when its database, or what it
+/// [checks](Self::checks), does not answer. A load balancer sends
 /// requests to the instance only while it is ready. `GET /health` never looks at the database: an orchestrator that
 /// restarts the API on a failure would restart it in vain. No middleware runs around them: let the proxy keep these
 /// paths for the probes. In debug, `GET /docs` shows the routes and `GET /openapi.json` their document.
@@ -53,6 +55,7 @@ pub struct App {
     pub(crate) deprecations: Deprecations,
     migrations: Option<Migrator>,
     pub(crate) seeds: Seeds,
+    pub(crate) checks: Checks,
 }
 
 impl App {
@@ -68,6 +71,7 @@ impl App {
             deprecations: Deprecations::default(),
             migrations: None,
             seeds: Vec::new(),
+            checks: Checks::default(),
         }
     }
 
@@ -170,6 +174,19 @@ impl App {
         self
     }
 
+    /// Adds what the API needs besides its database: `checks(ping_queue)`, for an `async fn ping_queue() -> Result<(),
+    /// QueueError>`, or a closure that returns such a future.
+    ///
+    /// The API does not [`run`](Self::run) while one fails, and `GET /ready` answers `503` for as long as it does.
+    #[must_use]
+    pub fn checks<E: Into<Fault> + 'static, Asked>(mut self, check: impl Fn() -> Asked + Send + Sync + 'static) -> Self
+    where
+        Asked: Future<Output = Result<(), E>> + Send + 'static,
+    {
+        self.checks.add(check);
+        self
+    }
+
     /// The migrations declared, if any.
     #[must_use]
     pub const fn migrator(&self) -> Option<&Migrator> {
@@ -194,8 +211,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// When the API cannot be [built](Self::build), its database does not answer or has no table for
-    /// the keys of its idempotent routes, or the address cannot be listened on.
+    /// When the API cannot be [built](Self::build), its database or what it [checks](Self::checks) does not answer, the
+    /// table for the keys of its idempotent routes is missing, or the address cannot be listened on.
     pub async fn run(self) -> Result<(), Box<dyn Error + Send + Sync>> {
         log(self.config.log_level);
         let api = self.build()?;

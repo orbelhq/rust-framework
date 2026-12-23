@@ -27,6 +27,7 @@ infer.workspace = true
 ipnet.workspace = true
 jsonschema.workspace = true
 matchit.workspace = true
+mime.workspace = true
 percent-encoding.workspace = true
 schemars = { workspace = true, features = ["derive"] }
 sea-query.workspace = true

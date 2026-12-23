@@ -26,7 +26,13 @@ async fn read_form(Form(Nothing {}): Form<Nothing>) -> NoContent {
 
 /// The answer to a body of this type, in this coding.
 async fn send((method, path): (&str, &str), media: &str, coding: &str) -> Outcome<Answer> {
-    let routes = Routes::new([post("/", read), patch("/", read), post("/form", read_form)]);
+    let routes = Routes::new([
+        post("/", read),
+        patch("/", read),
+        post("/form", read_form),
+        patch("/form", read_form),
+        post("/avatar", read_form),
+    ]);
     let client = Client::of(App::new(Config::default()).routes(|_| routes).build()?);
     let content = if path == "/form" { "--a--\r\n" } else { "{}" };
     let request = http::Request::builder().method(method).uri(path);
@@ -63,5 +69,36 @@ async fn says_what_a_patch_takes() -> Outcome<()> {
     assert_eq!(created.header("accept-patch"), None);
     assert_eq!([changed, created, list].map(|answer| answer.status()), [StatusCode::UNSUPPORTED_MEDIA_TYPE; 3]);
     assert_eq!(send(("PATCH", "/"), "application/json", "").await?.status(), StatusCode::NO_CONTENT);
+    for (method, path, taken) in [
+        ("OPTIONS", "/", Some("application/json")),
+        ("PUT", "/", Some("application/json")),
+        ("OPTIONS", "/form", Some("multipart/form-data")),
+        ("PATCH", "/form", Some("multipart/form-data")),
+        ("OPTIONS", "/avatar", None),
+    ] {
+        let answer = send((method, path), "text/plain", "").await?;
+        assert_eq!(answer.header("accept-patch"), taken, "{method} {path}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn reads_utf_8_alone() -> Outcome<()> {
+    let refused = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+
+    for (path, media, status) in [
+        ("/", "application/json; charset=iso-8859-1", refused),
+        ("/", "application/json; Charset=\"UTF-16\"", refused),
+        ("/form", "multipart/form-data; boundary=a; charset=latin1", refused),
+        ("/", "application/json; charset=\"UTF-8\"", StatusCode::NO_CONTENT),
+        ("/", "application/json; charset=us-ascii", StatusCode::NO_CONTENT),
+        ("/", "application/json; profile=\"a; charset=latin1\"", StatusCode::NO_CONTENT),
+    ] {
+        assert_eq!(send(("POST", path), media, "").await?.status(), status, "{media}");
+    }
+
+    let answer = send(("POST", "/"), "application/json; charset=utf-16", "").await?;
+    assert_eq!(answer.at("/detail")?, "Send the body in UTF-8.");
     Ok(())
 }

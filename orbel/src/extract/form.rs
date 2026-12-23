@@ -7,7 +7,7 @@ use tempfile::{NamedTempFile, TempPath};
 use tokio::io::AsyncWriteExt;
 use tokio::task::spawn_blocking;
 
-use super::{in_time, is_form, time_to_read, too_large, uncompressed};
+use super::{FORM, in_time, is_form, readable, refused_media, time_to_read, too_large};
 use crate::input::{Contracts, Sent};
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
@@ -59,10 +59,10 @@ impl<T: DeserializeOwned + JsonSchema + 'static, S: Send + Sync> FromRequest<S> 
 
     async fn from_request(request: Request, _: &S) -> Result<Self> {
         let contract = Contracts::find::<T>(request.extensions())?;
-        uncompressed(request.headers())?;
+        readable(request.headers())?;
 
         if !is_form(request.headers()) {
-            return Err(Problem::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send the body as multipart/form-data."));
+            return Err(refused_media(request.method(), FORM));
         }
 
         contract.read_form(sent(request).await?).map(Self)

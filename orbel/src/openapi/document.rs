@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use http::Method;
+use http::{HeaderValue, Method};
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
@@ -125,6 +125,15 @@ pub(crate) fn shows_resource(openapi: &Value, route: &Route) -> bool {
     let mut reads = created.chain([changed]).filter(|(read, _)| read.is_some());
 
     route.method() != Method::GET && reads.any(|(read, status)| of(&path, &method, status) == read)
+}
+
+/// The media type of the body that the route reads, if any.
+pub(crate) fn body_type(openapi: &Value, route: &Route) -> Option<HeaderValue> {
+    let method = route.method().as_str().to_ascii_lowercase();
+    let operation = openapi.get("paths")?.get(route.path().to_string())?.get(method)?;
+    let content = operation.pointer("/requestBody/content")?.as_object()?;
+
+    content.keys().next().and_then(|media| HeaderValue::from_str(media).ok())
 }
 
 /// The name of the resource that an answer of an operation shows.

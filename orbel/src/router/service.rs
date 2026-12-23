@@ -11,9 +11,9 @@ use http::header::{IF_MATCH, IF_NONE_MATCH};
 use http::{Method, StatusCode};
 use tower::{Layer, Service};
 
+use super::Route;
 use super::kind::Kind;
 use super::template::Template;
-use super::{Route, refuse_method};
 use crate::conditional::{compared, tagged_write};
 use crate::extract::no_route;
 use crate::outgoing::kept;
@@ -110,9 +110,9 @@ impl Route {
     }
 }
 
-/// All the methods of one path, which answers `404` first when a value of the path is not of its kind.
-pub(super) fn checked(path: Template, kinds: Vec<Kind>, service: MethodRouter) -> MethodRouter {
-    service.fallback(refuse_method).layer(from_fn_with_state(Arc::new((path, kinds)), check_values))
+/// All the methods of one path, which answers `404` first when a value of it is not of its kind.
+pub(super) fn checked(path: (Template, Vec<Kind>), service: MethodRouter) -> MethodRouter {
+    service.layer(from_fn_with_state(Arc::new(path), check_values))
 }
 
 async fn check_values(

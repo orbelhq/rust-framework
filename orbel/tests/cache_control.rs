@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use orbel::axum::response::{IntoResponse, Response};
 use orbel::testing::{Answer, Client};
-use orbel::{App, Config, Problem, Resource, Result, RouteError, Routes, StatusCode, get, header, post};
+use orbel::{
+    App, Config, NoContent, Problem, Resource, Result, RouteError, Routes, StatusCode, delete, get, header, post,
+};
 
 type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -89,4 +91,15 @@ fn refuses_to_keep_a_write_or_for_no_time() {
         let refused = App::new(Config::default()).routes(|_| Routes::new([route])).build().err();
         assert!(matches!(refused, Some(RouteError::Cache(refused)) if refused == name), "{name}");
     }
+}
+
+/// Only a path without a version depends on `Accept-Version`.
+#[tokio::test]
+async fn varies_by_version_when_the_path_has_none() -> Outcome<()> {
+    let app = App::new(Config::default()).version(1, |_| Routes::new([delete("/rates", async || NoContent)]));
+    let client = Client::of(app.build()?).with_header("accept-version".parse()?, "1".parse()?);
+
+    assert_eq!(client.delete("/rates").await?.header("vary"), Some("Accept-Version"));
+    assert_eq!(client.delete("/v1/rates").await?.header("vary"), None);
+    Ok(())
 }

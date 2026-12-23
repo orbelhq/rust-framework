@@ -9,10 +9,13 @@ mod template;
 use std::collections::BTreeMap;
 use std::{fmt, mem};
 
+use axum::response::{IntoResponse, Response};
 use axum::routing::MethodRouter;
-use http::{Method, StatusCode, Uri};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use http::{HeaderValue, Method, StatusCode, Uri};
 
-use crate::extract::no_route;
+use crate::extract::{ACCEPT_PATCH, no_route};
 use crate::problem::Problem;
 use crate::reply::{NoContent, Result};
 
@@ -127,18 +130,19 @@ pub(crate) type Kinds = BTreeMap<String, Vec<Kind>>;
 
 /// The router of Axum, which answers `404` and `405` as problem details.
 pub(crate) fn into_axum(routes: &[Route], kinds: &Kinds) -> axum::Router {
-    let mut paths: BTreeMap<String, (Template, MethodRouter)> = BTreeMap::new();
+    let mut paths: BTreeMap<String, (Template, Option<HeaderValue>, MethodRouter)> = BTreeMap::new();
 
     for route in routes {
-        let new = || (route.path().clone(), MethodRouter::new());
-        let (_, service) = paths.entry(route.path().to_string()).or_insert_with(new);
+        let new = || (route.path().clone(), None, MethodRouter::new());
+        let (_, patch, service) = paths.entry(route.path().to_string()).or_insert_with(new);
         *service = mem::take(service).merge(route.service());
+        *patch = patch.take().or_else(|| route.patch_type());
     }
 
-    let served = paths.into_iter().fold(axum::Router::new(), |router, (path, (template, service))| {
+    let served = paths.into_iter().fold(axum::Router::new(), |router, (path, (template, patch, service))| {
         let kinds = kinds.get(&path).cloned().unwrap_or_default();
 
-        router.route(&path, checked(template, kinds, service))
+        router.route(&path, checked((template, kinds), service.fallback(refusal(patch))))
     });
 
     served.fallback(refuse_path)
@@ -146,6 +150,15 @@ pub(crate) fn into_axum(routes: &[Route], kinds: &Kinds) -> axum::Router {
 
 async fn refuse_path(uri: Uri) -> Problem {
     no_route(uri.path())
+}
+
+/// The handler of the methods that a path does not take, which names the type that its `PATCH` does (RFC 5789 §3.1).
+fn refusal(patch: Option<HeaderValue>) -> impl Fn(Method, Uri) -> BoxFuture<'static, Response> + Clone {
+    move |method, uri| {
+        let accepted = patch.clone().map(|media| [(ACCEPT_PATCH, media)]);
+
+        async move { (accepted, refuse_method(method, uri).await).into_response() }.boxed()
+    }
 }
 
 /// The answer on a path that does not take the method: `204` to `OPTIONS`, `405` to another one. Axum adds `Allow`.

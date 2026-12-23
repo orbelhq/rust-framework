@@ -7,57 +7,57 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use http::StatusCode;
 use http::header::{
-    AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, COOKIE, HeaderMap, HeaderName, HeaderValue,
-    REFERRER_POLICY, SET_COOKIE, VARY, X_CONTENT_TYPE_OPTIONS,
+    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, COOKIE, HeaderMap, HeaderName,
+    HeaderValue, REFERRER_POLICY, SET_COOKIE, VARY, X_CONTENT_TYPE_OPTIONS,
 };
+use http::{Method, StatusCode};
 use tokio::time::timeout;
 use tower::util::BoxCloneSyncService;
 use tower::{ServiceBuilder, ServiceExt};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
-use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
-use tracing::Span;
+use tracing::{Level, Span};
 
-use crate::gzip::{compression, tagged};
+use crate::config::Config;
+use crate::gzip::{compression, negotiated};
 use crate::problem::{Problem, with_instance};
-use crate::reply::Result;
+use crate::reply::{NoContent, Result};
 use crate::version::{has_version, without_last_slash};
 
 /// A whole API as one service of tower.
 pub(crate) type ApiService = BoxCloneSyncService<Request, Response, std::convert::Infallible>;
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+/// What a browser may do of an answer, unless its handler says it.
+const SECURITY: [(HeaderName, HeaderValue); 3] = [
+    (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+    (CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'")),
+    (REFERRER_POLICY, HeaderValue::from_static("no-referrer")),
+];
 /// The most characters of a request id that a client gives.
 const MAX_ID_LENGTH: usize = 64;
 
 /// Gives each request an id and a span in the log, and each answer its default headers, unless a handler set others.
-pub(crate) fn finished(routes: axum::Router, write: Duration) -> ApiService {
+pub(crate) fn finished(routes: axum::Router, config: &Config) -> ApiService {
+    let line = on_response(config.access_log_level);
     let trace =
-        TraceLayer::new_for_http().make_span_with(span).on_request(()).on_failure(()).on_response(log).on_eos(());
+        TraceLayer::new_for_http().make_span_with(span).on_request(()).on_failure(()).on_response(line).on_eos(());
     let service = ServiceBuilder::new()
         .map_request(without_unsafe_id)
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(trace)
-        .layer(fixed(X_CONTENT_TYPE_OPTIONS, "nosniff"))
-        .layer(fixed(CONTENT_SECURITY_POLICY, "default-src 'none'; frame-ancestors 'none'"))
-        .layer(fixed(REFERRER_POLICY, "no-referrer"))
         .layer(from_fn(finish))
-        .map_response(tagged)
+        .map_response(negotiated)
         .layer(compression())
         .layer(from_fn(named))
-        .map_response(without_false_length)
-        .layer(from_fn_with_state(write, in_time))
+        .map_response(|response| with_options(without_false_length(response)))
+        .layer(from_fn_with_state(config.timeouts.write, in_time))
         .map_request(without_last_slash)
-        .service(routes);
+        .service(routes.layer(from_fn(ping)));
 
     BoxCloneSyncService::new(service.map_response(IntoResponse::into_response))
-}
-
-fn fixed(name: HeaderName, value: &'static str) -> SetResponseHeaderLayer<HeaderValue> {
-    SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value))
 }
 
 /// The span of a request. Its query string stays out of the log, as it may hold a secret.
@@ -65,7 +65,8 @@ fn span(request: &Request) -> Span {
     let id = request.headers().get(REQUEST_ID).map(tracing::field::debug);
     let trace_id = trace_id(request.headers());
 
-    tracing::info_span!("request", id, trace_id, method = %request.method(), path = request.uri().path())
+    // At the highest level: whatever `LOG_LEVEL` leaves out, a line that it keeps says its request.
+    tracing::error_span!("request", id, trace_id, method = %request.method(), path = request.uri().path())
 }
 
 /// The trace that a request belongs to, which a valid `traceparent` names (W3C Trace Context): a version, a trace of 16
@@ -91,8 +92,22 @@ fn is_id(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn log<B>(response: &http::Response<B>, duration: Duration, _: &Span) {
-    tracing::debug!(status = response.status().as_u16(), ?duration, "answered");
+/// What writes the line of each request.
+fn on_response(level: Level) -> impl Fn(&Response, Duration, &Span) + Clone {
+    move |response, duration, _| log(level, response.status(), duration)
+}
+
+/// Writes the line of a request. The macros of `tracing` take a level that is known when they are compiled.
+fn log(level: Level, status: StatusCode, duration: Duration) {
+    let status = status.as_u16();
+
+    match level {
+        Level::ERROR => tracing::error!(status, ?duration, "answered"),
+        Level::WARN => tracing::warn!(status, ?duration, "answered"),
+        Level::INFO => tracing::info!(status, ?duration, "answered"),
+        Level::DEBUG => tracing::debug!(status, ?duration, "answered"),
+        Level::TRACE => tracing::trace!(status, ?duration, "answered"),
+    }
 }
 
 /// The answer to a panic of a handler: that of an internal error.
@@ -157,16 +172,39 @@ fn is_signed(headers: &HeaderMap) -> bool {
     [AUTHORIZATION, COOKIE].iter().any(|name| headers.contains_key(name))
 }
 
-/// Sets the headers of an answer that depend on its request.
+/// Sets the headers that every answer has, unless its handler set them.
 async fn finish(request: Request, next: Next) -> Response {
     let signed = is_signed(request.headers());
     let unversioned = !has_version(request.uri().path());
     let mut response = next.run(request).await;
     let cache = cache_control(&response, signed);
-    response.headers_mut().entry(CACHE_CONTROL).or_insert(cache);
+
+    for (name, value) in SECURITY.into_iter().chain([(CACHE_CONTROL, cache)]) {
+        response.headers_mut().entry(name).or_insert(value);
+    }
 
     if unversioned {
         response.headers_mut().append(VARY, HeaderValue::from_static("Accept-Version"));
+    }
+
+    response
+}
+
+/// Answers `OPTIONS *`, which asks about the server and not about one of its paths (RFC 9110 §9.3.7).
+async fn ping(request: Request, next: Next) -> Response {
+    let is_ping = request.method() == Method::OPTIONS && request.uri().path() == "*";
+
+    if is_ping { NoContent.into_response() } else { next.run(request).await }
+}
+
+/// Adds `OPTIONS` to the methods of a path: Axum names those that have a handler, and the API answers it on each path.
+fn with_options(mut response: Response) -> Response {
+    let methods = response.headers().get(ALLOW).and_then(|methods| methods.to_str().ok()).unwrap_or("OPTIONS");
+
+    if !methods.contains("OPTIONS")
+        && let Ok(methods) = HeaderValue::try_from(format!("{methods},OPTIONS"))
+    {
+        response.headers_mut().insert(ALLOW, methods);
     }
 
     response
