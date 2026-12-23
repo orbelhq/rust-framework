@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.0-alpha.9] - 2026-12-23
+
 ### Changed
 
 - A `Problem` is logged once the middlewares have run, and no longer where it becomes an answer: one whose client left, or
