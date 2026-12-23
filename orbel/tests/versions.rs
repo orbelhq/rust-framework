@@ -3,7 +3,8 @@
 use std::error::Error;
 
 use orbel::axum::extract::FromRequestParts;
-use orbel::axum::response::IntoResponse;
+use orbel::axum::response::{IntoResponse, Response};
+use orbel::openapi::{Describe, Operation};
 use orbel::testing::{Answer, Client};
 use orbel::{
     App, Config, Created, NoContent, Path, Precondition, Resource, Result, RouteError, Routes, StatusCode, StoreError,
@@ -61,6 +62,26 @@ async fn close(Path(_): Path<i64>) -> Versioned<Resource<&'static str>> {
     Versioned { version: 2, answer: Resource("closed") }
 }
 
+/// An answer that creates a book, `201`, or shows the one that is there, `200`.
+struct Shelved(Book);
+
+impl Describe for Shelved {
+    fn describe(operation: &mut Operation<'_>) {
+        Created::<Book>::describe(operation);
+        Resource::<Book>::describe(operation);
+    }
+}
+
+impl IntoResponse for Shelved {
+    fn into_response(self) -> Response {
+        Resource(self.0).into_response()
+    }
+}
+
+async fn shelve() -> Shelved {
+    Shelved(EMMA)
+}
+
 async fn remove(Path(_): Path<i64>) -> NoContent {
     NoContent
 }
@@ -74,10 +95,15 @@ fn books() -> Routes {
         post("/sales", sell),
         post("/close", close),
         post("/copies", copy),
+        get("/loan", show),
+        post("/loan", show),
+        delete("/loan", show),
     ]);
     let imports = Routes::new([get("/{id}", show), post("", import)]);
 
-    Routes::new([post("/books", create)]).group("/books/{id}", book).group("/imports", imports)
+    let shelf = Routes::new([get("/{id}", show), post("", shelve)]);
+
+    Routes::new([post("/books", create)]).group("/shelf", shelf).group("/books/{id}", book).group("/imports", imports)
 }
 
 fn client() -> std::result::Result<Client, RouteError> {
@@ -112,6 +138,22 @@ fn describes_the_headers_of_a_success() -> Outcome<()> {
     assert_eq!(headers(paths, "/v1/books/{id}/copies", "post"), ["Location"]);
     assert_eq!(headers(paths, "/v1/books/{id}/sales", "post"), none);
     assert_eq!(headers(paths, "/v1/books/{id}", "delete"), none);
+    Ok(())
+}
+
+/// Only its handler knows the version of what a `POST` or a `DELETE` shows.
+#[tokio::test]
+async fn gives_no_digest_to_the_200_of_a_post_or_a_delete() -> Outcome<()> {
+    let client = client()?;
+    let paths = client.api().openapi().get("paths").ok_or("no paths")?;
+    let none: [&str; 0] = [];
+
+    assert_eq!(headers(paths, "/v1/books/{id}/loan", "post"), none);
+    assert_eq!(headers(paths, "/v1/books/{id}/loan", "delete"), none);
+    assert_eq!(headers(paths, "/v1/shelf", "post"), ["Location", "ETag"]);
+    assert_eq!(send(None, "POST", "/v1/books/1/loan").await?.header("etag"), None);
+    assert_eq!(send(None, "DELETE", "/v1/books/1/loan").await?.header("etag"), None);
+    assert_eq!(send(None, "POST", "/v1/shelf").await?.header("etag"), None);
     Ok(())
 }
 
