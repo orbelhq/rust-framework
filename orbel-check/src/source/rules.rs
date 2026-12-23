@@ -1,11 +1,12 @@
 use std::path::Path;
 
 use proc_macro2::Ident;
-use syn::{Attribute, Block, Expr, Signature};
+use syn::{Attribute, Block, Expr, ItemMacro, Signature};
 
 use super::Checker;
 use super::attributes::{derived, refusals};
 use crate::condition::is_without_feature;
+use crate::macros::{Rule, rules};
 use crate::meter;
 use crate::names;
 use crate::signature;
@@ -81,7 +82,22 @@ impl Checker<'_> {
     }
 
     pub(super) fn function(&mut self, signature: &Signature, body: &Block) {
-        self.breaches(&signature.ident, &meter::breaches(signature, body));
+        self.breaches(&signature.ident, &meter::breaches(body, signature::lists_routes(signature)));
+    }
+
+    /// The rules of a `macro_rules!`, each measured as a function, or none when one of them cannot be read. A file of a
+    /// domain has none: a path made of the names that it takes would pass its role.
+    pub(super) fn macro_rules(&mut self, node: &ItemMacro) -> Option<Vec<Rule>> {
+        let name = node.ident.as_ref()?;
+        let rules = rules(node.mac.tokens.clone()).filter(|_| self.place.is_none())?;
+        self.declared(name);
+
+        for rule in &rules {
+            rule.names.iter().for_each(|taken| self.name(taken));
+            self.breaches(name, &meter::breaches(&rule.body, false));
+        }
+
+        Some(rules)
     }
 
     /// The value of a constant, whose closures are functions.

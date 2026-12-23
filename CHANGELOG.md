@@ -18,6 +18,8 @@ All notable changes to this project are documented in this file. The format foll
   three.
 - The check no longer counts the extractors of a handler as parameters, nor the lines of a function that only lists
   routes. `clippy.toml`, a pinned file, leaves both limits to the strict rules.
+- The check takes a `macro_rules!` that it can read, outside the domains: one that takes expressions and names, and writes
+  statements without a repetition. Each of its rules is measured as a function.
 - `page` goes up to 1000000000, `+1` and `01` are no pages, and the last `page` of a repeated key counts, as for the other
   parameters. `Paging::new` refuses a number beyond `Paging::MAX_NUMBER`.
 - An email address has a domain with a dot: `ada@localhost` is refused, and so is `Ada <ada@example.com>`.

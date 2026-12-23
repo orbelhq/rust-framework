@@ -32,6 +32,7 @@ use current::Current;
 use row::FromAnyRow;
 
 pub use check::Check;
+pub(crate) use engine::on_engine;
 pub use error::StorageError;
 #[cfg(feature = "sqlite")]
 pub(crate) use error::is_busy;

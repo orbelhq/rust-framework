@@ -10,7 +10,7 @@ use sqlx::Transaction;
 use sqlx::pool::PoolConnection;
 use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard, OwnedMutexGuard};
 
-use super::engine::Engine;
+use super::engine::{Engine, on_engine};
 use super::{StorageError, records};
 use crate::database::Pool;
 
@@ -26,14 +26,7 @@ pub(super) enum Link {
 
 impl Link {
     pub(super) fn to(pool: &Pool) -> Self {
-        match pool {
-            #[cfg(feature = "sqlite")]
-            Pool::Sqlite(pool) => Self::Sqlite(Source::Pool(pool.clone())),
-            #[cfg(feature = "postgres")]
-            Pool::Postgres(pool) => Self::Postgres(Source::Pool(pool.clone())),
-            #[cfg(feature = "mysql")]
-            Pool::MySql(pool) => Self::MySql(Source::Pool(pool.clone())),
-        }
+        on_engine!(Pool => Self, pool, |pool| Source::Pool(pool.clone()))
     }
 }
 
@@ -50,14 +43,7 @@ pub(super) enum Place {
 
 impl From<Place> for Link {
     fn from(place: Place) -> Self {
-        match place {
-            #[cfg(feature = "sqlite")]
-            Place::Sqlite(slot) => Self::Sqlite(Source::Transaction(slot)),
-            #[cfg(feature = "postgres")]
-            Place::Postgres(slot) => Self::Postgres(Source::Transaction(slot)),
-            #[cfg(feature = "mysql")]
-            Place::MySql(slot) => Self::MySql(Source::Transaction(slot)),
-        }
+        on_engine!(Place => Self, place, |slot| Source::Transaction(slot))
     }
 }
 

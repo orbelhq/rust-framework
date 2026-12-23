@@ -18,11 +18,7 @@ pub(crate) fn expressions(tokens: TokenStream) -> Vec<Expr> {
 fn pieces(tokens: TokenStream) -> Vec<TokenStream> {
     let tokens: Vec<TokenTree> = tokens.into_iter().collect();
 
-    tokens.split(is_comma).map(|piece| piece.iter().cloned().collect()).collect()
-}
-
-fn is_comma(token: &TokenTree) -> bool {
-    matches!(token, TokenTree::Punct(mark) if mark.as_char() == ',')
+    tokens.split(|token| is_mark(token, ',')).map(|piece| piece.iter().cloned().collect()).collect()
 }
 
 fn expressions_of(piece: TokenStream) -> Vec<Expr> {
@@ -30,7 +26,7 @@ fn expressions_of(piece: TokenStream) -> Vec<Expr> {
         .map_or_else(|_| piece.into_iter().filter_map(group).flat_map(inside).collect(), |expression| vec![expression])
 }
 
-fn group(token: TokenTree) -> Option<Group> {
+pub(crate) fn group(token: TokenTree) -> Option<Group> {
     match token {
         TokenTree::Group(group) => Some(group),
         _ => None,
@@ -56,4 +52,9 @@ pub(crate) fn attributes(tokens: TokenStream) -> Vec<Attribute> {
 /// The attribute that a `#` and the group after it are.
 fn attribute(pair: TokenStream) -> Option<Attribute> {
     Attribute::parse_outer.parse2(pair).ok()?.pop()
+}
+
+/// Tells whether the token is this mark.
+pub(crate) fn is_mark(token: &TokenTree, mark: char) -> bool {
+    matches!(token, TokenTree::Punct(found) if found.as_char() == mark)
 }

@@ -1,11 +1,10 @@
 use syn::visit::{self, Visit};
 use syn::{
     BinOp, Block, Expr, ExprAsync, ExprBinary, ExprBlock, ExprClosure, ExprConst, ExprForLoop, ExprIf, ExprLoop,
-    ExprMatch, ExprTryBlock, ExprUnsafe, ExprWhile, Item, LocalInit, Macro, PatGuard, Signature, Stmt,
+    ExprMatch, ExprTryBlock, ExprUnsafe, ExprWhile, Item, LocalInit, Macro, PatGuard, Stmt,
 };
 
 use crate::expansion::expressions;
-use crate::signature::lists_routes;
 
 /// Cyclomatic complexity of a function.
 const MAX_COMPLEXITY: usize = 5;
@@ -30,12 +29,13 @@ struct Meter {
     nesting: usize,
 }
 
-/// The limits that the function breaks, one message each. The list of the routes of a domain may be long, as a table.
-pub(crate) fn breaches(signature: &Signature, body: &Block) -> Vec<String> {
+/// The limits that the function of `body` breaks, one message each. The list of the routes of a domain may be long, as
+/// a table.
+pub(crate) fn breaches(body: &Block, lists_routes: bool) -> Vec<String> {
     let mut meter = Meter { complexity: 1, ..Meter::default() };
     meter.visit_block(body);
 
-    let is_list = lists_routes(signature) && body.stmts.len() == 1 && meter.is_declarative();
+    let is_list = lists_routes && body.stmts.len() == 1 && meter.is_declarative();
     let lines = if is_list { 0 } else { body_lines(body) };
 
     over([meter.measures().as_slice(), &[("lines", lines, MAX_LINES)]].concat())

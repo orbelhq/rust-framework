@@ -5,7 +5,7 @@ use sea_query_sqlx::{SqlxBinder, SqlxValues};
 use sqlx::{AssertSqlSafe, Executor, FromRow, IntoArguments, query_as_with};
 
 use super::connection::{Link, Source};
-use super::engine::Engine;
+use super::engine::{Engine, on_engine};
 use super::row::FromAnyRow;
 use super::sql::{build, write};
 use super::{Storage, StorageError};
@@ -15,26 +15,12 @@ type Result<T> = std::result::Result<T, StorageError>;
 impl Storage {
     /// Runs a statement that changes rows, in the transaction of the request when it has one.
     pub(crate) async fn execute(&self, statement: &(impl SqlxBinder + Sync)) -> Result<()> {
-        match self.link() {
-            #[cfg(feature = "sqlite")]
-            Link::Sqlite(source) => execute(&source, statement).await,
-            #[cfg(feature = "postgres")]
-            Link::Postgres(source) => execute(&source, statement).await,
-            #[cfg(feature = "mysql")]
-            Link::MySql(source) => execute(&source, statement).await,
-        }
+        on_engine!(Link, self.link(), |source| execute(&source, statement).await)
     }
 
     /// The first row that a statement selects.
     pub(crate) async fn first<R: FromAnyRow + Send>(&self, statement: &SelectStatement) -> Result<Option<R>> {
-        match self.link() {
-            #[cfg(feature = "sqlite")]
-            Link::Sqlite(source) => first(&source, statement).await,
-            #[cfg(feature = "postgres")]
-            Link::Postgres(source) => first(&source, statement).await,
-            #[cfg(feature = "mysql")]
-            Link::MySql(source) => first(&source, statement).await,
-        }
+        on_engine!(Link, self.link(), |source| first(&source, statement).await)
     }
 }
 

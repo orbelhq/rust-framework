@@ -49,6 +49,19 @@ fn keeps_the_handlers_and_the_response_inside_their_domain() -> io::Result<()> {
     Ok(())
 }
 
+/// A path made of the names that a macro takes would pass the role.
+#[test]
+fn keeps_the_macros_out_of_the_domains() -> io::Result<()> {
+    let text = "macro_rules! table {\n    ($name:ident) => { $name::Table };\n}\n";
+
+    assert_eq!(
+        report_in("src/users/handlers.rs", text)?,
+        "1: `macro_rules!` is refused: the strict rules cannot read what it holds\n"
+    );
+    assert_eq!(report_at("src/names.rs", None, text), "");
+    Ok(())
+}
+
 #[test]
 fn keeps_each_layer_to_its_role() -> io::Result<()> {
     let uses = include_str!("../../fixtures/layers.rs.txt");

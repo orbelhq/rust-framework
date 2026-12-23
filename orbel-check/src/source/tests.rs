@@ -39,6 +39,12 @@ fn refuses_attributes_and_macros_that_hide_code_from_the_rules() {
 }
 
 #[test]
+fn reads_the_rules_of_a_macro_as_functions() {
+    let expected = include_str!("../../fixtures/macros.expected");
+    assert_eq!(report("src/macros.rs", include_str!("../../fixtures/macros.rs.txt")), expected);
+}
+
+#[test]
 fn refuses_the_vague_name_of_a_target() {
     let expected = "1: the file `utils` uses the vague word `utils`: name the role\n";
 
