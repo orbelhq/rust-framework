@@ -14,9 +14,9 @@ use crate::cache::Cache;
 use crate::client::identified;
 use crate::config::Config;
 use crate::docs::documentation;
-use crate::domain::DomainError;
+use crate::domain::StoreError;
 use crate::extract::limited;
-use crate::health::{Checks, Fault, probes};
+use crate::health::{Readiness, probes};
 use crate::idempotency::Keys;
 use crate::input::Contracts;
 use crate::mcp::{Toolbox, input};
@@ -26,7 +26,7 @@ use crate::outgoing::{ApiService, finished, panicked};
 use crate::problem::with_shown_cause;
 use crate::router::{Paths, Route, RouteError, into_axum, refuse_method};
 use crate::session::SessionGuard;
-use crate::storage::{Seeds, Storage, StorageError, seed};
+use crate::storage::{Seeds, Storage, seed};
 use crate::version::versioned;
 
 /// A route that an [`Api`] answers, for a list of them such as that of `orbel routes`.
@@ -66,11 +66,8 @@ pub struct Api {
     pub(crate) config: Arc<Config>,
     pub(crate) openapi: Arc<Value>,
     pub(crate) endpoints: Arc<[Endpoint]>,
-    pub(crate) storage: Storage,
-    /// The first idempotent route, when there is one, and the keys of them all.
-    keys: Option<(String, Keys)>,
+    pub(crate) readiness: Readiness,
     pub(crate) seeds: Arc<Seeds>,
-    checks: Checks,
 }
 
 impl Api {
@@ -95,7 +92,7 @@ impl Api {
     /// The tables of the API.
     #[must_use]
     pub const fn storage(&self) -> &Storage {
-        &self.storage
+        &self.readiness.storage
     }
 
     /// Runs the seeds, and gives the number of rows that each one added. When a row is refused, none is stored.
@@ -103,8 +100,8 @@ impl Api {
     /// # Errors
     ///
     /// That of the first row refused, or when the database does not answer.
-    pub async fn seed(&self) -> Result<Vec<(String, u32)>, DomainError> {
-        seed(&self.storage, &self.seeds).await
+    pub async fn seed(&self) -> Result<Vec<(String, u32)>, StoreError> {
+        seed(self.storage(), &self.seeds).await
     }
 
     /// Deletes what has expired and that nothing reads again: the entries of the cache, then the answers of the
@@ -114,29 +111,14 @@ impl Api {
     /// # Errors
     ///
     /// When a file cannot be removed, or the database does not answer.
-    pub async fn prune(&self) -> Result<(), DomainError> {
+    pub async fn prune(&self) -> Result<(), StoreError> {
         let pruned = Cache::new(&self.config.cache_path).prune().await;
 
-        if let Some((_, keys)) = &self.keys {
+        if let Some((_, keys)) = &self.readiness.keys {
             keys.delete_expired().await?;
         }
 
         Ok(pruned?)
-    }
-
-    /// Tells whether the API can answer: its database does, has the table of the keys when a route needs it, and what
-    /// the API checks does too.
-    pub(crate) async fn open(&self) -> Result<(), Fault> {
-        self.storage.pool()?.ping().await?;
-        self.check_keys().await?;
-
-        self.checks.run().await
-    }
-
-    async fn check_keys(&self) -> Result<(), Fault> {
-        let Some((route, keys)) = &self.keys else { return Ok(()) };
-
-        keys.check().await.map_err(|error| no_keys(route, &error).into())
     }
 
     /// The API as a service of tower, for a server of your own. The server gives the address of the connection as
@@ -145,14 +127,6 @@ impl Api {
     pub fn into_service(self) -> ApiService {
         self.service
     }
-}
-
-/// Why an API with an idempotent route does not start.
-fn no_keys(route: &str, error: &StorageError) -> String {
-    format!(
-        "the route `{route}` is idempotent and needs the table `idempotency_keys`: cargo orbel make migration \
-         idempotency, then cargo orbel migrate ({error})"
-    )
 }
 
 impl App {
@@ -171,17 +145,24 @@ impl App {
         let endpoints = self.routes.iter().map(|route| Endpoint::new(route, input(&openapi, route))).collect();
         let tools = Toolbox::new(&openapi, &self.routes, &mut paths)?;
         let answered = tools.beside(self.careful(into_axum(&self.routes, &kinds)));
+        let readiness = self.readiness();
+        let served = self.served(self.around(answered, Arc::new(inputs)), paths, &openapi);
 
         Ok(Api {
-            service: finished(self.served(self.around(answered, Arc::new(inputs)), paths, &openapi), &self.config),
-            keys: self.routes.iter().find(|route| route.is_idempotent()).map(|route| (route.to_string(), self.keys())),
+            service: finished(served, &self.config),
             config: Arc::new(self.config),
             openapi,
             endpoints,
-            storage: self.storage,
+            readiness,
             seeds: self.seeds.into(),
-            checks: self.checks,
         })
+    }
+
+    fn readiness(&self) -> Readiness {
+        let first = self.routes.iter().find(|route| route.is_idempotent());
+        let keys = first.map(|route| (route.to_string(), self.keys()));
+
+        Readiness { storage: self.storage.clone(), keys, checks: self.checks.clone() }
     }
 
     fn keys(&self) -> Keys {
@@ -220,7 +201,7 @@ impl App {
             .service(routes);
 
         axum::Router::new()
-            .merge(probes(&self.storage, &self.checks))
+            .merge(probes(self.readiness()))
             .merge(documentation(&self.config, openapi))
             .method_not_allowed_fallback(refuse_method)
             .fallback_service(versions)

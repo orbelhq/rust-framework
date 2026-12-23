@@ -10,9 +10,9 @@ use crate::page::{Page, Paging};
 /// sorted.
 ///
 /// ```
-/// use orbel::{DomainError, Model, Page, Paging, Table};
+/// use orbel::{StoreError, Model, Page, Paging, Table};
 ///
-/// async fn list<T: Model>(users: &Table<T>, name: Option<String>) -> Result<Page<T>, DomainError> {
+/// async fn list<T: Model>(users: &Table<T>, name: Option<String>) -> Result<Page<T>, StoreError> {
 ///     users.select().filter("name", name).sort_by(Some("-id")).paginate(Paging::default()).await
 /// }
 /// ```

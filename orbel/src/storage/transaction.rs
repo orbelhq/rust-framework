@@ -16,7 +16,7 @@ use crate::database::Pool;
 /// [`Table::change`](crate::Table::change), is no failure of the transaction, which can be committed without it.
 ///
 /// ```
-/// use orbel::{DomainError, Model, Storage, Table, Values};
+/// use orbel::{StoreError, Model, Storage, Table, Values};
 ///
 /// #[derive(Debug, Clone, sqlx::FromRow)]
 /// struct Product {
@@ -25,9 +25,9 @@ use crate::database::Pool;
 /// }
 ///
 /// impl Product {
-///     fn take_one(&mut self) -> Result<(), DomainError> {
+///     fn take_one(&mut self) -> Result<(), StoreError> {
 ///         if self.stock == 0 {
-///             return Err(DomainError::refused("The product is out of stock."));
+///             return Err(StoreError::refused("The product is out of stock."));
 ///         }
 ///
 ///         self.stock -= 1;
@@ -70,7 +70,7 @@ use crate::database::Pool;
 /// # }
 ///
 /// /// Takes a product out of the stock and orders it, or neither.
-/// async fn order(storage: &Storage, product_id: i64) -> Result<Order, DomainError> {
+/// async fn order(storage: &Storage, product_id: i64) -> Result<Order, StoreError> {
 ///     let transaction = storage.begin().await?;
 ///     Table::new(transaction.storage()).change(product_id, Product::take_one).await?;
 ///     let order = Table::new(transaction.storage()).create(Order { id: 0, product_id }).await?;
@@ -188,9 +188,9 @@ impl Transaction {
     /// until it is dropped.
     ///
     /// ```
-    /// use orbel::{Connection, DomainError, StorageError, Transaction};
+    /// use orbel::{Connection, StoreError, StorageError, Transaction};
     ///
-    /// async fn empty_the_stock(transaction: &Transaction) -> Result<(), DomainError> {
+    /// async fn empty_the_stock(transaction: &Transaction) -> Result<(), StoreError> {
     ///     let sql = "UPDATE products SET stock = 0";
     ///
     ///     match transaction.connection().await? {

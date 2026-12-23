@@ -117,7 +117,7 @@ pub fn api(config: Config) -> App {
 | MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP |
 | Retries | `.idempotent()` runs a `POST` or a `PATCH` once per `Idempotency-Key`: a client that lost the answer sends the request again and gets it. `make migration idempotency` writes its table. Experimental |
 | Tables | `Table<T>` keeps a model in SQLite to start, in PostgreSQL or MySQL with `DATABASE_URL`, with the same code: `find`, `create`, `change`, `delete`, and `select()` with filters, ranges, a sort, pages, `take` and `count` |
-| Business rules | `DomainError` refuses without a status: refused is a `409`, not found a `404`, a taken value a `422` with its field. `Table::change` applies the rule to the row it holds, so of two requests at once, the second gets what the first stored |
+| Business rules | `StoreError` refuses without a status: refused is a `409`, not found a `404`, a taken value a `422` with its field. `Table::change` applies the rule to the row it holds, so of two requests at once, the second gets what the first stored, and keeps the error of a domain of your own: `Changed::Refused(OrderError::AlreadyPaid)` |
 | Transactions | `storage.begin()` gives a `Transaction`, whose tables change together: `commit` stores everything, an error or a drop nothing |
 | Documentation | In debug, `GET /docs` shows the routes and tries them, from `GET /openapi.json` |
 | Compression | JSON and texts of 1 KB or more in gzip, with an `ETag` of their own |
@@ -126,7 +126,7 @@ pub fn api(config: Config) -> App {
 | Sessions | `Sessions` starts, rotates and ends them, one or all those of an account, stored as hashes; `.require_session()` after a route, whose handler takes `Session<T>`; a cookie with a CSRF token for browsers (`SESSION_COOKIE=true`); several servers share them with `App::session_store`: `DatabaseSessions` in SQLite, PostgreSQL or MySQL, or any store of [tower-sessions](https://docs.rs/tower-sessions), such as Redis |
 | Database | Migrations in SQL files, embedded in the binary and applied by `orbel migrate`, one run at a time; your own queries with sqlx; seeds with plausible values |
 | Log | `tracing::info!(id, "user created")` in your code: every line of a request carries its id, method and path; an error of 500 or more is logged with its causes, each request at `ACCESS_LOG_LEVEL`, `debug` by default |
-| Server | HTTP/1.1 on Tokio and Hyper, timeouts that `.env` can change (`READ_HEADER_TIMEOUT`, `READ_TIMEOUT`, `WRITE_TIMEOUT`, `SHUTDOWN_TIMEOUT`, in seconds), a graceful stop on `SIGTERM`, `GET /health`, and `GET /ready`, which answers `503` while the database, or what `App::checks` asks, does not |
+| Server | HTTP/1.1 on Tokio and Hyper, timeouts that `.env` can change (`READ_HEADER_TIMEOUT`, `READ_TIMEOUT`, `WRITE_TIMEOUT`, `SHUTDOWN_TIMEOUT`, in seconds), a graceful stop on `SIGTERM`, `GET /health`, and `GET /ready`, which answers `503` while the database, or what `App::checks` asks, does not, or while the table of the idempotent routes is missing |
 | Commands | The crate `orbel-console` gives a project its `orbel` command: `serve`, `check`, `up`, `down`, `logs`, `about`, `routes`, `openapi`, `migrate`, `migrate status`, `db seed`, `cache clear`, `cache prune`, `make migration`, `make resource`, `make api`, `version new`, `version deprecate`, `ai install` and `mcp`, each with `--json` |
 | Tests | `orbel::testing::Client`: requests without a server, to an API whose tables, cache and uploads last as long as the test |
 

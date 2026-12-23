@@ -25,7 +25,8 @@ const POSTGRES: Server = Server {
 
 const MYSQL: Server = Server {
     wait: "SET lock_wait_timeout = 60",
-    hold: "SELECT name, GET_LOCK(CONCAT('orbel.tests.', SHA1(name)), 60) FROM (SELECT ? AS name) AS tests",
+    hold: "SELECT name, GET_LOCK(CONCAT('orbel.tests.', LEFT(SHA2(name, 256), 40)), 60)
+        FROM (SELECT ? AS name) AS tests",
     renew: |place| format!("DROP DATABASE `{place}`; CREATE DATABASE `{place}`"),
 };
 

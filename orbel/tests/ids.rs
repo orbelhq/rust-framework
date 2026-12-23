@@ -2,7 +2,7 @@
 
 use std::error::Error;
 
-use orbel::{Check, Config, Model, Pool, Storage, Table, Values};
+use orbel::{Check, Config, Model, Pool, Storage, StoreError, Table, Values};
 use sqlx::raw_sql;
 
 type Test = Result<(), Box<dyn Error>>;
@@ -36,7 +36,7 @@ async fn use_texts(storage: &Storage) -> Test {
     let created = countries.create(country("RE", "Réunion")).await?;
     let renamed = countries.change("RE", |country| {
         country.name = String::from("Reunion");
-        Ok(())
+        Ok::<(), StoreError>(())
     });
 
     assert_eq!((created, renamed.await?), (country("RE", "Réunion"), country("RE", "Reunion")));

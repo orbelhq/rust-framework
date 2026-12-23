@@ -6,14 +6,15 @@ use super::check::Check;
 use super::records::{Result, missing, records};
 use super::selection::Selection;
 use super::{Model, Storage};
+use crate::domain::Changed;
 
 /// The rows of a model, in the table that [`Model::TABLE`] names.
 ///
-/// A row that does not exist is [`NotFound`](crate::DomainError::NotFound), and a value that a `UNIQUE` constraint
-/// keeps for another row is [`Taken`](crate::DomainError::Taken).
+/// A row that does not exist is [`NotFound`](crate::StoreError::NotFound), and a value that a `UNIQUE` constraint
+/// keeps for another row is [`Taken`](crate::StoreError::Taken).
 ///
 /// ```
-/// use orbel::{DomainError, Model, Storage, Table, Values};
+/// use orbel::{StoreError, Model, Storage, Table, Values};
 ///
 /// #[derive(Debug, Clone, sqlx::FromRow)]
 /// struct Product {
@@ -36,9 +37,9 @@ use super::{Model, Storage};
 /// # }
 ///
 /// impl Product {
-///     fn take_one(&mut self) -> Result<(), DomainError> {
+///     fn take_one(&mut self) -> Result<(), StoreError> {
 ///         if self.stock == 0 {
-///             return Err(DomainError::refused("The product is out of stock."));
+///             return Err(StoreError::refused("The product is out of stock."));
 ///         }
 ///
 ///         self.stock -= 1;
@@ -46,12 +47,12 @@ use super::{Model, Storage};
 ///     }
 /// }
 ///
-/// async fn restock_and_sell(storage: &Storage) -> Result<Product, DomainError> {
+/// async fn restock_and_sell(storage: &Storage) -> Result<Product, StoreError> {
 ///     let products = Table::<Product>::new(storage);
 ///     // The table gives the id.
 ///     let product = products.create(Product { id: 0, stock: 1 }).await?;
 ///
-///     products.change(product.id, Product::take_one).await
+///     Ok(products.change(product.id, Product::take_one).await?)
 /// }
 /// ```
 #[derive(Clone)]
@@ -76,7 +77,7 @@ impl<T: Model> Table<T> {
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::DomainError::NotFound), or when the table cannot be read.
+    /// [`NotFound`](crate::StoreError::NotFound), or when the table cannot be read.
     pub async fn find(&self, id: impl Into<T::Id> + Send) -> Result<T> {
         let id = id.into();
         let found = self.select().filter("id", Some(id.clone())).first().await?;
@@ -98,7 +99,7 @@ impl<T: Model> Table<T> {
     ///
     /// # Errors
     ///
-    /// [`Taken`](crate::DomainError::Taken), or when the table cannot be written.
+    /// [`Taken`](crate::StoreError::Taken), or when the table cannot be written.
     pub async fn create(&self, model: T) -> Result<T> {
         records(&self.storage).create(model).await
     }
@@ -107,25 +108,91 @@ impl<T: Model> Table<T> {
     /// comes between the one that the rule receives and the one that it leaves. When the rule refuses, nothing is
     /// stored. The id stays the same.
     ///
+    /// The rule keeps its own error, such as the `OrderError` of a domain that knows nothing of Orbel:
+    ///
+    /// ```
+    /// use orbel::{Changed, Model, StoreError, Table};
+    /// # use orbel::Values;
+    /// #
+    /// # #[derive(Debug, Clone, sqlx::FromRow)]
+    /// # struct Order {
+    /// #     id: i64,
+    /// #     paid: bool,
+    /// # }
+    /// #
+    /// # impl Model for Order {
+    /// #     type Id = i64;
+    /// #
+    /// #     const TABLE: &'static str = "orders";
+    /// #
+    /// #     fn id(&self) -> &i64 {
+    /// #         &self.id
+    /// #     }
+    /// #
+    /// #     fn values(&self) -> Values {
+    /// #         vec![("paid", self.paid.into())]
+    /// #     }
+    /// # }
+    ///
+    /// #[derive(Debug)]
+    /// enum OrderError {
+    ///     AlreadyPaid,
+    ///     Store(StoreError),
+    /// }
+    ///
+    /// impl From<Changed<Self>> for OrderError {
+    ///     fn from(error: Changed<Self>) -> Self {
+    ///         match error {
+    ///             Changed::Refused(refusal) => refusal,
+    ///             Changed::Store(error) => Self::Store(error),
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// impl Order {
+    ///     fn pay(&mut self) -> Result<(), OrderError> {
+    ///         if self.paid {
+    ///             return Err(OrderError::AlreadyPaid);
+    ///         }
+    ///
+    ///         self.paid = true;
+    ///         Ok(())
+    ///     }
+    /// }
+    ///
+    /// async fn pay(orders: &Table<Order>, id: i64) -> Result<Order, OrderError> {
+    ///     Ok(orders.change(id, Order::pay).await?)
+    /// }
+    /// ```
+    ///
     /// # Errors
     ///
-    /// The refusal of the rule, [`NotFound`](crate::DomainError::NotFound), [`Taken`](crate::DomainError::Taken), or
-    /// when the table cannot be written.
-    pub async fn change(
+    /// [`Refused`](Changed::Refused) with the error of the rule, or [`Store`](Changed::Store) with
+    /// [`NotFound`](crate::StoreError::NotFound), [`Taken`](crate::StoreError::Taken), or why the table cannot be
+    /// written.
+    pub async fn change<E: Send>(
         &self,
         id: impl Into<T::Id> + Send,
-        rule: impl FnOnce(&mut T) -> Result<()> + Send,
-    ) -> Result<T> {
-        records(&self.storage).change(id.into(), Box::new(rule)).await
+        rule: impl FnOnce(&mut T) -> std::result::Result<(), E> + Send,
+    ) -> std::result::Result<T, Changed<E>> {
+        let mut refusal = None;
+        let accept = Box::new(|stored: &mut T| rule(stored).map_err(|error| refusal = Some(error)).is_ok());
+        let changed = records(&self.storage).change(id.into(), accept).await;
+
+        refusal.map_or_else(|| Ok(changed?), |refusal| Err(Changed::Refused(refusal)))
     }
 
     /// Deletes the row of the id, when it passes the check: `Check::default()` accepts every row.
     ///
     /// # Errors
     ///
-    /// The refusal of the check, [`NotFound`](crate::DomainError::NotFound), or when the table cannot be written.
+    /// The refusal of the check, [`NotFound`](crate::StoreError::NotFound), or when the table cannot be written.
     pub async fn delete(&self, id: impl Into<T::Id> + Send, check: Check<T>) -> Result<()> {
-        records(&self.storage).delete(id.into(), Box::new(|stored| check.pass(stored))).await
+        let mut refusal = None;
+        let accept = Box::new(|stored: &mut T| check.pass(stored).map_err(|error| refusal = Some(error)).is_ok());
+        let deleted = records(&self.storage).delete(id.into(), accept).await;
+
+        refusal.map_or(deleted, Err)
     }
 }
 

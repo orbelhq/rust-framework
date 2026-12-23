@@ -5,7 +5,7 @@ use std::error::Error;
 use std::path::Path;
 
 use futures_util::future::join_all;
-use orbel::{Check, Config, DomainError, Model, Paging, Pool, Problem, Storage, StorageError, Table, Values};
+use orbel::{Changed, Check, Config, Model, Paging, Pool, Problem, Storage, StorageError, StoreError, Table, Values};
 use serde_json::json;
 use sqlx::migrate::Migrator;
 use time::OffsetDateTime;
@@ -45,21 +45,25 @@ impl Model for Book {
     }
 }
 
+/// The refusal of a domain that knows nothing of Orbel.
+#[derive(Debug, PartialEq)]
+struct NotLent;
+
 impl Book {
     /// Changes the book before it refuses: nothing of it is stored.
-    fn give_back(&mut self) -> Result<(), DomainError> {
+    fn give_back(&mut self) -> Result<(), NotLent> {
         self.title.clear();
 
         if !self.lent {
-            return Err(DomainError::refused("The book is not lent."));
+            return Err(NotLent);
         }
 
         self.lent = false;
         Ok(())
     }
 
-    fn add_page(&mut self) -> Result<(), DomainError> {
-        let pages = self.pages.ok_or_else(|| DomainError::refused("The number of pages is unknown."))?;
+    fn add_page(&mut self) -> Result<(), StoreError> {
+        let pages = self.pages.ok_or_else(|| StoreError::refused("The number of pages is unknown."))?;
         self.pages = Some(pages + 1);
 
         Ok(())
@@ -138,7 +142,7 @@ async fn read_some(books: &Table<Book>) -> Outcome<()> {
 async fn change_rows(books: &Table<Book>) -> Outcome<()> {
     let rename = |book: &mut Book| {
         (book.id, book.title, book.pages) = (8, "Persuasion".into(), None);
-        Ok(())
+        Ok::<(), StoreError>(())
     };
     let renamed = books.change(1, rename).await?;
     assert_eq!((&renamed, books.find(1).await?), (&Book { id: 1, ..book("Persuasion", None) }, renamed.clone()));
@@ -153,7 +157,7 @@ async fn change_rows(books: &Table<Book>) -> Outcome<()> {
 async fn assert_missing(books: &Table<Book>, id: i64) {
     let missing = [
         books.find(id).await.err(),
-        books.change(id, Book::add_page).await.err(),
+        books.change(id, Book::add_page).await.err().map(Into::into),
         books.delete(id, Check::default()).await.err(),
     ];
 
@@ -163,12 +167,12 @@ async fn assert_missing(books: &Table<Book>, id: i64) {
 }
 
 async fn refuse_by_rule(books: &Table<Book>) -> Outcome<()> {
-    let is_lent = |book: &Book| if book.lent { Ok(()) } else { Err(DomainError::refused("The book is not lent.")) };
+    let is_lent = |book: &Book| if book.lent { Ok(()) } else { Err(StoreError::refused("The book is not lent.")) };
 
-    assert!(matches!(books.change(1, Book::give_back).await, Err(DomainError::Refused(_))));
-    assert!(matches!(books.delete(1, Check::new(is_lent)).await, Err(DomainError::Refused(_))));
+    assert!(matches!(books.change(1, Book::give_back).await, Err(Changed::Refused(NotLent))));
+    assert!(matches!(books.delete(1, Check::new(is_lent)).await, Err(StoreError::Refused(_))));
     assert_eq!(books.find(1).await?.title, "Persuasion");
-    assert!(!books.change(2, Book::give_back).await?.lent);
+    assert!(books.change(2, Book::give_back).await.is_ok_and(|book| !book.lent));
     Ok(())
 }
 
@@ -179,13 +183,13 @@ async fn refuse_twice(books: &Table<Book>) -> Outcome<()> {
     let taken = books.create(Book { title: String::from("Eden"), ..solaris.clone() }).await;
     let changed = books.change(1, |book| {
         book.isbn.clone_from(&solaris.isbn);
-        Ok(())
+        Ok::<(), StoreError>(())
     });
 
-    assert!(matches!(taken, Err(DomainError::Taken("isbn"))), "{taken:?}");
-    assert!(matches!(changed.await, Err(DomainError::Taken("isbn"))));
+    assert!(matches!(taken, Err(StoreError::Taken("isbn"))), "{taken:?}");
+    assert!(matches!(changed.await, Err(Changed::Store(StoreError::Taken("isbn")))));
     let again = books.create(book("Solaris", Some(204))).await;
-    assert!(matches!(again, Err(DomainError::Storage(StorageError::Duplicate(_)))), "{again:?}");
+    assert!(matches!(again, Err(StoreError::Storage(StorageError::Duplicate(_)))), "{again:?}");
     Ok(())
 }
 
@@ -197,7 +201,7 @@ async fn refuse_an_unknown_column(books: &Table<Book>) -> Outcome<()> {
     Ok(())
 }
 
-fn status(error: DomainError) -> u16 {
+fn status(error: StoreError) -> u16 {
     Problem::from(error).status().as_u16()
 }
 

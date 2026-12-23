@@ -14,7 +14,7 @@ const TAKEN: [&str; 33] = [
     "Created",
     "Debug",
     "Deserialize",
-    "DomainError",
+    "StoreError",
     "From",
     "Handler",
     "Json",

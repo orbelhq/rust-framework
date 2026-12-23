@@ -10,13 +10,12 @@ use sqlx::{
     query_with,
 };
 
-use super::connection::{Connected, Source};
+use super::connection::Source;
 use super::engine::Engine;
 use super::error::refused;
 use super::records::{Answer, Change, Query, Records, Result, missing};
 use super::statements::{ID, count, delete, insert, select, select_many, select_one, select_to_change, update, value};
 use super::{Id as _, Model};
-use crate::domain::DomainError;
 use crate::page::{Page, Paging};
 
 /// The table of a model in a database.
@@ -70,10 +69,15 @@ where
     async fn change<T: Row<E>>(&self, id: T::Id, change: Change<'_, T>) -> Result<T> {
         let mut connected = self.0.to_write().await?;
 
-        let model = match row_to_change(connected.connection(), &id, change).await? {
-            Ok(model) => model,
-            Err(refusal) => return refuse(connected, refusal).await,
+        let row = row_to_change(connected.connection(), &id, change).await?;
+
+        let Some((model, is_accepted)) = row else {
+            return connected.finish(Err(missing::<T>(&id))).await?;
         };
+
+        if !is_accepted {
+            return connected.finish(model).await;
+        }
 
         let written = write(connected.connection(), &update::<T>(&id, model.values())).await;
         written.map_err(|error| refused(&model, error))?;
@@ -85,18 +89,14 @@ where
     async fn remove<T: Row<E>>(&self, id: T::Id, allow: Change<'_, T>) -> Result<()> {
         let mut connected = self.0.to_write().await?;
 
-        if let Err(refusal) = row_to_change(connected.connection(), &id, allow).await? {
-            return refuse(connected, refusal).await;
-        }
+        let removed = match row_to_change(connected.connection(), &id, allow).await? {
+            Some((_, true)) => Ok(write(connected.connection(), &delete::<T>(&id)).await?),
+            Some((_, false)) => Ok(()),
+            None => Err(missing::<T>(&id)),
+        };
 
-        write(connected.connection(), &delete::<T>(&id)).await?;
-        connected.finish(()).await
+        connected.finish(removed).await?
     }
-}
-
-/// Ends a call that a rule refuses: nothing was written, and a shared transaction goes on.
-async fn refuse<E: Engine, T: Send>(connected: Connected<E>, refusal: DomainError) -> Result<T> {
-    connected.finish(Err(refusal)).await?
 }
 
 /// The number of models of the query.
@@ -114,21 +114,22 @@ where
     query_scalar_with(AssertSqlSafe(sql), values).fetch_one(connection).await
 }
 
-/// The model of the id, changed, that no other transaction changes before the end of this one. The refusal, of `change`
-/// or because the model does not exist, is the inner error.
+/// The model of the id, changed, that no other transaction changes before the end of this one, and whether to write it.
 async fn row_to_change<'connection, E: Engine, T: Row<E>>(
     connection: impl Executor<'connection, Database = E>,
     id: &T::Id,
     change: Change<'_, T>,
-) -> sqlx::Result<Result<T>>
+) -> sqlx::Result<Option<(T, bool)>>
 where
     SqlxValues: IntoArguments<E>,
 {
     let found = rows::<E, T>(connection, &select_to_change::<T>(id)).await?.pop();
 
-    let found = found.ok_or_else(|| missing::<T>(id));
+    Ok(found.map(|mut model| {
+        let is_accepted = change(&mut model);
 
-    Ok(found.and_then(|mut model| change(&mut model).map(|()| model)))
+        (model, is_accepted)
+    }))
 }
 
 /// The statement in the SQL of the database, and its values.

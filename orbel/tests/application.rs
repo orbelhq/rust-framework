@@ -6,8 +6,8 @@ use std::time::Duration;
 use orbel::header::{ETAG, IF_MATCH, IF_NONE_MATCH};
 use orbel::testing::Client;
 use orbel::{
-    App, Check, Config, Created, DomainError, Json, Model, NoContent, Paging, Path, Precondition, Resource, Result,
-    Routes, Seeder, State, StatusCode, Storage, Table, Values, delete, get, post, put,
+    App, Check, Config, Created, Json, Model, NoContent, Paging, Path, Precondition, Resource, Result, Routes, Seeder,
+    State, StatusCode, Storage, StoreError, Table, Values, delete, get, post, put,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -65,27 +65,23 @@ impl MemberService {
         Self { table: Table::new(storage) }
     }
 
-    async fn create(&self, MemberParams { name, email }: MemberParams) -> std::result::Result<Member, DomainError> {
+    async fn create(&self, MemberParams { name, email }: MemberParams) -> std::result::Result<Member, StoreError> {
         self.table.create(Member { id: 0, name, email }).await
     }
 
     /// Refuses to remove the last member.
-    async fn remove(&self, id: i64, check: Check<Member>) -> std::result::Result<(), DomainError> {
+    async fn remove(&self, id: i64, check: Check<Member>) -> std::result::Result<(), StoreError> {
         if self.table.select().paginate(Paging::default()).await?.meta().total == 1 {
-            return Err(DomainError::refused("The last member stays."));
+            return Err(StoreError::refused("The last member stays."));
         }
 
         self.table.delete(id, check).await
     }
 
-    async fn rename(&self, id: i64, name: String, check: Check<Member>) -> std::result::Result<Member, DomainError> {
-        self.table
-            .change(id, |member| {
-                check.pass(member)?;
-                member.name = name;
-                Ok(())
-            })
-            .await
+    async fn rename(&self, id: i64, name: String, check: Check<Member>) -> std::result::Result<Member, StoreError> {
+        let rename = |member: &mut Member| check.pass(member).map(|()| member.name = name);
+
+        Ok(self.table.change(id, rename).await?)
     }
 }
 
@@ -126,7 +122,7 @@ fn routes(app: &App) -> Routes {
     Routes::new([post("/members", create)]).group("/members/{id}", member).with_state(MemberService::new(app.storage()))
 }
 
-async fn seed(seeder: &mut Seeder) -> std::result::Result<(), DomainError> {
+async fn seed(seeder: &mut Seeder) -> std::result::Result<(), StoreError> {
     let members = MemberService::new(seeder.storage());
 
     seeder
@@ -213,7 +209,7 @@ async fn fills_the_tables_with_the_seeds() -> Outcome<()> {
     assert_eq!(client.api().seed().await?, [(String::from("members"), 3)]);
     assert_eq!(members.find(3).await?.email, "member3@example.com");
     // The same seeds twice: the first row is refused, and none is added.
-    assert!(matches!(client.api().seed().await, Err(DomainError::Taken("email"))));
+    assert!(matches!(client.api().seed().await, Err(StoreError::Taken("email"))));
     assert_eq!(members.select().paginate(Paging::default()).await?.meta().total, 3);
     assert_eq!(api(in_memory()?).migrator().map(|migrations| migrations.iter().count()), Some(1));
     Ok(())

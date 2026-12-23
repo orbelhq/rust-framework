@@ -1,16 +1,16 @@
 use std::fmt;
 
-use crate::domain::DomainError;
+use crate::domain::StoreError;
 
 /// What a stored row must pass before it changes, such as the `If-Match` of a request: see
 /// [`Precondition::on`](crate::Precondition::on). The default one accepts every row.
 pub struct Check<T>(Option<Box<Condition<T>>>);
 
-type Condition<T> = dyn FnOnce(&T) -> Result<(), DomainError> + Send;
+type Condition<T> = dyn FnOnce(&T) -> Result<(), StoreError> + Send;
 
 impl<T> Check<T> {
     /// A check of the stored row, made while no other change of the row can come.
-    pub fn new(condition: impl FnOnce(&T) -> Result<(), DomainError> + Send + 'static) -> Self {
+    pub fn new(condition: impl FnOnce(&T) -> Result<(), StoreError> + Send + 'static) -> Self {
         Self(Some(Box::new(condition)))
     }
 
@@ -19,7 +19,7 @@ impl<T> Check<T> {
     /// # Errors
     ///
     /// The refusal of the condition.
-    pub fn pass(self, stored: &T) -> Result<(), DomainError> {
+    pub fn pass(self, stored: &T) -> Result<(), StoreError> {
         self.0.map_or(Ok(()), |condition| condition(stored))
     }
 }

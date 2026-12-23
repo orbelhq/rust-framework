@@ -3,11 +3,12 @@
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use orbel::testing::{Answer, Client};
 use orbel::{
-    App, Config, Created, DomainError, Json, Model, Paging, Path, Pool, Problem, Resource, Result, Routes, State,
-    StatusCode, Storage, Table, Values, header, patch, post,
+    App, Config, Created, Json, Model, Paging, Path, Pool, Problem, Resource, Result, Routes, State, StatusCode,
+    Storage, StoreError, Table, Values, header, patch, post,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -65,7 +66,7 @@ impl Payments {
         self.runs.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    pub(crate) async fn add(&self, cents: i64) -> std::result::Result<Payment, DomainError> {
+    pub(crate) async fn add(&self, cents: i64) -> std::result::Result<Payment, StoreError> {
         Table::new(&self.storage).create(Payment { id: 0, cents }).await
     }
 
@@ -107,6 +108,7 @@ pub(crate) fn routes(payments: Payments) -> Routes {
         patch("/payments/{id}", change).idempotent(),
         patch("/versions/{id}", change).idempotent(),
         post("/slow", wait).idempotent(),
+        post("/leased", wait).idempotency_lease(Duration::from_secs(40)),
     ])
     .with_state(payments)
 }

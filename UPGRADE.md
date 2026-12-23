@@ -20,6 +20,10 @@ then `cargo xtask check`, which names most of the lines to change.
 - A `Config` written field by field, without `..Config::default()`, gives `access_log_level` too.
 - A test that compares a whole problem document has one member more, `instance`, and one that compares `Allow` or `Vary`
   reads `OPTIONS` and `accept-encoding` there.
+- `DomainError` is called `StoreError`: replace the name everywhere.
+- `Table::change` answers a `Changed<E>`, whose `E` is the error of the rule. A flat domain writes
+  `Ok(table.change(id, rule).await?)`; the adapter of a domain in layers matches `Changed::Refused`, its own error, and
+  `Changed::Store`.
 
 ## From 0.1.0-alpha.5 to 0.1.0-alpha.6
 

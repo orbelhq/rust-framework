@@ -6,7 +6,7 @@ use orbel::axum::extract::FromRequestParts;
 use orbel::axum::response::IntoResponse;
 use orbel::testing::{Answer, Client};
 use orbel::{
-    App, Config, Created, DomainError, NoContent, Path, Precondition, Resource, Result, RouteError, Routes, StatusCode,
+    App, Config, Created, NoContent, Path, Precondition, Resource, Result, RouteError, Routes, StatusCode, StoreError,
     Versioned, delete, get, header, patch, post, put,
 };
 use schemars::JsonSchema;
@@ -202,7 +202,7 @@ async fn shows_the_version_of_an_aggregate() -> Outcome<()> {
     assert_eq!(versioned("a,b").await?.header("etag"), Some("\"a,b\""));
     assert_eq!(versioned("a,b").await?.body(), br#"{"data":"Ada"}"#);
 
-    for wrong in ["a b", "a\"b", "é"] {
+    for wrong in ["a b", "a\"b", "é", "a-gzip"] {
         assert_eq!(versioned(wrong).await?.status(), StatusCode::INTERNAL_SERVER_ERROR, "{wrong}");
     }
 
@@ -210,7 +210,7 @@ async fn shows_the_version_of_an_aggregate() -> Outcome<()> {
 }
 
 /// What the version `a,b` says to this `If-Match`.
-async fn checked(if_match: &str) -> Outcome<std::result::Result<(), DomainError>> {
+async fn checked(if_match: &str) -> Outcome<std::result::Result<(), StoreError>> {
     let mut parts = http::Request::builder().header(header::IF_MATCH, if_match).body(())?.into_parts().0;
     let precondition = <Precondition as FromRequestParts<()>>::from_request_parts(&mut parts, &());
 
@@ -224,7 +224,7 @@ async fn checks_the_version_of_an_aggregate() -> Outcome<()> {
     }
 
     for outdated in ["\"a\"", "a,b", "W/\"a,b\"", "\"b\", \"a\"", "\"x\"a,b\"\""] {
-        assert!(matches!(checked(outdated).await?, Err(DomainError::Outdated(_))), "{outdated}");
+        assert!(matches!(checked(outdated).await?, Err(StoreError::Outdated(_))), "{outdated}");
     }
 
     Ok(())

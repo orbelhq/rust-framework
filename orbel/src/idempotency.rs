@@ -2,10 +2,11 @@
 
 mod kept;
 mod keys;
+mod lease;
 mod received;
 
 use axum::Extension;
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
@@ -18,6 +19,7 @@ use crate::session::Session;
 use crate::token::{random, sha256};
 use keys::Attempt;
 pub(crate) use keys::Keys;
+pub(crate) use lease::Lease;
 use received::received;
 
 const KEY: HeaderName = HeaderName::from_static("idempotency-key");
@@ -55,7 +57,11 @@ impl Actor {
 }
 
 /// Answers a request with the answer that its key already got, or else runs it and keeps its answer.
-pub(crate) async fn once(Extension(keys): Extension<Keys>, request: Request, next: Next) -> Result<Response> {
+pub(crate) async fn once(
+    (State(lease), Extension(keys)): (State<Lease>, Extension<Keys>),
+    request: Request,
+    next: Next,
+) -> Result<Response> {
     let id = id(&request).ok_or_else(|| {
         Problem::new(
             StatusCode::BAD_REQUEST,
@@ -63,7 +69,7 @@ pub(crate) async fn once(Extension(keys): Extension<Keys>, request: Request, nex
         )
     })?;
     let (request, body) = received(request).await?;
-    let attempt = Attempt { id, fingerprint: fingerprint(&request, &body), owner: owner()? };
+    let attempt = Attempt { id, fingerprint: fingerprint(&request, &body), owner: owner()?, lease };
 
     match keys.claim(&attempt).await? {
         Some(kept) => Ok(([(REPLAYED, "true")], kept).into_response()),

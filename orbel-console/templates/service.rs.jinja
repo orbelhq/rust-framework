@@ -1,12 +1,12 @@
 {%- set is_copied = not fields | rejectattr("copy") | list -%}
-use orbel::{Check, DomainError, Page, Paging, Storage, Table};
+use orbel::{Check, StoreError, Page, Paging, Storage, Table};
 
 use super::params::{CreateParams, ListParams, UpdateParams};
 use super::{{ names.file }}::{{ names.model }};
 
 /// Reads and changes the {{ names.many }}. Every other domain goes through it.
 ///
-/// An unknown id is a `DomainError::NotFound`, which the API answers with 404.
+/// An unknown id is a `StoreError::NotFound`, which the API answers with 404.
 #[derive(Debug, Clone)]
 pub(crate) struct {{ names.model }}Service {
     table: Table<{{ names.model }}>,
@@ -17,15 +17,15 @@ impl {{ names.model }}Service {
         Self { table: Table::new(storage) }
     }
 
-    pub(crate) async fn list(&self, paging: Paging, params: ListParams) -> Result<Page<{{ names.model }}>, DomainError> {
+    pub(crate) async fn list(&self, paging: Paging, params: ListParams) -> Result<Page<{{ names.model }}>, StoreError> {
         self.table.select().sort_by(params.sort.as_deref()).paginate(paging).await
     }
 
-    pub(crate) async fn find(&self, id: i64) -> Result<{{ names.model }}, DomainError> {
+    pub(crate) async fn find(&self, id: i64) -> Result<{{ names.model }}, StoreError> {
         self.table.find(id).await
     }
 
-    pub(crate) async fn create(&self, params: CreateParams) -> Result<{{ names.model }}, DomainError> {
+    pub(crate) async fn create(&self, params: CreateParams) -> Result<{{ names.model }}, StoreError> {
         self.table.create(params.into()).await
     }
 
@@ -35,18 +35,16 @@ impl {{ names.model }}Service {
         id: i64,
         params: UpdateParams,
         check: Check<{{ names.model }}>,
-    ) -> Result<{{ names.model }}, DomainError> {
+    ) -> Result<{{ names.model }}, StoreError> {
         let change = |stored: &mut {{ names.model }}| {
-            check.pass(stored)?;
-            *stored = params.applied_to({{ "stored" if is_copied else "stored.clone()" }});
-            Ok(())
+            check.pass(stored).map(|()| *stored = params.applied_to({{ "stored" if is_copied else "stored.clone()" }}))
         };
 
-        self.table.change(id, change).await
+        Ok(self.table.change(id, change).await?)
     }
 
     /// Deletes the {{ names.singular }}, once `check` accepts what is stored.
-    pub(crate) async fn delete(&self, id: i64, check: Check<{{ names.model }}>) -> Result<(), DomainError> {
+    pub(crate) async fn delete(&self, id: i64, check: Check<{{ names.model }}>) -> Result<(), StoreError> {
         self.table.delete(id, check).await
     }
 }

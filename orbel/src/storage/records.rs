@@ -6,13 +6,13 @@ use sea_query::Expr;
 use super::connection::Link;
 use super::sql::SqlTable;
 use super::{Model, Storage};
-use crate::domain::DomainError;
+use crate::domain::StoreError;
 use crate::page::{Page, Paging};
 
-pub(super) type Result<T> = std::result::Result<T, DomainError>;
+pub(super) type Result<T> = std::result::Result<T, StoreError>;
 pub(super) type Answer<'call, T> = BoxFuture<'call, Result<T>>;
-/// Changes a stored model, or refuses to: nothing is then written.
-pub(super) type Change<'call, T> = Box<dyn FnOnce(&mut T) -> Result<()> + Send + 'call>;
+/// Changes a stored model, and tells whether to write it: nothing is written otherwise.
+pub(super) type Change<'call, T> = Box<dyn FnOnce(&mut T) -> bool + Send + 'call>;
 
 /// What the databases, each with its own type of connection, do for the models of one table.
 pub(super) trait Records<T: Model>: Send + Sync {
@@ -20,6 +20,7 @@ pub(super) trait Records<T: Model>: Send + Sync {
     fn first(&self, query: Query) -> Answer<'_, Option<T>>;
     fn find(&self, ids: Vec<T::Id>) -> Answer<'_, HashMap<T::Id, T>>;
     fn create(&self, model: T) -> Answer<'_, T>;
+    /// Gives the model back as it is stored, or as `change` left it when it is not to be written.
     fn change<'call>(&'call self, id: T::Id, change: Change<'call, T>) -> Answer<'call, T>;
     fn delete<'call>(&'call self, id: T::Id, allow: Change<'call, T>) -> Answer<'call, ()>;
 }
@@ -47,8 +48,8 @@ impl Sort {
 }
 
 /// The refusal of an id that the table does not have.
-pub(super) fn missing<T: Model>(id: &T::Id) -> DomainError {
-    DomainError::NotFound { table: T::TABLE, id: id.to_string() }
+pub(super) fn missing<T: Model>(id: &T::Id) -> StoreError {
+    StoreError::NotFound { table: T::TABLE, id: id.to_string() }
 }
 
 /// The table of the model in this storage.

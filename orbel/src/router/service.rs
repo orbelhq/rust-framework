@@ -100,7 +100,10 @@ impl Route {
     fn declared(&self, service: MethodRouter) -> MethodRouter {
         let compared = if self.version.is_made { service.route_layer(from_fn(compared)) } else { service };
         let tagged = if self.write.shows_resource { compared.route_layer(from_fn(tagged_write)) } else { compared };
-        let once = if self.write.is_idempotent { tagged.route_layer(from_fn(idempotency::once)) } else { tagged };
+        let once = match self.write.idempotency {
+            Some(lease) => tagged.route_layer(from_fn_with_state(lease, idempotency::once)),
+            None => tagged,
+        };
 
         if *self.method() == Method::GET {
             return once;
