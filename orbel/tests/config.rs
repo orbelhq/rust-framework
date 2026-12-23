@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 use std::{env, fs, io, process};
 
-use orbel::{Config, ConfigError, DatabaseUrl, Host, Secret};
+use orbel::{Config, ConfigError, Host, Secret};
 
 type Test = Result<(), Box<dyn Error>>;
 
@@ -41,7 +41,7 @@ fn reads_each_variable() -> Test {
     assert_eq!((read.name.as_str(), read.version.as_str()), ("Shop", "2.1.0"));
     assert_eq!(read.address.to_string(), "[::1]:9000");
     assert_eq!(read.log_level.as_str(), "DEBUG");
-    assert_eq!(format!("{:?}", read.database_url), format!("{:?}", "postgres://db".parse::<DatabaseUrl>()?));
+    assert_eq!(format!("{:?}", read.database_url), "DatabaseUrl(hidden)");
     assert_eq!(read.trusted_proxies, ["10.0.0.0/8".parse()?, "192.168.1.10/32".parse()?]);
     Ok(())
 }

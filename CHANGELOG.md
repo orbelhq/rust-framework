@@ -19,6 +19,7 @@ gives the replacement of each name, setting and command.
   `422` problem document, from a route and from an MCP tool.
 - `DateTime`, one type for the JSON, the OpenAPI document and the three databases.
 - `App::migrations`, `App::seeds` with `Seeder` and `Fake`, `App::cache`, `App::uploads` and `App::sessions`.
+  `Api::seed` runs the seeds, in a test too: `client.api().seed()`.
 - `Table::find_many` reads the rows of a list of ids at once, and `Transaction::connection` runs a query of the project
   in the transaction.
 - `Route::max_body` gives a route another limit for its body.
@@ -29,6 +30,8 @@ gives the replacement of each name, setting and command.
 - `DATABASE_MAX_CONNECTIONS` in `.env`.
 - The check holds each file of a domain to its role: storage in the service, HTTP in the handlers, and another domain
   through its service.
+- The tests of a project run on the server of `DATABASE_URL`, in the database `<name>_test` that each `Client` erases.
+- `Session::account` gives the account that `Sessions::start` took.
 - `UPGRADE.md` says what a project changes for each version, and `ARCHITECTURE.md` what each module of the core holds.
 
 ### Changed
@@ -48,6 +51,7 @@ gives the replacement of each name, setting and command.
   empty `summary` when it has none. `orbel migrate` names a migration by its file, `0001_create_users.sql`.
 - **Breaking:** a full disk answers `500`, no longer `507`: only its log helps to repair it.
 - `cargo xtask check` runs every step, also after a failure.
+- An error of `/mcp` names the header or the field to change as the client writes it.
 
 ### Removed
 
@@ -63,6 +67,9 @@ gives the replacement of each name, setting and command.
   answered an error until it expired.
 - A session whose values changed of type answers `401`, and the client signs in again: it answered `500` until the end
   of the session.
+- Several processes that open a new SQLite file together all start: some of them stopped with `database is locked`.
+- `/mcp` refuses a version that it does not know in the header of an older client.
+- The migration of `DatabaseSessions` gives 64 characters to an id, as in the other languages of Orbel.
 - `Accept-Version` no longer hides a path without a version, such as `/openapi.json`, `/docs` or `/mcp`.
 
 ## [0.1.0-alpha.5] - 2026-12-22

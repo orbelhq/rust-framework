@@ -7,6 +7,8 @@ use super::message::{Message, Refusal, refusal};
 
 /// The version whose requests each carry their own version.
 const CURRENT: &str = "2026-07-28";
+/// The header that names the version of a request.
+const VERSION: &str = "MCP-Protocol-Version";
 /// The version of a client that only knows the handshake of `initialize`, when it asks for one unknown here.
 const LAST_HANDSHAKE: &str = "2025-11-25";
 /// The versions that the endpoint speaks, the newest first.
@@ -30,21 +32,27 @@ pub(super) fn check(headers: &HeaderMap, message: &Message) -> Result<(), Refusa
         return check_handshake_client(headers, message);
     };
 
-    check_header(headers, "mcp-protocol-version", requested)?;
+    check_header(headers, VERSION, requested)?;
     check_supported(requested)?;
     check_routing_headers(headers, message)?;
     message.meta("clientCapabilities").map(drop).ok_or_else(|| missing("clientCapabilities"))
 }
 
-/// A client of an older version sends no version in its body: a header that names the current one is then wrong.
+/// A client of an older version sends no version in its body: it may repeat in a header the one that it agreed on, and
+/// one that names the current version is then wrong.
 fn check_handshake_client(headers: &HeaderMap, message: &Message) -> Result<(), Refusal> {
-    let current = headers.get("mcp-protocol-version").is_some_and(|version| version == CURRENT);
+    let sent = headers.get(VERSION).map(|version| version.to_str().unwrap_or_default());
+    sent.map(check_supported).transpose()?;
 
-    if current || message.method == "server/discover" { Err(missing("protocolVersion")) } else { Ok(()) }
+    if sent == Some(CURRENT) || message.method == "server/discover" {
+        return Err(missing("protocolVersion"));
+    }
+
+    Ok(())
 }
 
 fn check_supported(requested: &str) -> Result<(), Refusal> {
-    if requested == CURRENT {
+    if SUPPORTED.contains(&requested) {
         return Ok(());
     }
 
@@ -53,8 +61,8 @@ fn check_supported(requested: &str) -> Result<(), Refusal> {
 }
 
 fn check_routing_headers(headers: &HeaderMap, message: &Message) -> Result<(), Refusal> {
-    check_header(headers, "mcp-method", &message.method)?;
-    check_header(headers, "mcp-name", tool_name(message))
+    check_header(headers, "Mcp-Method", &message.method)?;
+    check_header(headers, "Mcp-Name", tool_name(message))
 }
 
 /// The name that `Mcp-Name` repeats, empty for a message that has none.
@@ -70,7 +78,7 @@ fn check_header(headers: &HeaderMap, name: &str, expected: &str) -> Result<(), R
         return Ok(());
     }
 
-    let text = format!("Header mismatch: {name} is missing or does not match the body");
+    let text = format!("{name} is missing or does not match the body.");
     Err(refusal(StatusCode::BAD_REQUEST, -32020, &text))
 }
 
@@ -84,7 +92,7 @@ fn decoded(header: &str) -> Option<String> {
 }
 
 fn missing(field: &str) -> Refusal {
-    let text = format!("Invalid params: _meta must hold io.modelcontextprotocol/{field}");
+    let text = format!("_meta must hold io.modelcontextprotocol/{field}.");
 
     refusal(StatusCode::BAD_REQUEST, -32602, &text)
 }

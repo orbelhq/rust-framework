@@ -1,6 +1,7 @@
 //! The database that is down, busy or that refuses a query, as a client reads it.
 
 use std::error::Error;
+use std::fs;
 use std::io::ErrorKind;
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use orbel::{
 use serde_json::{Value, json};
 use sqlx::{SqlitePool, raw_sql};
 use tempfile::TempDir;
+use tokio::task::JoinSet;
 
 type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -152,4 +154,43 @@ fn keeps_why_a_file_was_not_stored_for_the_log() {
 
     assert_eq!(problem.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(problem.source().map(ToString::to_string).as_deref(), Some("no space left"));
+}
+
+/// The storage of a file of the folder.
+fn storage(folder: &TempDir) -> Outcome<Storage> {
+    let database_url = format!("sqlite:{}", folder.path().join("api.sqlite").display()).parse()?;
+
+    Ok(Storage::new(&Config { database_url, ..Config::default() }))
+}
+
+/// Opens a new file as many workers do.
+async fn open_together(workers: usize) -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+    let mut opened = JoinSet::new();
+
+    for _ in 0..workers {
+        let pool = storage(&folder)?.pool()?.clone();
+        opened.spawn(async move { pool.ping().await });
+    }
+
+    Ok(opened.join_all().await.into_iter().collect::<std::result::Result<_, _>>()?)
+}
+
+/// `SQLite` refuses at once, to some of the workers that start together, the log of a new file: not at each run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn opens_a_new_file_from_many_workers_at_once() -> Outcome<()> {
+    for _ in 0..200 {
+        open_together(12).await?;
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_file_that_is_no_database() -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+    fs::write(folder.path().join("api.sqlite"), "The notes of a meeting. ".repeat(50))?;
+
+    assert!(matches!(storage(&folder)?.pool()?.ping().await, Err(StorageError::Database(_))));
+    Ok(())
 }

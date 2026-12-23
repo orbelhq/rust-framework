@@ -195,28 +195,21 @@ async fn deletes_what_the_client_does_not_know_yet() -> Outcome<()> {
     Ok(())
 }
 
-/// The API on a database in memory, with its tables.
-async fn migrated(app: App) -> Outcome<App> {
-    app.migrate().await?;
-
-    Ok(app)
-}
-
 fn in_memory() -> Outcome<Config> {
     Ok(Config { database_url: "sqlite::memory:".parse()?, ..Config::default() })
 }
 
 #[tokio::test]
 async fn fills_the_tables_with_the_seeds() -> Outcome<()> {
-    let app = migrated(api(in_memory()?)).await?;
-    let members = Table::<Member>::new(app.storage());
+    let client = Client::new(api).await?;
+    let members = Table::<Member>::new(client.api().storage());
 
-    assert_eq!(app.seed().await?, [(String::from("members"), 3)]);
+    assert_eq!(client.api().seed().await?, [(String::from("members"), 3)]);
     assert_eq!(members.find(3).await?.email, "member3@example.com");
     // The same seeds twice: the first row is refused, and none is added.
-    assert!(matches!(app.seed().await, Err(DomainError::Taken("email"))));
+    assert!(matches!(client.api().seed().await, Err(DomainError::Taken("email"))));
     assert_eq!(members.select().paginate(Paging::default()).await?.meta().total, 3);
-    assert_eq!(app.migrator().map(|migrations| migrations.iter().count()), Some(1));
+    assert_eq!(api(in_memory()?).migrator().map(|migrations| migrations.iter().count()), Some(1));
     Ok(())
 }
 
@@ -235,10 +228,10 @@ async fn gives_its_parts_to_the_services() -> Outcome<()> {
 
 #[tokio::test]
 async fn has_no_table_to_make_without_migrations() -> Outcome<()> {
-    let app = migrated(App::new(in_memory()?)).await?;
+    let client = Client::new(App::new).await?;
 
-    assert!(app.migrator().is_none());
-    assert!(app.seed().await?.is_empty());
+    assert!(App::new(in_memory()?).migrator().is_none());
+    assert!(client.api().seed().await?.is_empty());
     Ok(())
 }
 

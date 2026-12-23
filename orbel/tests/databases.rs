@@ -255,6 +255,19 @@ fn needs_the_address_of_a_known_database() {
     }
 }
 
+/// A database in memory lives as long as its connection: a second one would not see its tables.
+#[tokio::test]
+async fn keeps_one_connection_to_a_database_in_memory() -> Outcome<()> {
+    for url in ["sqlite::memory:", "sqlite:books?mode=memory"] {
+        let storage = open(url)?;
+        let Pool::Sqlite(pool) = storage.pool()? else { return Err("not SQLite".into()) };
+
+        assert_eq!(pool.options().get_max_connections(), 1, "{url}");
+    }
+
+    Ok(())
+}
+
 /// Nothing listens on port 1.
 #[tokio::test(start_paused = true)]
 async fn asks_to_retry_while_its_server_is_away() -> Outcome<()> {

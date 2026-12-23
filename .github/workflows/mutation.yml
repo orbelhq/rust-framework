@@ -23,7 +23,7 @@ env:
   # The servers of ci.yml, for the lines of PostgreSQL and MySQL.
   TEST_DATABASES: >-
     postgres=postgres://orbel:orbel@127.0.0.1:5432/orbel
-    mysql=mysql://orbel:orbel@127.0.0.1:3306/orbel
+    mysql=mysql://root:orbel@127.0.0.1:3306/orbel
 
 jobs:
   changes:

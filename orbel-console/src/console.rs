@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::{env, iter};
 
 use clap::Parser;
-use orbel::{App, Config, ConfigError};
+use orbel::{Api, App, Config, ConfigError};
 use serde_json::{Map, json};
 
 use crate::command::{Ai, Asked, CacheChange, Code, Command, Db, Line, Make, Stored, list};
@@ -16,7 +16,7 @@ use crate::{ai, api, inspect, mcp, migration, process, resource, version};
 /// ```no_run
 /// use std::process::ExitCode;
 ///
-/// use orbel::{App, Config};
+/// use orbel::{Api, App, Config};
 /// use orbel_console::Console;
 ///
 /// fn api(config: Config) -> App {
@@ -101,15 +101,15 @@ async fn ask(app: App, asked: Asked, folder: &Path) -> Result<Output, Failure> {
         Asked::Inspect(question) => inspect::answer(question, app, folder),
         Asked::Mcp => mcp::serve(app.build()?, folder).await,
         Asked::Serve => serve(app).await,
-        Asked::Stored(change) => store(&app, change).await,
+        Asked::Stored(change) => store(app, change).await,
     }
 }
 
-async fn store(app: &App, change: Stored) -> Result<Output, Failure> {
+async fn store(app: App, change: Stored) -> Result<Output, Failure> {
     match change {
-        Stored::Cache(CacheChange::Clear) => clear(app).await,
-        Stored::Db(Db::Seed) => seed(app).await,
-        Stored::Migrate { instead } => migration::run(app, instead).await,
+        Stored::Cache(CacheChange::Clear) => clear(&app).await,
+        Stored::Db(Db::Seed) => seed(&app.build()?).await,
+        Stored::Migrate { instead } => migration::run(&app, instead).await,
     }
 }
 
@@ -124,8 +124,8 @@ async fn clear(app: &App) -> Result<Output, Failure> {
     Ok(Output::new(json!({ "cleared": true }), "Cache cleared."))
 }
 
-async fn seed(app: &App) -> Result<Output, Failure> {
-    let seeded = app.seed().await?;
+async fn seed(api: &Api) -> Result<Output, Failure> {
+    let seeded = api.seed().await?;
     let counts: Vec<String> = seeded.iter().map(|(name, count)| format!("{name}: {count} rows")).collect();
     let text = format!("Seeded {}", counts.join(", "));
     let counted: Map<_, _> = seeded.into_iter().map(|(name, count)| (name, count.into())).collect();

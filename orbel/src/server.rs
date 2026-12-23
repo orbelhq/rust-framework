@@ -112,7 +112,16 @@ pub(crate) fn log(level: Level) {
 mod tests {
     use std::io;
 
-    use super::log_refusal;
+    use tracing::{Level, dispatcher};
+
+    use super::{log, log_refusal};
+
+    #[test]
+    fn gives_the_log_a_writer() {
+        log(Level::ERROR);
+
+        assert!(dispatcher::has_been_set());
+    }
 
     #[test]
     fn goes_on_after_a_connection_that_the_system_refused() {

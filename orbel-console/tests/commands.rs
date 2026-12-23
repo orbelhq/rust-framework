@@ -169,7 +169,7 @@ async fn migrates_the_database() -> Test {
 #[tokio::test]
 async fn seeds_the_tables() -> Test {
     let folder = tempfile::tempdir()?;
-    let nothing = Console::new(broken).call(folder.path(), settings(folder.path())?, &["db", "seed"]).await;
+    let nothing = Console::new(App::new).call(folder.path(), settings(folder.path())?, &["db", "seed"]).await;
 
     assert_eq!(shown(&["db", "seed"]).await?, "Seeded users: 2 rows\n");
     assert_eq!(answer(&["db", "seed"]).await?, json!({ "seeded": { "users": 2 } }));

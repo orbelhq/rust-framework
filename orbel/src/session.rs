@@ -64,6 +64,12 @@ impl<T> Session<T> {
         &self.token
     }
 
+    /// What names the user for ever, as given to [`Sessions::start`]: [`Sessions::end_all`] ends all of their sessions.
+    #[must_use]
+    pub fn account(&self) -> &str {
+        &self.owner.account
+    }
+
     /// The token that a browser sends in `X-CSRF-Token` with the session cookie, on every request that changes
     /// something: an HMAC-SHA256 of the token of the session.
     #[must_use]

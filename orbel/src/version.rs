@@ -62,3 +62,13 @@ fn with_path(uri: &Uri, path: &str) -> Option<Uri> {
 
     Uri::from_parts(parts).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_version;
+
+    #[test]
+    fn a_version_is_a_v_and_a_number() {
+        assert_eq!(["v1", "v12", "1", "v", "vault", ""].map(is_version), [true, true, false, false, false, false]);
+    }
+}

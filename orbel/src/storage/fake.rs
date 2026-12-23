@@ -51,9 +51,9 @@ impl Fake {
 
     /// An integer from the lowest to the highest, both included. The lowest when the two are in the wrong order.
     pub fn number(&mut self, lowest: i64, highest: i64) -> i64 {
-        let choices = highest.saturating_sub(lowest).unsigned_abs().saturating_add(1);
+        let choices = highest.max(lowest).abs_diff(lowest).saturating_add(1);
 
-        lowest.saturating_add_unsigned(self.below(if highest < lowest { 1 } else { choices }))
+        lowest.saturating_add_unsigned(self.below(choices))
     }
 
     /// `true` or `false`.

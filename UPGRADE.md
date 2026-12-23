@@ -75,8 +75,11 @@ with `cargo orbel migrate`: the API no longer does it at start.
 - `src/bin/orbel.rs` is `Console::new(api).run().await`, and `.cargo/config.toml` lets you write `cargo orbel routes`.
   The options `--folder` and the command `cache prune` are gone.
 - A seed is `pub async fn users(seeder: &mut Seeder) -> Result<(), DomainError>`, given to `App::seeds`:
-  `seeder.add("users", 20, |fake, number| ...)` creates each row through the service.
-- `Client::new(api).await?` gives each test an API of its own, whose tables the migrations created in SQLite.
+  `seeder.add("users", 20, |fake, number| ...)` creates each row through the service. A test runs them with
+  `client.api().seed()`.
+- `Client::new(api).await?` gives each test an API of its own, whose tables the migrations created.
+  With SQLite they are in memory. When `DATABASE_URL` names a server, they are in `shop_test` beside `shop`: create this
+  database once. A test drops its `Client` before it makes another one.
   `Client::of` takes an `Api` that you built.
 - `cargo xtask check` allows 5 paths, 12 statements, 2 levels of nesting and 3 parameters, constructors included and
   `self` not counted. It runs every step, also after a failure.
