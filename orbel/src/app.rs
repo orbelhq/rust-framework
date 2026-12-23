@@ -159,8 +159,8 @@ impl App {
         self
     }
 
-    /// The migrations of the project, `sqlx::migrate!("database/migrations")`, that `orbel migrate` applies. The start
-    /// of the API never does: several instances start at once, and a deployment chooses when its tables change.
+    /// The migrations of the project, `sqlx::migrate!("src/database/migrations")`, that `orbel migrate` applies. The
+    /// start of the API never does: several instances start at once, and a deployment chooses when its tables change.
     #[must_use]
     pub fn migrations(self, migrations: Migrator) -> Self {
         Self { migrations: Some(migrations), ..self }

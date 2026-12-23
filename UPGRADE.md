@@ -7,6 +7,12 @@ Before 1.0, any version may need a change. The three crates move together: write
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
+## From 0.1.0-alpha.9 to 0.1.0-alpha.10
+
+- Move the migrations beside the seeds: `git mv database/migrations src/database/migrations`. Then write
+  `sqlx::migrate!("src/database/migrations")` in `src/bootstrap/app.rs`, and the same folder in `build.rs`. A
+  database keeps the migrations that it has: their names and their contents do not change.
+
 ## From 0.1.0-alpha.7 to 0.1.0-alpha.8
 
 - Copy the new `clippy.toml` of the skeleton: the strict rules alone count the lines and the parameters of a function.

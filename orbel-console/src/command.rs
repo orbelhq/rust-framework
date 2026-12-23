@@ -98,7 +98,7 @@ pub(crate) enum Stored {
     /// Change the tables.
     #[command(subcommand)]
     Db(Db),
-    /// Apply the migrations of `database/migrations` that wait.
+    /// Apply the migrations of `src/database/migrations` that wait.
     Migrate {
         #[command(subcommand)]
         instead: Option<Migrations>,
@@ -127,7 +127,7 @@ pub(crate) enum Migrations {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Make {
-    /// Create the next migration of `database/migrations`: `make migration create_orders`, or `idempotency`.
+    /// Create the next migration of `src/database/migrations`: `make migration create_orders`, or `idempotency`.
     Migration {
         /// What it does, such as `create_orders`; `idempotency` creates the table of the idempotent routes.
         name: String,

@@ -207,8 +207,8 @@ async fn creates_the_next_migration() -> Test {
     let folder = tempfile::tempdir()?;
     let make = async |name| orbel(folder.path(), &["make", "migration", name]).await;
     let first =
-        "Written: database/migrations/0001_create_users.sql\nWrite its SQL, then apply it: cargo orbel migrate\n";
-    let second = folder.path().join("database/migrations/0002_create_orders.sql");
+        "Written: src/database/migrations/0001_create_users.sql\nWrite its SQL, then apply it: cargo orbel migrate\n";
+    let second = folder.path().join("src/database/migrations/0002_create_orders.sql");
 
     assert_eq!(make("create_users").await?.output, first);
     assert_eq!(make("create_orders").await?.code, 0);
@@ -220,7 +220,7 @@ async fn creates_the_next_migration() -> Test {
 #[tokio::test]
 async fn tells_what_the_system_refuses() -> Test {
     let folder = tempfile::tempdir()?;
-    fs::write(folder.path().join("database"), "")?;
+    fs::write(folder.path().join("src"), "")?;
     let failed = orbel(folder.path(), &["make", "migration", "create_users"]).await?;
 
     assert_eq!((failed.code, failed.output.as_str()), (1, ""));

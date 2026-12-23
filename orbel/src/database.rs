@@ -196,7 +196,7 @@ impl Pool {
         Ok(answered?)
     }
 
-    /// Applies the migrations that are not applied yet, such as those of `sqlx::migrate!("database/migrations")`.
+    /// Applies the migrations that are not applied yet, such as those of `sqlx::migrate!("src/database/migrations")`.
     ///
     /// # Errors
     ///

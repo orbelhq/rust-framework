@@ -19,7 +19,7 @@ async fn lists_the_files_that_it_writes() -> Test {
     let domain = domain.map(|file| format!("src/product_lines/{file}.rs"));
     let others = [
         "tests/feature/product_lines.rs",
-        "database/migrations/0001_create_product_lines.sql",
+        "src/database/migrations/0001_create_product_lines.sql",
         "src/lib.rs",
         "src/bootstrap/routes.rs",
         "tests/feature/main.rs",
@@ -46,7 +46,7 @@ CREATE TABLE orders (
 );
 ";
 
-    assert_eq!(read(&project, "database/migrations/0001_create_orders.sql")?, expected);
+    assert_eq!(read(&project, "src/database/migrations/0001_create_orders.sql")?, expected);
     Ok(())
 }
 
@@ -67,7 +67,7 @@ async fn writes_the_sql_of_the_database_of_the_project() -> Test {
         let made = Console::new(App::new).call(project.path(), config, &line).await;
 
         assert_eq!(made.code, 0, "{made:?}");
-        assert!(read(&project, "database/migrations/0001_create_visits.sql")?.contains(columns));
+        assert!(read(&project, "src/database/migrations/0001_create_visits.sql")?.contains(columns));
     }
 
     Ok(())

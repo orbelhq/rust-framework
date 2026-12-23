@@ -11,7 +11,7 @@ use crate::output::{Failure, Output, aligned};
 use crate::project::{Source, write};
 use crate::resource::{NEXT, Project};
 
-const FOLDER: &str = "database/migrations";
+const FOLDER: &str = "src/database/migrations";
 
 /// Applies the migrations of the API, or tells which ones are applied.
 pub(crate) async fn run(app: &App, instead: Option<Migrations>) -> Result<Output, Failure> {
