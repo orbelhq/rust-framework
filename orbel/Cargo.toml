@@ -27,7 +27,6 @@ async-trait.workspace = true
 axum.workspace = true
 axum-server.workspace = true
 base64.workspace = true
-bytes.workspace = true
 dotenvy.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
@@ -60,6 +59,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+bytes.workspace = true
 flate2.workspace = true
 sqlx = { workspace = true, features = ["macros"] }
 tower-http = { workspace = true, features = ["fs"] }
