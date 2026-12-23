@@ -83,7 +83,7 @@ pub use conditional::Precondition;
 pub use config::{Config, ConfigError, Secret, Timeouts, Variables};
 pub use database::{DatabaseUrl, DatabaseUrlError, Pool};
 pub use date_time::DateTime;
-pub use domain::DomainError;
+pub use domain::{Changed, StoreError};
 pub use extract::{Form, Json, Path, Query};
 pub use handler::DescribeHandler;
 pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};

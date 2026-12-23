@@ -41,8 +41,8 @@ pub(crate) type Around = Box<dyn Fn(axum::Router) -> axum::Router + Send + Sync>
 /// # assert!(api(Config::default()).build().is_ok());
 /// ```
 ///
-/// Every API answers `GET /health`, and `GET /ready`: `503` when its database, or what it
-/// [checks](Self::checks), does not answer. A load balancer sends
+/// Every API answers `GET /health`, and `GET /ready`: `503` when its database, or what it [checks](Self::checks), does
+/// not answer, or when the table of its [`idempotent`](Route::idempotent) routes is missing. A load balancer sends
 /// requests to the instance only while it is ready. `GET /health` never looks at the database: an orchestrator that
 /// restarts the API on a failure would restart it in vain. No middleware runs around them: let the proxy keep these
 /// paths for the probes. In debug, `GET /docs` shows the routes and `GET /openapi.json` their document.
@@ -166,7 +166,7 @@ impl App {
         Self { migrations: Some(migrations), ..self }
     }
 
-    /// Adds the seeds of a domain, `async fn users(seeder: &mut Seeder) -> Result<(), DomainError>`, that
+    /// Adds the seeds of a domain, `async fn users(seeder: &mut Seeder) -> Result<(), StoreError>`, that
     /// `orbel db seed` runs in order.
     #[must_use]
     pub fn seeds(mut self, seeds: impl for<'run> Seed<'run> + 'static) -> Self {
@@ -216,7 +216,7 @@ impl App {
     pub async fn run(self) -> Result<(), Box<dyn Error + Send + Sync>> {
         log(self.config.log_level);
         let api = self.build()?;
-        api.open().await?;
+        api.readiness.check().await?;
 
         Ok(api.run().await?)
     }

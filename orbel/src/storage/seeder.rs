@@ -2,19 +2,19 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 
 use super::{Fake, Storage};
-use crate::domain::DomainError;
+use crate::domain::StoreError;
 
 /// What a seed fills the tables with, for `orbel db seed`.
 ///
 /// ```
-/// use orbel::{DomainError, Seeder};
+/// use orbel::{StoreError, Seeder};
 /// # struct UserService;
 /// # impl UserService {
 /// #     fn new(_: &orbel::Storage) -> Self { Self }
-/// #     async fn create(&self, _email: String, _name: String) -> Result<(), DomainError> { Ok(()) }
+/// #     async fn create(&self, _email: String, _name: String) -> Result<(), StoreError> { Ok(()) }
 /// # }
 ///
-/// async fn users(seeder: &mut Seeder) -> Result<(), DomainError> {
+/// async fn users(seeder: &mut Seeder) -> Result<(), StoreError> {
 ///     let users = UserService::new(seeder.storage());
 ///
 ///     seeder
@@ -41,12 +41,12 @@ impl Seeder {
     /// # Errors
     ///
     /// That of the first row refused, where it stops.
-    pub async fn add<T, Row: Future<Output = Result<T, DomainError>>>(
+    pub async fn add<T, Row: Future<Output = Result<T, StoreError>>>(
         &mut self,
         name: &str,
         count: u32,
         mut create: impl FnMut(&mut Fake, u32) -> Row,
-    ) -> Result<(), DomainError> {
+    ) -> Result<(), StoreError> {
         for number in 1..=count {
             create(&mut self.fake, number).await?;
         }
@@ -57,18 +57,18 @@ impl Seeder {
 }
 
 /// The rows of a domain for development: a function such as `async fn users(seeder: &mut Seeder) -> Result<(),
-/// DomainError>`.
+/// StoreError>`.
 pub trait Seed<'run>: Send + Sync {
     /// Adds the rows.
-    fn run(&self, seeder: &'run mut Seeder) -> BoxFuture<'run, Result<(), DomainError>>;
+    fn run(&self, seeder: &'run mut Seeder) -> BoxFuture<'run, Result<(), StoreError>>;
 }
 
 impl<'run, F, Rows> Seed<'run> for F
 where
     F: Fn(&'run mut Seeder) -> Rows + Send + Sync,
-    Rows: Future<Output = Result<(), DomainError>> + Send + 'run,
+    Rows: Future<Output = Result<(), StoreError>> + Send + 'run,
 {
-    fn run(&self, seeder: &'run mut Seeder) -> BoxFuture<'run, Result<(), DomainError>> {
+    fn run(&self, seeder: &'run mut Seeder) -> BoxFuture<'run, Result<(), StoreError>> {
         self(seeder).boxed()
     }
 }
@@ -77,7 +77,7 @@ where
 pub(crate) type Seeds = Vec<Box<dyn for<'run> Seed<'run>>>;
 
 /// Runs the seeds in one transaction, and gives the number of rows of each name.
-pub(crate) async fn seed(storage: &Storage, seeds: &Seeds) -> Result<Vec<(String, u32)>, DomainError> {
+pub(crate) async fn seed(storage: &Storage, seeds: &Seeds) -> Result<Vec<(String, u32)>, StoreError> {
     let transaction = storage.begin().await?;
     let mut seeder = Seeder { storage: transaction.storage().clone(), fake: Fake::default(), counts: Vec::new() };
 

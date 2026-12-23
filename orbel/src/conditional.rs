@@ -17,7 +17,7 @@ use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::domain::DomainError;
+use crate::domain::StoreError;
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
 use crate::reply::{Result, enveloped};
@@ -46,6 +46,7 @@ const OUTDATED: &str = "If-Match does not name the current version: read the res
 /// }
 /// ```
 #[derive(Debug, Clone)]
+#[must_use = "a precondition that is never compared answers a 500 in place of a success"]
 pub struct Precondition {
     if_match: Option<String>,
     if_none_match: Option<String>,
@@ -72,7 +73,7 @@ impl Precondition {
     /// the rule of a [`Table::change`](crate::Table::change): no other change comes between the check and the write.
     ///
     /// ```
-    /// # use orbel::{Check, DomainError, Precondition};
+    /// # use orbel::{Check, StoreError, Precondition};
     /// # #[derive(Clone)] struct User { name: String }
     /// # #[derive(serde::Serialize)] struct UserResponse { name: String }
     /// # impl From<User> for UserResponse { fn from(user: User) -> Self { Self { name: user.name } } }
@@ -93,7 +94,7 @@ impl Precondition {
     /// [`Versioned`](crate::Versioned): a use case passes it the version that it read, before it changes the model.
     ///
     /// ```
-    /// # use orbel::{Check, DomainError, Precondition};
+    /// # use orbel::{Check, StoreError, Precondition};
     /// fn unchanged(precondition: Precondition) -> Check<i64> {
     ///     precondition.version()
     /// }
@@ -125,7 +126,7 @@ impl Precondition {
 
         match listed.as_slice() {
             [] | ["*"] => Ok(None),
-            [tag] => version_of(tag).map(Some).ok_or_else(|| DomainError::Outdated(OUTDATED).into()),
+            [tag] => version_of(tag).map(Some).ok_or_else(|| StoreError::Outdated(OUTDATED).into()),
             _ => {
                 let detail = "Send one ETag in If-Match: this route compares one version.";
                 Err(Problem::new(StatusCode::BAD_REQUEST, detail))
@@ -134,20 +135,18 @@ impl Precondition {
     }
 
     /// Refuses the request when the resource is not the one it names.
-    fn compare(&self, tag: String) -> std::result::Result<(), DomainError> {
+    fn compare(&self, tag: String) -> std::result::Result<(), StoreError> {
         self.compared.0.store(true, Ordering::Relaxed);
         let tags = representations(tag);
 
         if self.if_match.as_deref().is_some_and(|header| named(header, &tags, Comparison::Strong).is_none()) {
-            return Err(DomainError::Outdated(OUTDATED));
+            return Err(StoreError::Outdated(OUTDATED));
         }
 
         let is_known = |header: &str| named(header, &tags, Comparison::Weak).is_some();
 
         if self.if_none_match.as_deref().is_some_and(is_known) {
-            return Err(DomainError::Outdated(
-                "If-None-Match names the current version: the resource was not changed.",
-            ));
+            return Err(StoreError::Outdated("If-None-Match names the current version: the resource was not changed."));
         }
 
         Ok(())

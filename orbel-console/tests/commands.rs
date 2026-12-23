@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use orbel::{App, Config, DomainError, NoContent, Routes, Seeder, delete, get};
+use orbel::{App, Config, NoContent, Routes, Seeder, StoreError, delete, get};
 use orbel_console::{Console, Outcome};
 use serde_json::{Value, json};
 
@@ -15,7 +15,7 @@ async fn nothing() -> NoContent {
     NoContent
 }
 
-async fn seed(seeder: &mut Seeder) -> Result<(), DomainError> {
+async fn seed(seeder: &mut Seeder) -> Result<(), StoreError> {
     seeder.add("users", 2, |_, _| async { Ok(()) }).await
 }
 

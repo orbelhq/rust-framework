@@ -86,6 +86,7 @@ async fn refused(bank: &Bank, client: &Client) -> Result<Answer, String> {
     refused
 }
 
+/// `Retry-After` is what is left of the lease of the route, a minute.
 async fn answers_409_while_the_first_one_runs(bank: &Bank) -> Outcome<()> {
     let client = with_key(&bank.client, "d")?;
     let (first, refused) = tokio::try_join!(slow(&client), refused(bank, &client))?;

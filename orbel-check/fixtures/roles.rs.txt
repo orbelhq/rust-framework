@@ -1,5 +1,5 @@
 use axum::Json;
-use orbel::{Created, DomainError, Table};
+use orbel::{Created, StoreError, Table};
 use sqlx::FromRow;
 use sqlx::PgPool;
 use super::handlers::list;

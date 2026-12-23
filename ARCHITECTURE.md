@@ -41,7 +41,7 @@ Api::run (server.rs)               the connection: timeouts, graceful stop; each
          │                            logged 500 when the handler takes one and never compares the If-Match
          ├─ once (idempotency.rs)     on a route that is idempotent: 400 without a key, or the answer that it got
          ├─ the extractors         in the order of the arguments: 400, 401, 404, 408, 413, 415 or 422, each a Problem
-         └─ the handler            its answer, or a Problem; a refusal of `DomainError` is a 409, a 404 or a 422, and a
+         └─ the handler            its answer, or a Problem; a refusal of `StoreError` is a 409, a 404 or a 422, and a
                                    Precondition checks the If-Match on the row that the service holds: 412
 ```
 
@@ -57,8 +57,8 @@ A route with `.idempotent()` keeps its answers in the table `idempotency_keys` (
 and its session: a client is signed in before it gets an answer kept for it. The row is named by a hash of the account of
 the session (or else of the `Actor`, or of `Authorization`), the method, the path and the key.
 
-1. The claim stores the row, committed at once, for a lease of 60 seconds: the same request answers `409`, with what is
-   left of the lease in `Retry-After`.
+1. The claim stores the row, committed at once, for a lease of 60 seconds, or that of the route: the same request answers
+   `409`, with what is left of the lease in `Retry-After`.
 2. The handler runs in a transaction that holds the row. The answer is written there, beside what the handler writes: a
    crash leaves both or none.
 3. An error or a `5xx` rolls all of it back and gives the key up. After a crash, the end of the lease does.
@@ -68,8 +68,8 @@ writes in the transaction of the request that uses it. A task that the handler s
 outside. A handler that outlasts its lease still holds its row: another request waits for it on the lock, then reads its
 answer.
 
-An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the table before it serves, and fails without it:
-`cargo orbel make migration idempotency` writes it.
+An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the table before it serves, and fails without it, and
+`GET /ready` answers `503` (`health.rs`): `cargo orbel make migration idempotency` writes it.
 
 ## The time that a request may take
 
@@ -90,9 +90,9 @@ An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the tabl
 | `handler.rs`, `extract.rs` | What describes a handler of Axum of up to three extractors; `Path`, `Query`, `Json`, `Form`, `Paging`, whose rejections are a `Problem` |
 | `input.rs` | The contract of an input: its JSON Schema, compiled at start, the text of a query string as JSON, the messages of the `422`; the form that serde reads with its files; `Patch<T>` |
 | `reply.rs`, `page.rs`, `problem.rs` | `Resource`, `Created`, `Page`, `NoContent`, and the errors as `Problem` |
-| `domain.rs` | `DomainError`, the refusals of a business rule, which know nothing of HTTP: refused, not found, taken |
+| `domain.rs` | `StoreError`, the refusals of a table or of a flat domain, which know nothing of HTTP: refused, not found, taken; `Changed<E>`, which keeps the error of a rule apart |
 | `conditional.rs`, `conditional/tag.rs`, `outgoing.rs` | `ETag`, `304`, `Precondition`, the tags; the layers of tower-http around every request: id, log, headers |
-| `idempotency.rs`, `idempotency/` | The routes that run once for each `Idempotency-Key`: `received.rs` reads the request, `keys.rs` claims its row, `kept.rs` is the answer kept; `Actor` |
+| `idempotency.rs`, `idempotency/` | The routes that run once for each `Idempotency-Key`: `received.rs` reads the request, `keys.rs` claims its row for a `lease.rs`, `kept.rs` is the answer kept; `Actor` |
 | `gzip.rs`, `deprecation.rs`, `docs.rs` | The compression of tower-http and the tag of a compressed body; the headers of a version that ends; the page of `/docs`, which comes from the Go core |
 | `middleware.rs` | `cors` on tower-http, `Throttle` and its `RateCounter`, in memory unless servers share one, the `Host` names that the API answers |
 | `config.rs`, `client.rs` | `Config` from `.env` and the environment, whose `Variables` hold the settings of the project; `ClientIp`, behind the trusted proxies |

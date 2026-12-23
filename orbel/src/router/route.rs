@@ -1,3 +1,5 @@
+mod check;
+
 use std::any::type_name;
 use std::fmt;
 use std::time::Duration;
@@ -6,10 +8,10 @@ use axum::extract::DefaultBodyLimit;
 use axum::routing::MethodRouter;
 use http::{HeaderValue, Method};
 
-use super::RouteError;
 use super::service::{Middleware, VersionCheck, Wrap, wrap};
 use super::template::Template;
 use crate::handler::DescribeHandler;
+use crate::idempotency::Lease;
 use crate::openapi::Operation;
 
 /// One method of one path, and the handler that answers it: `get("/users", handlers::list)`.
@@ -40,14 +42,11 @@ pub struct Route<S = ()> {
     pub(super) max_age: Option<Duration>,
 }
 
-/// The error of a route, by its method and its path.
-type Refusal = fn(String) -> RouteError;
-
 /// What a write does beside its handler.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Write {
-    /// Tells whether it runs once for each `Idempotency-Key`.
-    pub(super) is_idempotent: bool,
+    /// The lease of an `Idempotency-Key`, when the route runs once for each one.
+    pub(super) idempotency: Option<Lease>,
     /// Tells whether it answers the resource as a `GET` shows it.
     pub(super) shows_resource: bool,
 }
@@ -112,8 +111,16 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     ///
     /// The handler runs in a transaction of [`App::storage`](crate::App::storage), which also keeps its answer, for
     /// `IDEMPOTENCY_LIFETIME` seconds: do not answer a secret, call no slow service, and change no table in a task that
-    /// it spawns. An answer sent again says `Idempotent-Replayed: true`. The table is one of your migrations, that
-    /// `cargo orbel make migration idempotency` writes: without it, [`App::run`](crate::App::run) fails.
+    /// it spawns. In `SQLite`, which has one writer at a time, every other write of the API waits for the handler, 5
+    /// seconds at most, then answers `503`.
+    ///
+    /// An answer sent again says `Idempotent-Replayed: true`. The table is one of your migrations, that
+    /// `cargo orbel make migration idempotency` writes: without it, [`App::run`](crate::App::run) fails, and
+    /// `GET /ready` answers `503`.
+    ///
+    /// A process that is killed gives no key back: a client that tries again gets the `409`, with the seconds left in
+    /// `Retry-After`, until the end of the [lease](Self::idempotency_lease). Nothing of the first request was stored,
+    /// and the next one runs.
     ///
     /// A key belongs to the account of the session, or else to the `Authorization` that the client sends: a middleware
     /// that signs clients in another way names them with an [`Actor`](crate::Actor).
@@ -121,7 +128,14 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     /// Experimental: it follows a draft of the IETF, and may change in any release.
     #[must_use]
     pub fn idempotent(self) -> Self {
-        Self { write: Write { is_idempotent: true, ..self.write }, ..self }
+        self.idempotency_lease(Lease::DEFAULT)
+    }
+
+    /// Makes the route [`idempotent`](Self::idempotent), with another lease than a minute: how long a key stays taken
+    /// after its process was killed, to the second, one at least. A handler that lasts longer keeps its key to its end.
+    #[must_use]
+    pub fn idempotency_lease(self, lease: Duration) -> Self {
+        Self { write: Write { idempotency: Some(Lease::new(lease)), ..self.write }, ..self }
     }
 
     /// Lets a client, and the caches between, use the `200` of a `GET` for this time without asking again:
@@ -209,7 +223,7 @@ impl<S> Route<S> {
     }
 
     pub(crate) const fn is_idempotent(&self) -> bool {
-        self.write.is_idempotent
+        self.write.idempotency.is_some()
     }
 
     /// The route, whose handler reads a body of this type.
@@ -225,28 +239,6 @@ impl<S> Route<S> {
     /// The route, which gives its answers the `ETag` of the resource that they show.
     pub(crate) fn showing_resource(self) -> Self {
         Self { write: Write { shows_resource: true, ..self.write }, ..self }
-    }
-
-    /// Refuses what no request could do.
-    pub(crate) fn check(&self) -> Result<(), RouteError> {
-        let refusals = [
-            (self.version.is_required && !self.version.is_made, RouteError::Precondition as Refusal),
-            (self.write.is_idempotent && !self.can_be_idempotent(), RouteError::Idempotent),
-            (self.max_age.is_some_and(|age| !self.can_be_kept(age)), RouteError::Cache),
-        ];
-        let found = refusals.into_iter().find(|(is_refused, _)| *is_refused);
-
-        found.map_or(Ok(()), |(_, refusal)| Err(refusal(self.to_string())))
-    }
-
-    /// Tells whether a client may keep the answer for this time, which HTTP counts in seconds.
-    fn can_be_kept(&self, max_age: Duration) -> bool {
-        self.method == Method::GET && max_age.as_secs() > 0
-    }
-
-    /// Tells whether a client retries it with a key: the other methods need none, and an agent has none.
-    fn can_be_idempotent(&self) -> bool {
-        [Method::POST, Method::PATCH].contains(&self.method) && !self.is_tool
     }
 
     /// The name of the operation and of its tool, which no other route has: `get_v1_users_id` for
@@ -269,7 +261,7 @@ impl<S> Route<S> {
             operation.requires_version();
         }
 
-        if self.write.is_idempotent {
+        if self.is_idempotent() {
             operation.idempotent();
         }
     }

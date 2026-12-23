@@ -3,7 +3,9 @@
 use std::error::Error;
 
 use futures_util::future::join_all;
-use orbel::{Check, Config, Connection, DomainError, Model, Paging, Pool, Storage, StorageError, Table, Values};
+use orbel::{
+    Changed, Check, Config, Connection, Model, Paging, Pool, Storage, StorageError, StoreError, Table, Values,
+};
 use sqlx::raw_sql;
 
 type Test = Result<(), Box<dyn Error>>;
@@ -49,9 +51,9 @@ impl Model for Sale {
 }
 
 impl Lot {
-    fn take_one(&mut self) -> Result<(), DomainError> {
+    fn take_one(&mut self) -> Result<(), StoreError> {
         if self.stock == 0 {
-            return Err(DomainError::refused("The lot is out of stock."));
+            return Err(StoreError::refused("The lot is out of stock."));
         }
 
         self.stock -= 1;
@@ -60,14 +62,14 @@ impl Lot {
 }
 
 /// Takes one from the first lot and sells it.
-async fn sell(storage: &Storage) -> Result<(), DomainError> {
+async fn sell(storage: &Storage) -> Result<(), StoreError> {
     let lot = Table::new(storage).change(1, Lot::take_one).await?;
     Table::new(storage).create(Sale { id: 0, lot_id: lot.id }).await?;
 
     Ok(())
 }
 
-async fn sell_and_commit(storage: &Storage) -> Result<(), DomainError> {
+async fn sell_and_commit(storage: &Storage) -> Result<(), StoreError> {
     let transaction = storage.begin().await?;
     sell(transaction.storage()).await?;
 
@@ -75,7 +77,7 @@ async fn sell_and_commit(storage: &Storage) -> Result<(), DomainError> {
 }
 
 /// The stock of the first lot, and the number of sales.
-async fn stored(storage: &Storage) -> Result<(i64, u64), DomainError> {
+async fn stored(storage: &Storage) -> Result<(i64, u64), StoreError> {
     let lot = Table::<Lot>::new(storage).find(1).await?;
 
     Ok((lot.stock, Table::<Sale>::new(storage).select().paginate(Paging::default()).await?.meta().total))
@@ -125,10 +127,10 @@ async fn goes_on_after_a_refusal(storage: &Storage) -> Test {
     let transaction = storage.begin().await?;
     let lots = Table::<Lot>::new(transaction.storage());
 
-    assert!(matches!(lots.change(1, empty_and_refuse).await, Err(DomainError::Refused(_))));
-    assert!(matches!(lots.delete(1, Check::new(|_| Err(refusal()))).await, Err(DomainError::Refused(_))));
-    assert!(matches!(lots.delete(9, Check::default()).await, Err(DomainError::NotFound { .. })));
-    assert!(matches!(lots.change(9, Lot::take_one).await, Err(DomainError::NotFound { .. })));
+    assert!(matches!(lots.change(1, empty_and_refuse).await, Err(Changed::Refused(StoreError::Refused(_)))));
+    assert!(matches!(lots.delete(1, Check::new(|_| Err(refusal()))).await, Err(StoreError::Refused(_))));
+    assert!(matches!(lots.delete(9, Check::default()).await, Err(StoreError::NotFound { .. })));
+    assert!(matches!(lots.change(9, Lot::take_one).await, Err(Changed::Store(StoreError::NotFound { .. }))));
     lots.change(1, Lot::take_one).await?;
     transaction.commit().await?;
     assert_eq!(stored(storage).await?, (3, 1));
@@ -136,14 +138,14 @@ async fn goes_on_after_a_refusal(storage: &Storage) -> Test {
 }
 
 /// What it changes before it refuses is lost.
-fn empty_and_refuse(lot: &mut Lot) -> Result<(), DomainError> {
+fn empty_and_refuse(lot: &mut Lot) -> Result<(), StoreError> {
     lot.stock = 0;
 
     Err(refusal())
 }
 
-fn refusal() -> DomainError {
-    DomainError::refused("No.")
+fn refusal() -> StoreError {
+    StoreError::refused("No.")
 }
 
 async fn has_no_transaction_inside(storage: &Storage) -> Test {
@@ -155,8 +157,8 @@ async fn has_no_transaction_inside(storage: &Storage) -> Test {
     Ok(transaction.commit().await?)
 }
 
-const fn is_finished<T>(answer: &Result<T, DomainError>) -> bool {
-    matches!(answer, Err(DomainError::Storage(StorageError::Finished)))
+const fn is_finished<T>(answer: &Result<T, StoreError>) -> bool {
+    matches!(answer, Err(StoreError::Storage(StorageError::Finished)))
 }
 
 async fn ends_with_an_error(storage: &Storage) -> Test {
@@ -182,7 +184,7 @@ async fn is_over(sales: &Table<Sale>, storage: &Storage) -> Test {
 async fn sells_no_more_than_the_stock(storage: &Storage) -> Test {
     let sold = join_all((0..12).map(|_| sell_and_commit(storage))).await;
 
-    let refused = sold.iter().filter(|sold| matches!(sold, Err(DomainError::Refused(_)))).count();
+    let refused = sold.iter().filter(|sold| matches!(sold, Err(StoreError::Refused(_)))).count();
 
     assert_eq!((sold.iter().filter(|sold| sold.is_ok()).count(), refused), (3, 9), "{sold:?}");
     assert_eq!(stored(storage).await?, (0, 4));

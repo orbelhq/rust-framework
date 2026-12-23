@@ -1,8 +1,8 @@
 //! The transaction of an idempotent route, which every table of its handler joins.
 
 use orbel::{
-    App, DomainError, Model, NoContent, Pool, Problem, Result, Routes, State, StatusCode, StorageError, Table, Values,
-    post,
+    App, Model, NoContent, Pool, Precondition, Problem, Result, Routes, State, StatusCode, StorageError, StoreError,
+    Table, Values, post,
 };
 
 use crate::api::{Bank, Outcome, Payments, run, with_key};
@@ -34,7 +34,7 @@ async fn fail_after_a_commit(State(payments): State<Payments>) -> Result<NoConte
     Err(Problem::new(StatusCode::CONFLICT, "No."))
 }
 
-async fn commit(payments: &Payments) -> std::result::Result<(), DomainError> {
+async fn commit(payments: &Payments) -> std::result::Result<(), StoreError> {
     let transaction = payments.storage.begin().await?;
     Payments::new(transaction.storage()).add(1).await?;
 
@@ -159,15 +159,18 @@ async fn lease(payments: &Payments) -> Outcome<i64> {
     Ok(lease?)
 }
 
-/// A crash keeps the key of its request for a minute at most.
+/// A crash keeps the key of its request for a minute, or for the lease of the route.
 #[tokio::test]
-async fn takes_a_key_for_a_minute() -> Outcome<()> {
-    let bank = Bank::open().await?;
-    let client = with_key(&bank.client, "a")?;
-    let (answer, lease) = tokio::join!(client.post("/slow", &()), lease(&bank.payments));
+async fn takes_a_key_for_its_lease() -> Outcome<()> {
+    for (path, seconds) in [("/slow", 50..=60), ("/leased", 30..=40)] {
+        let bank = Bank::open().await?;
+        let client = with_key(&bank.client, "a")?;
+        let (answer, lease) = tokio::join!(client.post(path, &()), lease(&bank.payments));
 
-    assert_eq!(answer?.status(), StatusCode::OK);
-    assert!((50..=60).contains(&lease?));
+        assert_eq!(answer?.status(), StatusCode::OK);
+        assert!(seconds.contains(&lease?), "{path}");
+    }
+
     Ok(())
 }
 
@@ -188,4 +191,24 @@ async fn needs_no_table_without_an_idempotent_route() -> Outcome<()> {
     run(&bank.payments.storage, "DROP TABLE idempotency_keys").await?;
 
     Ok(bank.client.api().prune().await?)
+}
+
+async fn write_unchecked(State(payments): State<Payments>, _: Precondition) -> Result<NoContent> {
+    payments.add(1).await?;
+
+    Ok(NoContent)
+}
+
+/// The `500` of a forgotten `If-Match` stores nothing of the write.
+#[tokio::test]
+async fn stores_nothing_of_a_write_that_forgets_its_condition() -> Outcome<()> {
+    let routes = |payments| Routes::new([post("/forgotten", write_unchecked).idempotent()]).with_state(payments);
+    let bank = Bank::with(|_, payments| routes(payments)).await?;
+    let client = with_key(&bank.client, "a")?;
+    let answer = client.clone().with_header(orbel::header::IF_MATCH, "\"1\"".parse()?).post("/forgotten", &()).await?;
+
+    assert_eq!((answer.status(), bank.payments.total().await?), (StatusCode::INTERNAL_SERVER_ERROR, 0));
+    assert_eq!(client.post("/forgotten", &()).await?.status(), StatusCode::NO_CONTENT);
+    assert_eq!(bank.payments.total().await?, 1);
+    Ok(())
 }

@@ -15,6 +15,10 @@ All notable changes to this project are documented in this file. The format foll
 - `READ_HEADER_TIMEOUT`, `READ_TIMEOUT`, `WRITE_TIMEOUT` and `SHUTDOWN_TIMEOUT`, in seconds: how long the server waits for
   a client, for a handler, and for the requests in flight once it stops.
 - `instance` in every problem: `urn:orbel:request:` and the id of the request, which the log has too.
+- `Table::change` keeps the error of its rule: `Changed::Refused(OrderError)`, or `Changed::Store(StoreError)`. A domain
+  that imports nothing of Orbel gets its own error back from the row that is locked.
+- `Route::idempotency_lease` sets how long a key stays taken after its process was killed, a minute by default.
+- `GET /ready` answers `503` while the table of the idempotent routes is missing.
 - `Idempotent-Replayed: true` on an answer that an `Idempotency-Key` already got.
 - `App::checks(ping_queue)`: what the API needs besides its database. The server does not start without it, and
   `GET /ready` answers `503`.
@@ -25,6 +29,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- **Breaking:** `DomainError` is called `StoreError`: it is the error of the tables and of a flat domain, not that of a
+  domain in layers.
+- **Breaking:** `Table::change` answers a `Changed<E>`, whose `E` is the error of the rule.
 - **Breaking:** an API with an idempotent route does not start without the table `idempotency_keys`.
 - **Breaking:** a route with a `Precondition` whose handler never compares the `If-Match` sent answers a logged `500`: call
   `check`, `on`, `version` or `expected`.
@@ -47,6 +54,7 @@ All notable changes to this project are documented in this file. The format foll
   to every client.
 - `Allow` names `OPTIONS`, which every path answers.
 - A line of the log says its request with `LOG_LEVEL=warn` and `error` too: it had neither its id nor its path.
+- The tests of a project run on MySQL 9.7, which has no `SHA1` function.
 - A client that takes nothing of its answer no longer holds its connection without end.
 
 ## [0.1.0-alpha.6] - 2026-12-23

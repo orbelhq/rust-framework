@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::{env, fmt, fs};
 use core::cmp::Ordering;
-use orbel::{Created, DomainError, Table};
+use orbel::{Created, StoreError, Table};
 use sqlx::PgPool;
 use crate::orders::domain::Order;
 use crate::orders::application::PayOrder;

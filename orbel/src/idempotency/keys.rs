@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 use tokio::runtime::Handle;
 
 use super::kept::Kept;
+use super::lease::Lease;
 use crate::problem::Problem;
 use crate::reply::Result;
 use crate::storage::{Storage, StorageError};
@@ -18,9 +19,6 @@ const FINGERPRINT: &str = "fingerprint";
 const OWNER: &str = "owner";
 const RESPONSE: &str = "response";
 const EXPIRES_AT: &str = "expires_at";
-
-/// How many seconds the key of a request that a crash cut short stays taken.
-const LEASE: i64 = 60;
 
 /// The keys that the clients sent, in the table `idempotency_keys`, each with the answer that it got.
 ///
@@ -38,6 +36,7 @@ pub(super) struct Attempt {
     pub(super) id: String,
     pub(super) fingerprint: String,
     pub(super) owner: String,
+    pub(super) lease: Lease,
 }
 
 /// The fingerprint, the owner, the answer and the end of a row.
@@ -74,14 +73,14 @@ impl Keys {
     }
 
     /// Adds the row of the attempt unless another one took the key in the meantime, and reads the one that is there.
-    async fn take(&self, Attempt { id, fingerprint, owner }: &Attempt) -> Stored<Option<Row>> {
+    async fn take(&self, Attempt { id, fingerprint, owner, lease }: &Attempt) -> Stored<Option<Row>> {
         self.storage.execute(Query::delete().from_table(TABLE).and_where(is(id)).and_where(expired())).await?;
         let mut statement = Query::insert();
         // It panics on another number of values than columns.
         statement
             .into_table(TABLE)
             .columns([ID, FINGERPRINT, OWNER, RESPONSE, EXPIRES_AT])
-            .values_panic([id.into(), fingerprint.into(), owner.into(), "".into(), (now() + LEASE).into()])
+            .values_panic([id.into(), fingerprint.into(), owner.into(), "".into(), lease.end(now()).into()])
             .on_conflict(OnConflict::column(ID).do_nothing_on([ID]).to_owned());
         self.storage.execute(&statement).await?;
 
@@ -134,7 +133,7 @@ impl Keys {
         statement.from_table(TABLE).and_where(is(id)).and_where(Expr::col(OWNER).eq(owner));
 
         if let Err(error) = self.storage.execute(&statement).await {
-            tracing::warn!(%error, "an Idempotency-Key stays taken for a minute");
+            tracing::warn!(%error, "an Idempotency-Key stays taken until the end of its lease");
         }
     }
 

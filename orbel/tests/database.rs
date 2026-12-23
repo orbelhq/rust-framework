@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::response::IntoResponse;
 use orbel::testing::{Answer, Client};
 use orbel::{
-    App, Config, DomainError, NoContent, Pool, Problem, Result, Routes, State, StatusCode, Storage, StorageError, get,
+    App, Config, NoContent, Pool, Problem, Result, Routes, State, StatusCode, Storage, StorageError, StoreError, get,
     post,
 };
 use serde_json::{Value, json};
@@ -94,7 +94,7 @@ async fn is_alive_but_not_ready_without_its_database() -> Outcome<()> {
     let down = client.get("/ready").await?;
     assert_eq!(
         (down.status(), down.at("/detail")?),
-        (StatusCode::SERVICE_UNAVAILABLE, json!("The storage does not answer."))
+        (StatusCode::SERVICE_UNAVAILABLE, json!("The storage is not ready."))
     );
     assert_eq!(client.get("/health").await?.status(), StatusCode::OK);
     Ok(())
@@ -150,7 +150,7 @@ async fn hides_any_other_error() -> Outcome<()> {
 
 #[test]
 fn keeps_why_a_file_was_not_stored_for_the_log() {
-    let problem = Problem::from(DomainError::from(std::io::Error::other("no space left")));
+    let problem = Problem::from(StoreError::from(std::io::Error::other("no space left")));
 
     assert_eq!(problem.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(problem.source().map(ToString::to_string).as_deref(), Some("no space left"));

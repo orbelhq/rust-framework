@@ -7,7 +7,7 @@ use sqlx::mysql::MySqlDatabaseError;
 use thiserror::Error as ThisError;
 
 use super::Model;
-use crate::domain::DomainError;
+use crate::domain::StoreError;
 use crate::problem::Problem;
 
 /// The codes of a refusal that changed nothing and that passes: `SQLite` waited too long for another writer (`5`,
@@ -31,7 +31,7 @@ const SQLITE_RESTRICTED: (&str, &str) = ("1811", "FOREIGN KEY constraint failed"
 #[non_exhaustive]
 pub enum StorageError {
     /// Another row has values that no two share: a `UNIQUE` constraint on several columns, or an `EXCLUDE` one. A table
-    /// answers [`DomainError::Taken`] when the constraint is that of one column of the model. `MySQL` calls a
+    /// answers [`StoreError::Taken`] when the constraint is that of one column of the model. `MySQL` calls a
     /// constraint without a name after its first column: name those of several columns.
     #[error(transparent)]
     Duplicate(Box<dyn Error + Send + Sync>),
@@ -59,14 +59,14 @@ pub enum StorageError {
 /// How the database ends the name that it gives to the constraint of a column, or a migration that writes it.
 const ENDINGS: [&str; 5] = ["", "_key", "_unique", "_index", "_idx"];
 
-/// The error of a write of the model: [`DomainError::Taken`] when another row has the value of one of its columns.
-pub(super) fn refused<T: Model>(model: &T, error: sqlx::Error) -> DomainError {
+/// The error of a write of the model: [`StoreError::Taken`] when another row has the value of one of its columns.
+pub(super) fn refused<T: Model>(model: &T, error: sqlx::Error) -> StoreError {
     let refusal = error.as_database_error().filter(|refusal| refusal.is_unique_violation());
     let name = refusal.and_then(|refusal| constraint(refusal, T::TABLE));
     let taken =
         name.and_then(|name| model.values().into_iter().map(|(column, _)| column).find(|column| is_of(name, column)));
 
-    taken.map_or_else(|| error.into(), DomainError::Taken)
+    taken.map_or_else(|| error.into(), StoreError::Taken)
 }
 
 /// The name of the constraint, without the table that it starts with. `PostgreSQL` gives it apart, the others at the
