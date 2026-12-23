@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use sqlx::{MySql, Postgres, Sqlite};
 
-use super::connection::{Held, Place, Slot, begin, commit, held};
-use super::{Storage, StorageError};
+use super::connection::{Held, Place, Slot, begin, check, commit, held};
+use super::current::{Current, Part, Undone};
+use super::{Lazy, Storage, StorageError};
 use crate::database::Pool;
 
 /// Several changes that are all stored, or none of them.
@@ -35,7 +36,13 @@ use crate::database::Pool;
 /// }
 /// #
 /// # impl Model for Product {
+/// #     type Id = i64;
+/// #
 /// #     const TABLE: &'static str = "products";
+/// #
+/// #     fn id(&self) -> &i64 {
+/// #         &self.id
+/// #     }
 /// #
 /// #     fn values(&self) -> Values {
 /// #         vec![("stock", self.stock.into())]
@@ -49,7 +56,13 @@ use crate::database::Pool;
 /// # }
 /// #
 /// # impl Model for Order {
+/// #     type Id = i64;
+/// #
 /// #     const TABLE: &'static str = "orders";
+/// #
+/// #     fn id(&self) -> &i64 {
+/// #         &self.id
+/// #     }
 /// #
 /// #     fn values(&self) -> Values {
 /// #         vec![("product_id", self.product_id.into())]
@@ -73,6 +86,10 @@ use crate::database::Pool;
 pub struct Transaction {
     parts: Parts,
     storage: Storage,
+    undone: Undone,
+    /// What tells the transaction that this one joined how it ended.
+    part: Option<Part>,
+    database: Arc<Lazy>,
 }
 
 /// The connection of a [`Transaction`], of the type that sqlx gives it for the database.
@@ -102,6 +119,32 @@ impl Parts {
         })
     }
 
+    /// The transaction in its place, unless it has ended.
+    fn at(place: &Place) -> Option<Self> {
+        match place {
+            Place::Sqlite(slot) => slot.upgrade().map(Self::Sqlite),
+            Place::Postgres(slot) => slot.upgrade().map(Self::Postgres),
+            Place::MySql(slot) => slot.upgrade().map(Self::MySql),
+        }
+    }
+
+    /// Refuses a transaction that has ended.
+    async fn check(&self) -> Result<(), StorageError> {
+        match self {
+            Self::Sqlite(slot) => check(slot).await,
+            Self::Postgres(slot) => check(slot).await,
+            Self::MySql(slot) => check(slot).await,
+        }
+    }
+
+    async fn commit(&self) -> Result<(), StorageError> {
+        match self {
+            Self::Sqlite(slot) => commit(slot).await,
+            Self::Postgres(slot) => commit(slot).await,
+            Self::MySql(slot) => commit(slot).await,
+        }
+    }
+
     fn place(&self) -> Place {
         match self {
             Self::Sqlite(slot) => Place::Sqlite(Arc::downgrade(slot)),
@@ -112,11 +155,27 @@ impl Parts {
 }
 
 impl Transaction {
-    pub(super) async fn begin(pool: &Pool) -> Result<Self, StorageError> {
-        let parts = Parts::begin(pool).await?;
+    pub(super) async fn begin(database: &Arc<Lazy>) -> Result<Self, StorageError> {
+        let parts = Parts::begin(database.pool()).await?;
         let storage = Storage::within(parts.place());
 
-        Ok(Self { parts, storage })
+        Ok(Self { parts, storage, undone: Undone::default(), part: None, database: Arc::clone(database) })
+    }
+
+    /// A part of the transaction of the request.
+    pub(super) fn join(Current { database, place, undone }: Current) -> Result<Self, StorageError> {
+        let parts = Parts::at(&place).ok_or(StorageError::Finished)?;
+        let part = Part { whole: undone.clone(), is_committed: false };
+
+        Ok(Self { parts, storage: Storage::within(place), undone, part: Some(part), database })
+    }
+
+    /// Runs the work, where every table of the database joins the transaction.
+    pub(crate) async fn around<T>(&self, work: impl Future<Output = T>) -> T {
+        let current =
+            Current { database: Arc::clone(&self.database), place: self.parts.place(), undone: self.undone.clone() };
+
+        current.scope(work).await
     }
 
     /// The tables of the transaction, for the services and the tables that change together.
@@ -163,11 +222,15 @@ impl Transaction {
     /// [`Finished`](StorageError::Finished) when the database refused one of the changes, and its error when it cannot
     /// store them.
     pub async fn commit(self) -> Result<(), StorageError> {
-        match self.parts {
-            Parts::Sqlite(slot) => commit(&slot).await,
-            Parts::Postgres(slot) => commit(&slot).await,
-            Parts::MySql(slot) => commit(&slot).await,
+        if self.undone.is_set() {
+            return Err(StorageError::Finished);
         }
+
+        let Some(mut part) = self.part else { return self.parts.commit().await };
+        self.parts.check().await?;
+        part.is_committed = true;
+
+        Ok(())
     }
 }
 

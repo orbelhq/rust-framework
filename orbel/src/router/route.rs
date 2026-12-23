@@ -1,55 +1,15 @@
 use std::any::type_name;
-use std::convert::Infallible;
 use std::fmt;
-use std::sync::Arc;
 
-use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::handler::Handler;
-use axum::middleware::{Next, from_fn, from_fn_with_state};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{self, MethodRouter};
+use axum::extract::DefaultBodyLimit;
+use axum::routing::MethodRouter;
 use http::Method;
-use tower::{Layer, Service};
 
-use super::kind::Kind;
-use super::refuse_method;
+use super::RouteError;
+use super::service::{Middleware, VersionCheck, Wrap, wrap};
 use super::template::Template;
-use crate::conditional;
-use crate::extract::no_route;
 use crate::handler::DescribeHandler;
 use crate::openapi::Operation;
-use crate::reply::{Result, located};
-use crate::session;
-
-/// What runs around routes: every layer that Axum takes.
-///
-/// It is a layer of tower, one of [`axum::middleware::from_fn`], [`Throttle`](crate::Throttle) or
-/// [`cors`](crate::cors): there is nothing to implement.
-pub trait Middleware: Layer<routing::Route, Service: Around> + Clone + Send + Sync + 'static {}
-
-impl<L: Layer<routing::Route, Service: Around> + Clone + Send + Sync + 'static> Middleware for L {}
-
-/// The service that a middleware makes of a route.
-pub trait Around:
-    Service<Request, Response: IntoResponse + 'static, Error = Infallible, Future: Send + 'static>
-    + Clone
-    + Send
-    + Sync
-    + 'static
-{
-}
-
-impl<T> Around for T where
-    T: Service<Request, Response: IntoResponse + 'static, Error = Infallible, Future: Send + 'static>
-        + Clone
-        + Send
-        + Sync
-        + 'static
-{
-}
-
-/// A middleware put around the service of a route.
-pub(super) type Wrap = Arc<dyn Fn(MethodRouter) -> MethodRouter + Send + Sync>;
 
 /// One method of one path, and the handler that answers it: `get("/users", handlers::list)`.
 ///
@@ -58,10 +18,10 @@ pub(super) type Wrap = Arc<dyn Fn(MethodRouter) -> MethodRouter + Send + Sync>;
 pub struct Route<S = ()> {
     method: Method,
     path: Template,
-    service: MethodRouter<S>,
+    pub(super) service: MethodRouter<S>,
     describe: fn(&mut Operation<'_>),
     /// The middlewares, the first one outermost.
-    layers: Vec<Wrap>,
+    pub(super) layers: Vec<Wrap>,
     /// What the route does, in a few words.
     summary: Option<String>,
     /// The name of the function that answers it.
@@ -69,69 +29,23 @@ pub struct Route<S = ()> {
     /// Tells whether an agent can call it.
     is_tool: bool,
     /// Tells whether it answers only a client that has a session.
-    is_private: bool,
+    pub(super) is_private: bool,
+    /// What it does of `If-Match`.
+    pub(super) version: VersionCheck,
+    pub(super) write: Write,
 }
 
-/// Answers `GET path`, and `HEAD path` without the body. A `200` gets an `ETag`, unless it has one.
-///
-/// The handler reads the parameters of the path, `{id}`, with [`Path`](crate::Path), whose type says what they are: an
-/// integer from 0 for `Path<i64>`, a UUID, or a text. Another value answers `404`.
-#[must_use]
-pub fn get<S, T, D, H>(path: &str, handler: H) -> Route<S>
-where
-    S: Clone + Send + Sync + 'static,
-    T: 'static,
-    H: Handler<T, S> + DescribeHandler<D>,
-{
-    Route::new::<D, H>((Method::GET, path), routing::get(handler).route_layer(from_fn(conditional::answer)))
-}
-
-/// Answers `POST path`. The [`Created`](crate::Created) that it answers is under this path.
-#[must_use]
-pub fn post<S, T, D, H>(path: &str, handler: H) -> Route<S>
-where
-    S: Clone + Send + Sync + 'static,
-    T: 'static,
-    H: Handler<T, S> + DescribeHandler<D>,
-{
-    Route::new::<D, H>((Method::POST, path), routing::post(handler).route_layer(from_fn(located)))
-}
-
-/// Answers `PUT path`.
-#[must_use]
-pub fn put<S, T, D, H>(path: &str, handler: H) -> Route<S>
-where
-    S: Clone + Send + Sync + 'static,
-    T: 'static,
-    H: Handler<T, S> + DescribeHandler<D>,
-{
-    Route::new::<D, H>((Method::PUT, path), routing::put(handler))
-}
-
-/// Answers `PATCH path`.
-#[must_use]
-pub fn patch<S, T, D, H>(path: &str, handler: H) -> Route<S>
-where
-    S: Clone + Send + Sync + 'static,
-    T: 'static,
-    H: Handler<T, S> + DescribeHandler<D>,
-{
-    Route::new::<D, H>((Method::PATCH, path), routing::patch(handler))
-}
-
-/// Answers `DELETE path`.
-#[must_use]
-pub fn delete<S, T, D, H>(path: &str, handler: H) -> Route<S>
-where
-    S: Clone + Send + Sync + 'static,
-    T: 'static,
-    H: Handler<T, S> + DescribeHandler<D>,
-{
-    Route::new::<D, H>((Method::DELETE, path), routing::delete(handler))
+/// What a write does beside its handler.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Write {
+    /// Tells whether it runs once for each `Idempotency-Key`.
+    pub(super) is_idempotent: bool,
+    /// Tells whether it answers the resource as a `GET` shows it.
+    pub(super) shows_resource: bool,
 }
 
 impl<S: Clone + Send + Sync + 'static> Route<S> {
-    fn new<D, H: DescribeHandler<D>>((method, path): (Method, &str), service: MethodRouter<S>) -> Self {
+    pub(super) fn new<D, H: DescribeHandler<D>>((method, path): (Method, &str), service: MethodRouter<S>) -> Self {
         Self {
             method,
             path: Template::new(path),
@@ -142,6 +56,8 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
             handler: type_name::<H>(),
             is_tool: false,
             is_private: false,
+            version: VersionCheck { is_made: H::CHECKS_VERSION, is_required: false },
+            write: Write::default(),
         }
     }
 
@@ -169,6 +85,43 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     #[must_use]
     pub fn require_session(self) -> Self {
         Self { is_private: true, ..self }
+    }
+
+    /// Answers `428` to a request without `If-Match`, so that no client changes a version that it has not read. The
+    /// handler takes a [`Precondition`](crate::Precondition), or the API does not start.
+    #[must_use]
+    pub fn require_precondition(self) -> Self {
+        Self { version: VersionCheck { is_required: true, ..self.version }, ..self }
+    }
+
+    /// Runs a `POST` or a `PATCH` once, however many times its client sends it with the same `Idempotency-Key`: the
+    /// others get the answer of the first (draft-ietf-httpapi-idempotency-key-header).
+    ///
+    /// `400` without a key, `409` while the first one runs, `422` when the key came with another request. An error and
+    /// a `5xx` are not kept: nothing was written, and the key serves again.
+    ///
+    /// The handler runs in a transaction of [`App::storage`](crate::App::storage), which also keeps its answer, for
+    /// `IDEMPOTENCY_LIFETIME` seconds: do not answer a secret, call no slow service, and change no table in a task that
+    /// it spawns. The table is one of your migrations; in `MySQL`, whose `TEXT` ends at 64 KB, write `MEDIUMTEXT`:
+    ///
+    /// ```sql
+    /// CREATE TABLE idempotency_keys (
+    ///     id VARCHAR(64) PRIMARY KEY,
+    ///     fingerprint VARCHAR(64) NOT NULL,
+    ///     owner VARCHAR(32) NOT NULL,
+    ///     response TEXT NOT NULL,
+    ///     expires_at BIGINT NOT NULL
+    /// );
+    /// CREATE INDEX idempotency_keys_expires_at ON idempotency_keys (expires_at);
+    /// ```
+    ///
+    /// A key belongs to the account of the session, or else to the `Authorization` that the client sends: a middleware
+    /// that signs clients in another way names them with an [`Actor`](crate::Actor).
+    ///
+    /// Experimental: it follows a draft of the IETF, and may change in any release.
+    #[must_use]
+    pub fn idempotent(self) -> Self {
+        Self { write: Write { is_idempotent: true, ..self.write }, ..self }
     }
 
     /// Runs a middleware around the route, inside those of its groups. The first one declared is the outermost.
@@ -203,41 +156,20 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     }
 
     pub(super) fn with_state<T>(self, state: S) -> Route<T> {
-        let Self { method, path, service, describe, layers, summary, handler, is_tool, is_private } = self;
-        let service = service.with_state(state);
-
-        Route { method, path, service, describe, layers, summary, handler, is_tool, is_private }
+        Route {
+            method: self.method,
+            path: self.path,
+            service: self.service.with_state(state),
+            describe: self.describe,
+            layers: self.layers,
+            summary: self.summary,
+            handler: self.handler,
+            is_tool: self.is_tool,
+            is_private: self.is_private,
+            version: self.version,
+            write: self.write,
+        }
     }
-}
-
-pub(super) fn wrap(layer: impl Middleware) -> Wrap {
-    Arc::new(move |service: MethodRouter| service.route_layer(layer.clone()))
-}
-
-impl Route {
-    /// The handler behind its session and its middlewares.
-    pub(super) fn service(&self) -> MethodRouter {
-        let service = self.service.clone();
-        let guarded = if self.is_private { service.route_layer(from_fn(session::require)) } else { service };
-
-        self.layers.iter().rev().fold(guarded, |service, layer| layer(service))
-    }
-}
-
-/// All the methods of one path, which answers `404` first when a value of the path is not of its kind.
-pub(super) fn checked(path: Template, kinds: Vec<Kind>, service: MethodRouter) -> MethodRouter {
-    service.fallback(refuse_method).layer(from_fn_with_state(Arc::new((path, kinds)), check_values))
-}
-
-async fn check_values(
-    State(declared): State<Arc<(Template, Vec<Kind>)>>,
-    request: Request,
-    next: Next,
-) -> Result<Response> {
-    let ((path, kinds), asked) = (&*declared, request.uri().path());
-    let accepted = path.values(asked).zip(kinds).all(|(value, kind)| kind.accepts(value));
-
-    if accepted { Ok(next.run(request).await) } else { Err(no_route(asked)) }
 }
 
 impl<S> Route<S> {
@@ -265,6 +197,33 @@ impl<S> Route<S> {
         self.is_private
     }
 
+    pub(crate) const fn is_idempotent(&self) -> bool {
+        self.write.is_idempotent
+    }
+
+    /// The route, which gives its answers the `ETag` of the resource that they show.
+    pub(crate) fn showing_resource(self) -> Self {
+        Self { write: Write { shows_resource: true, ..self.write }, ..self }
+    }
+
+    /// Refuses what no request could do.
+    pub(crate) fn check(&self) -> Result<(), RouteError> {
+        if self.version.is_required && !self.version.is_made {
+            return Err(RouteError::Precondition(self.to_string()));
+        }
+
+        if self.write.is_idempotent && !self.can_be_idempotent() {
+            return Err(RouteError::Idempotent(self.to_string()));
+        }
+
+        Ok(())
+    }
+
+    /// Tells whether a client retries it with a key: the other methods need none, and an agent has none.
+    fn can_be_idempotent(&self) -> bool {
+        [Method::POST, Method::PATCH].contains(&self.method) && !self.is_tool
+    }
+
     /// The name of the operation and of its tool, which no other route has: `get_v1_users_id` for
     /// `GET /v1/users/{id}`.
     pub(crate) fn name(&self) -> String {
@@ -279,6 +238,14 @@ impl<S> Route<S> {
 
         if self.is_private {
             operation.secured();
+        }
+
+        if self.version.is_required {
+            operation.requires_version();
+        }
+
+        if self.write.is_idempotent {
+            operation.idempotent();
         }
     }
 }

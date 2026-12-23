@@ -123,6 +123,9 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) before your first change, and keep it tr
   `service` and the model, and `src/users.rs` exports what the others use. `orbel-check` holds each file to its role:
   only `routes` and `handlers` know HTTP, only the service and the files beside it open a table, and a domain uses
   another one through its service, the params that it takes and its model.
+- A domain may have layers instead: `domain`, which is pure (the standard library without its input and output),
+  `application`, `infrastructure`, which queries the tables, `http`, and `module.rs`, which binds them.
+  `src/bootstrap/routes.rs` lists the domains, and the rest of `src/bootstrap/` names none. The same check holds them.
 - Files use `name.rs` next to `name/`, never `mod.rs` (clippy `mod_module_files`).
 - Dependencies are explicit: a function receives what it uses. No global mutable state.
 - HTTP belongs to Axum, tower and tower-http: use what they bring before you write a part of it, and never a trait of

@@ -4,6 +4,6 @@ mod document;
 mod native;
 mod operation;
 
-pub(crate) use document::{Document, document};
+pub(crate) use document::{Document, document, shows_resource};
 pub use native::Describe;
 pub use operation::Operation;

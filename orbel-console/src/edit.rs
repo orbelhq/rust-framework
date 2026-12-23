@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Expr, ExprCall, ExprLit, ExprMethodCall, File, Item, Lit, UseTree};
+use syn::{Expr, ExprLit, ExprMethodCall, File, Item, ItemUse, Lit, Stmt, UseTree};
 
 use crate::output::Failure;
 
@@ -18,42 +18,35 @@ pub(crate) struct Call {
     pub(crate) arguments: Vec<Range<usize>>,
 }
 
-/// Looks for the calls of a method, and for the end of the declaration of the API, `App::new(config)...`.
+/// Looks for the calls of a method.
 struct Search<'a> {
     method: &'a str,
     calls: Vec<Call>,
-    end: Option<usize>,
-}
-
-fn search<'a>(code: &str, method: &'a str) -> Result<Search<'a>, Failure> {
-    let file: File = syn::parse_str(code)?;
-    let mut search = Search { method, calls: Vec::new(), end: None };
-    search.visit_file(&file);
-    // The last call of a chain holds the others, and is visited first.
-    search.calls.sort_by_key(|call| call.place.start);
-
-    Ok(search)
 }
 
 /// The calls of the method whose first argument is the number of a version, in the order of the code.
 pub(crate) fn calls(code: &str, method: &str) -> Result<Vec<Call>, Failure> {
-    Ok(search(code, method)?.calls)
+    let file: File = syn::parse_str(code)?;
+    let mut search = Search { method, calls: Vec::new() };
+    search.visit_file(&file);
+    // The last call of a chain holds the others, and is visited first.
+    search.calls.sort_by_key(|call| call.place.start);
+
+    Ok(search.calls)
 }
 
-/// Where the declaration of the API ends.
-pub(crate) fn end_of_app(code: &str) -> Result<Option<usize>, Failure> {
-    Ok(search(code, "")?.end)
+/// Where the API that the function `api` returns ends.
+pub(crate) fn end_of_api(code: &str) -> Result<Option<usize>, Failure> {
+    let file: File = syn::parse_str(code)?;
+    let returned = file.items.iter().find_map(|declared| match declared {
+        Item::Fn(function) if function.sig.ident == "api" => function.block.stmts.last(),
+        _ => None,
+    });
+
+    Ok(returned.filter(|last| matches!(last, Stmt::Expr(_, None))).map(|last| place(last).end))
 }
 
 impl<'ast> Visit<'ast> for Search<'_> {
-    fn visit_expr(&mut self, expression: &'ast Expr) {
-        if self.end.is_none() && is_app(expression) {
-            self.end = Some(place(expression).end);
-        }
-
-        visit::visit_expr(self, expression);
-    }
-
     fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
         if call.method == self.method {
             self.calls.extend(versioned(call));
@@ -76,22 +69,6 @@ fn number(argument: &Expr) -> Option<u32> {
     number.base10_parse().ok()
 }
 
-/// Tells whether the expression is `App::new(config)`, or calls on it.
-fn is_app(expression: &Expr) -> bool {
-    match expression {
-        Expr::MethodCall(call) => is_app(&call.receiver),
-        Expr::Call(call) => is_new(call),
-        _ => false,
-    }
-}
-
-fn is_new(ExprCall { func, .. }: &ExprCall) -> bool {
-    let Expr::Path(path) = func.as_ref() else { return false };
-    let names: Vec<String> = path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
-
-    names.ends_with(&[String::from("App"), String::from("new")])
-}
-
 /// The code with one more module, declared before its first item.
 pub(crate) fn declared(code: &str, module: &str) -> Result<String, Failure> {
     let file: File = syn::parse_str(code)?;
@@ -100,23 +77,25 @@ pub(crate) fn declared(code: &str, module: &str) -> Result<String, Failure> {
     Ok(inserted(code, first, &format!("mod {module};\n")))
 }
 
-/// The code with one more module of the crate in scope, after the others.
+/// The code with one more module of the crate in scope, after the others, and before those of `super`.
 pub(crate) fn imported(code: &str, module: &str) -> Result<String, Failure> {
     let file: File = syn::parse_str(code)?;
-    let last =
-        |is_met: fn(&Item) -> bool| file.items.iter().rfind(|declared| is_met(declared)).map(|found| place(found).end);
+    let imports: Vec<_> =
+        file.items.iter().filter_map(|declared| Some((root(declared)?, place(declared).end))).collect();
+    let last = |is_met: fn(&str) -> bool| imports.iter().rfind(|(root, _)| is_met(root)).map(|(_, end)| *end);
 
-    Ok(match (last(is_of_crate), last(|declared| matches!(declared, Item::Use(_)))) {
+    Ok(match (last(|root| root == "crate"), last(|root| root != "super")) {
         (Some(end), _) => inserted(code, end, &format!("\nuse crate::{module};")),
         (_, Some(end)) => inserted(code, end, &format!("\n\nuse crate::{module};")),
         _ => format!("use crate::{module};\n\n{code}"),
     })
 }
 
-fn is_of_crate(declared: &Item) -> bool {
-    let Item::Use(import) = declared else { return false };
+/// The first name of an import: `orbel` for `use orbel::App`.
+fn root(declared: &Item) -> Option<String> {
+    let Item::Use(ItemUse { tree: UseTree::Path(path), .. }) = declared else { return None };
 
-    matches!(&import.tree, UseTree::Path(path) if path.ident == "crate")
+    Some(path.ident.to_string())
 }
 
 fn place(node: &impl Spanned) -> Range<usize> {

@@ -1,0 +1,10 @@
+4: `Created` is of HTTP, which is not for the layer application
+4: `Table` is storage, which only the service or the infrastructure of a domain uses
+5: `sqlx` is storage, which only the service or the infrastructure of a domain uses
+8: `infrastructure` is not for the layer application
+9: `http` is not for the layer application
+10: `module` is not for the layer application
+11: `Order` comes from the domain: name the file that has it, such as `super::service`
+13: `users::handlers` is the entry of another domain: call its service instead
+16: `sqlx` is storage, which only the service or the infrastructure of a domain uses
+20: `axum` is of HTTP, which is not for the layer application

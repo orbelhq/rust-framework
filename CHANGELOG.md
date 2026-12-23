@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.0-alpha.6] - 2026-12-23
+
 An application is written another way, simpler, and the same one in every language of Orbel. [UPGRADE.md](UPGRADE.md)
 gives the replacement of each name, setting and command.
 
@@ -32,6 +34,23 @@ gives the replacement of each name, setting and command.
   through its service.
 - The tests of a project run on the server of `DATABASE_URL`, in the database `<name>_test` that each `Client` erases.
 - `Session::account` gives the account that `Sessions::start` took.
+- **Experimental:** `.idempotent()` runs a `POST` or a `PATCH` once per `Idempotency-Key`, whose answer is kept in the
+  transaction of its writes for `IDEMPOTENCY_LIFETIME` seconds, a day by default. A missing key answers `400`, a request
+  that still runs `409`, a key that came with another request `422`; an error and a `5xx` are never kept.
+- `orbel cache prune` and `Api::prune` delete the expired entries of the cache and the expired idempotency keys. A
+  running API does it every hour.
+- A `201`, a `PUT` and a `PATCH` answer the `ETag` of the next `GET`, when a `GET` shows the same output. `Versioned`
+  makes it the version of an aggregate, and `Precondition::version` checks `If-Match` against it.
+- The OpenAPI document describes the headers `ETag` and `Location` of a success, and `Operation::header` those of an
+  answer of the project.
+- `Route::require_precondition` answers `428` to a request without `If-Match`.
+- `Problem::with_type` names a problem (RFC 9457). An application turns the errors of a domain that imports nothing of
+  Orbel into answers with `impl From<OrderError> for Problem`.
+- `App::deprecation_link` links the page that explains the end of a version.
+- The lines of the log carry the `trace_id` of a valid `traceparent` (W3C Trace Context).
+- A table stores the `id` that a domain gives it, a UUID or a ULID, when the model says `type Id = String`.
+- The check knows a domain in layers: `domain`, which is pure, `application`, `infrastructure`, `http` and the `module`
+  that binds them, and what `src/bootstrap/app.rs` and `src/bootstrap/routes.rs` may use.
 - `UPGRADE.md` says what a project changes for each version, and `ARCHITECTURE.md` what each module of the core holds.
 
 ### Changed
@@ -49,6 +68,12 @@ gives the replacement of each name, setting and command.
   20, 1 and 2 or 4.
 - **Breaking:** `orbel routes --json` gives the `input` of a route in one JSON Schema, whether it is a `tool`, and an
   empty `summary` when it has none. `orbel migrate` names a migration by its file, `0001_create_users.sql`.
+- **Breaking:** `src/bootstrap/app.rs` and `src/bootstrap/routes.rs` replace `src/routes/api.rs`: `make resource`,
+  `make api`, `version new` and `version deprecate` write there.
+- **Breaking:** a `Model` says the type of its id, `type Id = i64`, and gives it with `fn id`.
+- **Breaking:** `Throttle` answers `RateLimit-Policy` and `RateLimit`, of the current draft of the IETF, in place of
+  `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`.
+- **Breaking:** a write whose handler does not take a `Precondition` answers `412` to an `If-Match`, which it ignored.
 - **Breaking:** a full disk answers `500`, no longer `507`: only its log helps to repair it.
 - `cargo xtask check` runs every step, also after a failure.
 - An error of `/mcp` names the header or the field to change as the client writes it.
@@ -58,11 +83,11 @@ gives the replacement of each name, setting and command.
 - **Breaking:** the storage in JSON files, `Router`, `Target`, `Database`, `JsonFolder`, `StorageDriver`,
   `Table::try_update`, `Table::try_delete`, `Model::UNIQUE`, `Config::session_store`, `App::ready`,
   `Selection::filter_range`, `Selection::take`, `Selection::count`, `StorageError::Full`, `STORAGE_DRIVER`,
-  `STORAGE_PATH`, `SESSION_PATH` (the sessions are in `CACHE_PATH`), the command `cache prune` and the option
-  `--folder`.
+  `STORAGE_PATH`, `SESSION_PATH` (the sessions are in `CACHE_PATH`), and the option `--folder`.
 
 ### Fixed
 
+- `cargo orbel` typed in a folder of the project runs at its root: it created `storage/` in that folder.
 - A cached value whose type changed, by a deployment for example, is computed again: `Cache::get` and `Cache::remember`
   answered an error until it expired.
 - A session whose values changed of type answers `401`, and the client signs in again: it answered `500` until the end

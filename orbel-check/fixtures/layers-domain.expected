@@ -1,0 +1,17 @@
+2: `std::env` is not for the layer domain, which uses only itself and what computes
+2: `std::fs` is not for the layer domain, which uses only itself and what computes
+4: `orbel` is not for the layer domain, which uses only itself and what computes
+4: `orbel` is not for the layer domain, which uses only itself and what computes
+4: `orbel` is not for the layer domain, which uses only itself and what computes
+5: `sqlx` is not for the layer domain, which uses only itself and what computes
+7: `application` is not for the layer domain
+8: `infrastructure` is not for the layer domain
+9: `http` is not for the layer domain
+10: `module` is not for the layer domain
+11: `Order` comes from the domain: name the file that has it, such as `super::service`
+12: `users` is not for the layer domain, which uses only itself and what computes
+13: `users` is not for the layer domain, which uses only itself and what computes
+16: `serde_json` is not for the layer domain, which uses only itself and what computes
+16: `sqlx` is not for the layer domain, which uses only itself and what computes
+20: `serde_json` is not for the layer domain, which uses only itself and what computes
+20: `axum` is not for the layer domain, which uses only itself and what computes

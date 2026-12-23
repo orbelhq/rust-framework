@@ -1,0 +1,21 @@
+use std::collections::BTreeMap;
+use std::{env, fmt, fs};
+use core::cmp::Ordering;
+use orbel::{Created, DomainError, Table};
+use sqlx::PgPool;
+use crate::orders::domain::Order;
+use crate::orders::application::PayOrder;
+use crate::orders::infrastructure::OrderTable;
+use crate::orders::http::routes;
+use crate::orders::module::bind;
+use crate::orders::Order as Exported;
+use crate::users::UserService;
+use crate::users::handlers::list;
+use order::Line;
+
+#[derive(Debug, serde_json::Shape, sqlx::Type)]
+struct Shown;
+
+fn total() -> u8 {
+    serde_json::total(axum::Json(1))
+}

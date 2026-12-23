@@ -258,20 +258,22 @@ fn limited(whole: u32, tool: u32) -> std::result::Result<Client, orbel::RouteErr
     App::new(Config::default()).layer(Throttle::new(whole, hours)).routes(|_| latest).build().map(Client::of)
 }
 
-/// Calls the only tool, and gives what is left to the client, then whether the tool failed.
+/// Calls the only tool, and gives what is left to the client of the whole API, then whether the tool failed.
 async fn call_latest(client: &Client) -> Outcome<(Option<String>, Value)> {
     let message = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "get_latest" } });
     let answer = client.post("/mcp", &message).await?;
 
-    Ok((answer.header("ratelimit-remaining").map(str::to_owned), answer.at("/result/isError")?))
+    let left = answer.header("ratelimit").and_then(|limit| limit.split(';').nth(1)).map(str::to_owned);
+
+    Ok((left, answer.at("/result/isError")?))
 }
 
 #[tokio::test]
 async fn counts_a_call_once_in_each_limit() -> Test {
     let client = limited(5, 2)?;
 
-    assert_eq!(call_latest(&client).await?, (Some("4".into()), json!(false)));
-    assert_eq!(call_latest(&client).await?, (Some("3".into()), json!(false)));
-    assert_eq!(call_latest(&client).await?, (Some("2".into()), json!(true)));
+    assert_eq!(call_latest(&client).await?, (Some("a=4".into()), json!(false)));
+    assert_eq!(call_latest(&client).await?, (Some("a=3".into()), json!(false)));
+    assert_eq!(call_latest(&client).await?, (Some("a=2".into()), json!(true)));
     Ok(())
 }

@@ -1,7 +1,9 @@
 mod error;
 mod kind;
+mod method;
 mod paths;
 mod route;
+mod service;
 mod template;
 
 use std::collections::BTreeMap;
@@ -16,9 +18,11 @@ use crate::reply::{NoContent, Result};
 
 pub use error::RouteError;
 pub(crate) use kind::Kind;
+pub use method::{delete, get, patch, post, put};
 pub(crate) use paths::Paths;
-pub use route::{Middleware, Route, delete, get, patch, post, put};
-use route::{Wrap, checked, wrap};
+pub use route::Route;
+pub use service::Middleware;
+use service::{Wrap, checked, wrap};
 pub(crate) use template::{Segment, Template};
 
 /// The routes of a domain, a list of values that says everything it serves.

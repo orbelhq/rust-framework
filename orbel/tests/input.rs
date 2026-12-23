@@ -279,7 +279,8 @@ async fn reads_json_bodies_only() -> Test {
     let valid = br#"{"email": "ada@example.com"}"#;
 
     assert_eq!(send(Some("application/json; charset=utf-8"), valid).await?, StatusCode::OK);
-    assert_eq!(send(Some("application/merge-patch+json"), valid).await?, StatusCode::OK);
+    assert_eq!(send(Some("application/vnd.api+json"), valid).await?, StatusCode::OK);
+    assert_eq!(send(Some("application/merge-patch+json"), valid).await?, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(send(None, valid).await?, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(send(Some("text/plain"), valid).await?, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(send(Some("application/x-www-form-urlencoded"), b"").await?, StatusCode::UNSUPPORTED_MEDIA_TYPE);

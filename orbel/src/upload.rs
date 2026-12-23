@@ -11,9 +11,12 @@ use infer::MatcherType;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tempfile::{NamedTempFile, TempPath};
+use tokio::io::AsyncReadExt;
 
 use crate::input::take_file;
+use crate::token::hexadecimal;
 
 pub use store::Uploads;
 
@@ -28,6 +31,9 @@ const KEPT: &[&str] = &[
 
 /// How much of the start of a file tells its type.
 const KIND_BYTES: u64 = 8192;
+
+/// How much of a file is read at a time.
+const PART_BYTES: u64 = 65_536;
 
 /// The types of an [`Image`].
 const IMAGES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
@@ -103,6 +109,19 @@ impl Upload {
     /// When the temporary file cannot be read.
     pub async fn content(&self) -> io::Result<Vec<u8>> {
         tokio::fs::read(&self.file).await
+    }
+
+    /// The SHA-256 of the bytes of the file, read a part at a time.
+    pub(crate) async fn digest(&self) -> io::Result<String> {
+        let mut file = tokio::fs::File::open(&self.file).await?;
+        let (mut hash, mut part) = (Sha256::new(), Vec::new());
+
+        while (&mut file).take(PART_BYTES).read_to_end(&mut part).await? > 0 {
+            hash.update(&part);
+            part.clear();
+        }
+
+        Ok(hexadecimal(&hash.finalize()))
     }
 
     /// The type that the first bytes tell, such as `image/png`, `None` when they tell none. The type that the client

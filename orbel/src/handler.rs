@@ -10,6 +10,9 @@ use crate::openapi::{Describe, Operation};
     note = "the type inside `Resource`, `Created` or `Page` derives `serde::Serialize` and `schemars::JsonSchema`"
 )]
 pub trait DescribeHandler<Arguments> {
+    /// Tells whether an argument checks the `If-Match` of the request.
+    const CHECKS_VERSION: bool = false;
+
     /// Describes the arguments and the answer.
     fn describe(operation: &mut Operation<'_>);
 }
@@ -30,6 +33,8 @@ where
     A: Describe,
     Answer: Future<Output: Describe>,
 {
+    const CHECKS_VERSION: bool = A::CHECKS_VERSION;
+
     fn describe(operation: &mut Operation<'_>) {
         A::describe(operation);
         Answer::Output::describe(operation);
@@ -43,6 +48,8 @@ where
     B: Describe,
     Answer: Future<Output: Describe>,
 {
+    const CHECKS_VERSION: bool = A::CHECKS_VERSION || B::CHECKS_VERSION;
+
     fn describe(operation: &mut Operation<'_>) {
         A::describe(operation);
         B::describe(operation);
@@ -58,6 +65,8 @@ where
     C: Describe,
     Answer: Future<Output: Describe>,
 {
+    const CHECKS_VERSION: bool = A::CHECKS_VERSION || B::CHECKS_VERSION || C::CHECKS_VERSION;
+
     fn describe(operation: &mut Operation<'_>) {
         A::describe(operation);
         B::describe(operation);

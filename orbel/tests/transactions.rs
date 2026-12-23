@@ -15,7 +15,13 @@ struct Lot {
 }
 
 impl Model for Lot {
+    type Id = i64;
+
     const TABLE: &'static str = "lots";
+
+    fn id(&self) -> &i64 {
+        &self.id
+    }
 
     fn values(&self) -> Values {
         vec![("stock", self.stock.into())]
@@ -29,7 +35,13 @@ struct Sale {
 }
 
 impl Model for Sale {
+    type Id = i64;
+
     const TABLE: &'static str = "sales";
+
+    fn id(&self) -> &i64 {
+        &self.id
+    }
 
     fn values(&self) -> Values {
         vec![("lot_id", self.lot_id.into())]

@@ -43,7 +43,7 @@ cargo run
 ```
 
 Your API answers on http://localhost:8000. To add the crate to a project of yours, name the pre-release, since Cargo
-never picks one by itself: `cargo add orbel@0.1.0-alpha.5`.
+never picks one by itself: `cargo add orbel@0.1.0-alpha.6`.
 
 ## A Quick Example
 
@@ -92,17 +92,15 @@ wrong field, and an unknown id `404`, all as RFC 9457 problem details. A `GET` a
 `If-Match` on a `PATCH` or a `DELETE` whose handler gives its `Precondition` to the service, it answers `412` when
 someone changed the resource in between, so that no client overwrites a change it has not seen.
 
-`src/routes/api.rs` lists the domains of each version:
+`src/bootstrap/routes.rs` lists the domains of each version:
 
 ```rust
 pub fn api(config: Config) -> App {
-    App::new(config)
-        .layer(Throttle::new(60, Duration::from_mins(1)))
-        .version(1, users::routes)
-        .migrations(sqlx::migrate!("database/migrations"))
-        .seeds(seeds::users)
+    app(config).version(1, users::routes).seeds(seeds::users)
 }
 ```
+
+`app`, in `src/bootstrap/app.rs`, holds what every version shares, such as the `Throttle` and the migrations.
 
 `api(config).run()` serves it, and `Console::new(api).run()` is the `orbel` command of the project.
 
@@ -117,6 +115,7 @@ pub fn api(config: Config) -> App {
 | Middlewares | Any layer of tower on the application, a group or a route, your own with `axum::middleware::from_fn`, `cors`, and `Throttle` with the client behind `TRUSTED_PROXIES`; several servers count together with `Throttle::shared` and a `RateCounter` on their store, such as Redis |
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
 | MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP |
+| Retries | `.idempotent()` runs a `POST` or a `PATCH` once per `Idempotency-Key`: a client that lost the answer sends the request again and gets it. Experimental |
 | Tables | `Table<T>` keeps a model in SQLite to start, in PostgreSQL or MySQL with `DATABASE_URL`, with the same code: `find`, `create`, `change`, `delete`, and `select()` with filters, ranges, a sort, pages, `take` and `count` |
 | Business rules | `DomainError` refuses without a status: refused is a `409`, not found a `404`, a taken value a `422` with its field. `Table::change` applies the rule to the row it holds, so of two requests at once, the second gets what the first stored |
 | Transactions | `storage.begin()` gives a `Transaction`, whose tables change together: `commit` stores everything, an error or a drop nothing |
@@ -128,7 +127,7 @@ pub fn api(config: Config) -> App {
 | Database | Migrations in SQL files, embedded in the binary and applied by `orbel migrate`, one run at a time; your own queries with sqlx; seeds with plausible values |
 | Log | `tracing::info!(id, "user created")` in your code: every line of a request carries its id, method and path; an error of 500 or more is logged with its causes, each request at `LOG_LEVEL=debug` |
 | Server | HTTP/1.1 on Tokio and Hyper, timeouts, a graceful stop on `SIGTERM`, `GET /health`, and `GET /ready`, which answers `503` while the database does not |
-| Commands | The crate `orbel-console` gives a project its `orbel` command: `serve`, `check`, `up`, `down`, `logs`, `about`, `routes`, `openapi`, `migrate`, `migrate status`, `db seed`, `cache clear`, `make migration`, `make resource`, `make api`, `version new`, `version deprecate`, `ai install` and `mcp`, each with `--json` |
+| Commands | The crate `orbel-console` gives a project its `orbel` command: `serve`, `check`, `up`, `down`, `logs`, `about`, `routes`, `openapi`, `migrate`, `migrate status`, `db seed`, `cache clear`, `cache prune`, `make migration`, `make resource`, `make api`, `version new`, `version deprecate`, `ai install` and `mcp`, each with `--json` |
 | Tests | `orbel::testing::Client`: requests without a server, to an API whose tables, cache and uploads last as long as the test |
 
 Every release is listed in [CHANGELOG.md](CHANGELOG.md).

@@ -3,15 +3,14 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use super::check::Check;
-use super::records::{Result, records};
+use super::records::{Result, missing, records};
 use super::selection::Selection;
 use super::{Model, Storage};
-use crate::domain::DomainError;
 
 /// The rows of a model, in the table that [`Model::TABLE`] names.
 ///
-/// A row that does not exist is [`DomainError::NotFound`], and a value that a `UNIQUE` constraint keeps for another row
-/// is [`DomainError::Taken`].
+/// A row that does not exist is [`NotFound`](crate::DomainError::NotFound), and a value that a `UNIQUE` constraint
+/// keeps for another row is [`Taken`](crate::DomainError::Taken).
 ///
 /// ```
 /// use orbel::{DomainError, Model, Storage, Table, Values};
@@ -23,7 +22,13 @@ use crate::domain::DomainError;
 /// }
 /// #
 /// # impl Model for Product {
+/// #     type Id = i64;
+/// #
 /// #     const TABLE: &'static str = "products";
+/// #
+/// #     fn id(&self) -> &i64 {
+/// #         &self.id
+/// #     }
 /// #
 /// #     fn values(&self) -> Values {
 /// #         vec![("stock", self.stock.into())]
@@ -71,11 +76,12 @@ impl<T: Model> Table<T> {
     ///
     /// # Errors
     ///
-    /// [`DomainError::NotFound`], or when the table cannot be read.
-    pub async fn find(&self, id: i64) -> Result<T> {
-        let found = self.select().filter("id", Some(id)).first().await?;
+    /// [`NotFound`](crate::DomainError::NotFound), or when the table cannot be read.
+    pub async fn find(&self, id: impl Into<T::Id> + Send) -> Result<T> {
+        let id = id.into();
+        let found = self.select().filter("id", Some(id.clone())).first().await?;
 
-        found.ok_or(DomainError::NotFound { table: T::TABLE, id })
+        found.ok_or_else(|| missing::<T>(&id))
     }
 
     /// The rows of the ids that exist, by id, in one read: the authors of a page of books.
@@ -83,15 +89,16 @@ impl<T: Model> Table<T> {
     /// # Errors
     ///
     /// When the table cannot be read.
-    pub async fn find_many(&self, ids: impl IntoIterator<Item = i64> + Send) -> Result<HashMap<i64, T>> {
-        records(&self.storage).find(ids.into_iter().collect()).await
+    pub async fn find_many(&self, ids: impl IntoIterator<Item: Into<T::Id>> + Send) -> Result<HashMap<T::Id, T>> {
+        records(&self.storage).find(ids.into_iter().map(Into::into).collect()).await
     }
 
-    /// Stores the model with a new id, whatever the one that it has, and gives it back as the database stored it.
+    /// Stores the model, and gives it back as the database stored it: with a new id when the database increments it,
+    /// whatever the one that the model has, or else with its own.
     ///
     /// # Errors
     ///
-    /// [`DomainError::Taken`], or when the table cannot be written.
+    /// [`Taken`](crate::DomainError::Taken), or when the table cannot be written.
     pub async fn create(&self, model: T) -> Result<T> {
         records(&self.storage).create(model).await
     }
@@ -102,18 +109,23 @@ impl<T: Model> Table<T> {
     ///
     /// # Errors
     ///
-    /// The refusal of the rule, [`DomainError::NotFound`], [`DomainError::Taken`], or when the table cannot be written.
-    pub async fn change(&self, id: i64, rule: impl FnOnce(&mut T) -> Result<()> + Send) -> Result<T> {
-        records(&self.storage).change(id, Box::new(rule)).await
+    /// The refusal of the rule, [`NotFound`](crate::DomainError::NotFound), [`Taken`](crate::DomainError::Taken), or
+    /// when the table cannot be written.
+    pub async fn change(
+        &self,
+        id: impl Into<T::Id> + Send,
+        rule: impl FnOnce(&mut T) -> Result<()> + Send,
+    ) -> Result<T> {
+        records(&self.storage).change(id.into(), Box::new(rule)).await
     }
 
     /// Deletes the row of the id, when it passes the check: `Check::default()` accepts every row.
     ///
     /// # Errors
     ///
-    /// The refusal of the check, [`DomainError::NotFound`], or when the table cannot be written.
-    pub async fn delete(&self, id: i64, check: Check<T>) -> Result<()> {
-        records(&self.storage).delete(id, Box::new(|stored| check.pass(stored))).await
+    /// The refusal of the check, [`NotFound`](crate::DomainError::NotFound), or when the table cannot be written.
+    pub async fn delete(&self, id: impl Into<T::Id> + Send, check: Check<T>) -> Result<()> {
+        records(&self.storage).delete(id.into(), Box::new(|stored| check.pass(stored))).await
     }
 }
 

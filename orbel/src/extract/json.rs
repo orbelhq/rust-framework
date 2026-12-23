@@ -2,27 +2,30 @@ use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{FromRequest, Request};
 use futures_util::TryFutureExt;
-use http::StatusCode;
+use http::header::{HeaderName, HeaderValue};
+use http::{Method, StatusCode};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use super::{in_time, media_type, too_large};
+use super::{in_time, media_type, too_large, uncompressed};
 use crate::input::Contracts;
 use crate::openapi::{Describe, Operation};
 use crate::problem::Problem;
 use crate::reply::Result;
 
+/// The media types of a list of changes, not of an object: RFC 6902, and RFC 7396 where a `null` removes a field.
+const PATCHES: [&str; 2] = ["application/json-patch+json", "application/merge-patch+json"];
 /// The most arrays and objects inside each other that a body may hold.
 const MAX_DEPTH: usize = 32;
 
 /// The validated JSON body, of a type that derives `serde::Deserialize` and
 /// `schemars::JsonSchema`: the last argument of a handler, as Axum asks of what reads the body.
 ///
-/// An unreadable body, or one that nests more than 32 arrays or objects, answers `400`, one that is not JSON `415`, one
-/// over 128 KiB `413`, one that takes more than 30 seconds `408`, and a wrong field `422` with every error, up to 100.
-/// A text with a NUL character is wrong too. A request without a body is an empty object. The layer
-/// [`Route::max_body`](crate::Route::max_body) gives a route another limit than 128 KiB.
+/// An unreadable body, or one that nests more than 32 arrays or objects, answers `400`, one that is not JSON, or is
+/// compressed, `415`, one over 128 KiB `413`, one that takes more than 30 seconds `408`, and a wrong field `422` with
+/// every error, up to 100. A text with a NUL character is wrong too. A request without a body is an empty object. The
+/// layer [`Route::max_body`](crate::Route::max_body) gives a route another limit than 128 KiB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Json<T>(pub T);
 
@@ -45,17 +48,25 @@ impl<T: JsonSchema + 'static> Describe for Json<T> {
 
 /// The object of the JSON body, empty without a body.
 pub(crate) async fn read_object(request: Request) -> Result<Map<String, Value>> {
-    let declared = media_type(request.headers());
+    uncompressed(request.headers())?;
+    let (declared, method) = (media_type(request.headers()), request.method().clone());
 
     // A declared type that is not JSON is refused even without a body: a form of another site always declares one.
     if declared.as_deref().is_some_and(|media| !is_json(media)) {
-        return Err(unsupported_media());
+        return Err(unsupported_media(&method));
     }
 
-    object(&read(request).await?, declared.is_some())
+    let content = read_bytes(request).await?;
+
+    if declared.is_none() && !content.trim_ascii().is_empty() {
+        return Err(unsupported_media(&method));
+    }
+
+    object(&content)
 }
 
-async fn read(request: Request) -> Result<Bytes> {
+/// The bytes of the body.
+pub(crate) async fn read_bytes(request: Request) -> Result<Bytes> {
     in_time(Bytes::from_request(request, &()).map_err(unreadable)).await
 }
 
@@ -67,14 +78,10 @@ fn unreadable(rejection: BytesRejection) -> Problem {
     Problem::new(StatusCode::BAD_REQUEST, "The request body could not be read.").with_cause(rejection)
 }
 
-/// The object of a JSON body, empty without a body. `declared` tells whether the client said that it is JSON.
-fn object(content: &[u8], declared: bool) -> Result<Map<String, Value>> {
+/// The object of a JSON body, empty without a body.
+fn object(content: &[u8]) -> Result<Map<String, Value>> {
     if content.trim_ascii().is_empty() {
         return Ok(Map::new());
-    }
-
-    if !declared {
-        return Err(unsupported_media());
     }
 
     parsed(content)
@@ -110,11 +117,23 @@ fn deepest<'value>(inside: impl Iterator<Item = &'value Value>) -> usize {
     inside.map(depth).max().unwrap_or_default()
 }
 
-/// `application/json`, or a type with the `+json` suffix of RFC 6839.
+/// `application/json`, or a type with the `+json` suffix of RFC 6839, but a list of changes.
 fn is_json(media: &str) -> bool {
+    !PATCHES.contains(&media) && is_named_json(media)
+}
+
+fn is_named_json(media: &str) -> bool {
     media == "application/json" || (media.starts_with("application/") && media.ends_with("+json"))
 }
 
-fn unsupported_media() -> Problem {
-    Problem::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send the body as application/json.")
+/// The refusal of a body that is not JSON. That of a `PATCH` names what it takes (RFC 5789 §2.2).
+fn unsupported_media(method: &Method) -> Problem {
+    let refusal = Problem::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send the body as application/json.");
+
+    if method == Method::PATCH {
+        return refusal
+            .with_header(HeaderName::from_static("accept-patch"), HeaderValue::from_static("application/json"));
+    }
+
+    refusal
 }

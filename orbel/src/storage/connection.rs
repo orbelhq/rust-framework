@@ -104,7 +104,7 @@ impl<E: Engine> Connected<E> {
         Ok(answer)
     }
 
-    async fn end(self) -> Result<(), StorageError> {
+    pub(super) async fn end(self) -> Result<(), StorageError> {
         match self {
             Self::Alone(_) => {}
             Self::Begun(transaction) => transaction.commit().await?,
@@ -120,6 +120,11 @@ pub(super) type Held<'transaction, E> = MappedMutexGuard<'transaction, Transacti
 
 pub(super) async fn held<E: Engine>(slot: &Slot<E>) -> Result<Held<'_, E>, StorageError> {
     MutexGuard::try_map(slot.lock().await, Option::as_mut).map_err(|_empty| StorageError::Finished)
+}
+
+/// Refuses a transaction that has ended.
+pub(super) async fn check<E: Engine>(slot: &Slot<E>) -> Result<(), StorageError> {
+    held(slot).await.map(drop)
 }
 
 /// Starts the transaction that several tables share.

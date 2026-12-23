@@ -67,12 +67,23 @@ impl Error for Unread {
 
 /// The log of `GET path`, sent with the request id `req-1`.
 async fn log_of(path: &str) -> std::result::Result<String, Box<dyn Error>> {
+    log_with(&[], path).await
+}
+
+/// The log of `GET path`, sent with the request id `req-1` in the traces of these parents.
+async fn log_with(parents: &[&str], path: &str) -> std::result::Result<String, Box<dyn Error>> {
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(tracing::Level::DEBUG);
     let _guard = tracing::subscriber::set_default(subscriber.with_writer(log.clone()).finish());
     let router = Routes::new([get("/user", show), get("/fail", fail)]).with_state("Ada");
     let client = Client::of(App::new(Config::default()).routes(|_| router).build()?);
-    client.with_header("x-request-id".parse()?, "req-1".parse()?).get(path).await?;
+    let mut request = http::Request::get(path).header("x-request-id", "req-1").body(bytes::Bytes::new())?;
+
+    for parent in parents {
+        request.headers_mut().append("traceparent", parent.parse()?);
+    }
+
+    client.send(request).await?;
 
     Ok(log.text())
 }
@@ -105,5 +116,39 @@ async fn logs_the_lines_of_a_handler_with_its_request() -> Test {
         "{log}"
     );
     assert_eq!(log.lines().count(), 3, "{log}");
+    Ok(())
+}
+
+const PARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+#[tokio::test]
+async fn logs_the_trace_that_a_request_belongs_to() -> Test {
+    let next = PARENT.replacen("00", "01", 1) + "-more";
+
+    for parent in [PARENT, &next] {
+        let log = log_with(&[parent], "/user").await?;
+        assert!(log.contains(r#"trace_id="4bf92f3577b34da6a3ce929d0e0e4736""#), "{log}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn leaves_out_a_trace_that_is_not_valid() -> Test {
+    let wrong = [
+        PARENT.replacen("00", "ff", 1),
+        format!("{PARENT}-more"),
+        PARENT.to_uppercase(),
+        PARENT.replace("4bf92f3577b34da6a3ce929d0e0e4736", &"0".repeat(32)),
+        PARENT.replace("00f067aa0ba902b7", &"0".repeat(16)),
+        PARENT.replace("4bf9", "4bf"),
+        String::from("00-1"),
+    ];
+
+    for parent in &wrong {
+        assert!(!log_with(&[parent], "/user").await?.contains("trace_id"), "{parent}");
+    }
+
+    assert!(!log_with(&[PARENT, PARENT], "/user").await?.contains("trace_id"));
     Ok(())
 }

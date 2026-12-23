@@ -5,7 +5,7 @@ mod query;
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Request};
-use http::header::CONTENT_TYPE;
+use http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderValue};
 use http::request::Parts;
 use http::{HeaderMap, StatusCode};
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
@@ -18,8 +18,9 @@ use crate::problem::Problem;
 use crate::reply::Result;
 
 pub use form::Form;
+pub(crate) use form::read_form;
 pub use json::Json;
-pub(crate) use json::read_object;
+pub(crate) use json::{read_bytes, read_object};
 pub use query::Query;
 
 /// How long a client may take to send its body.
@@ -81,10 +82,14 @@ pub(crate) fn encoded_segment(text: &str) -> String {
 
 /// Gives the request the limit of its body, that of a form or of any other one. A route may set another.
 pub(crate) async fn limited(mut request: Request) -> Request {
-    let form = media_type(request.headers()).is_some_and(|media| media == FORM);
-    DefaultBodyLimit::max(if form { MAX_FORM_BYTES } else { MAX_BODY_BYTES }).apply(&mut request);
+    DefaultBodyLimit::max(if is_form(request.headers()) { MAX_FORM_BYTES } else { MAX_BODY_BYTES }).apply(&mut request);
 
     request
+}
+
+/// Tells whether the client declares a form with files.
+pub(crate) fn is_form(headers: &HeaderMap) -> bool {
+    media_type(headers).is_some_and(|media| media == FORM)
 }
 
 /// The media type that the client declares, without its parameters: `application/json; charset=utf-8` is
@@ -100,6 +105,18 @@ async fn in_time<T>(body: impl Future<Output = Result<T>>) -> Result<T> {
     let late = |_| Problem::new(StatusCode::REQUEST_TIMEOUT, "The request body took too long to arrive.");
 
     timeout(READ_TIMEOUT, body).await.map_err(late)?
+}
+
+/// Refuses a compressed body: a small one could hold a huge one (RFC 9110 §8.4).
+fn uncompressed(headers: &HeaderMap) -> Result<()> {
+    let coding = headers.get(CONTENT_ENCODING).map(HeaderValue::as_bytes).unwrap_or_default();
+
+    if coding.is_empty() || coding.eq_ignore_ascii_case(b"identity") {
+        return Ok(());
+    }
+
+    let refusal = Problem::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send the body without a Content-Encoding.");
+    Err(refusal.with_header(ACCEPT_ENCODING, HeaderValue::from_static("identity")))
 }
 
 fn too_large() -> Problem {

@@ -16,7 +16,13 @@ pub(crate) struct {{ names.model }} {
 }
 
 impl Model for {{ names.model }} {
+    type Id = i64;
+
     const TABLE: &'static str = "{{ names.module }}";
+
+    fn id(&self) -> &i64 {
+        &self.id
+    }
 
     fn values(&self) -> Values {
         vec![

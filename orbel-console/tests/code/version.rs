@@ -23,14 +23,14 @@ pub fn api(config: Config) -> App {
 /// A project with these routes.
 fn with_routes(code: &str) -> Result<TempDir, Box<dyn Error>> {
     let project = project()?;
-    write(&project, "src/routes/api.rs", code)?;
+    write(&project, "src/bootstrap/routes.rs", code)?;
 
     Ok(project)
 }
 
 /// The routes of the project, on one line.
 fn compact(project: &TempDir) -> std::io::Result<String> {
-    Ok(read(project, "src/routes/api.rs")?.split_whitespace().collect())
+    Ok(read(project, "src/bootstrap/routes.rs")?.split_whitespace().collect())
 }
 
 #[tokio::test]
@@ -40,7 +40,10 @@ async fn starts_from_the_last_version() -> Test {
     let next = "Change in v4 only what breaks clients; v3 keeps working.";
     let started = ".version(3,orders::routes).version(4,people::routes).version(4,orders::routes).migrations(";
 
-    assert_eq!(serde_json::from_str::<Value>(&made.output)?, json!({ "files": ["src/routes/api.rs"], "next": next }));
+    assert_eq!(
+        serde_json::from_str::<Value>(&made.output)?,
+        json!({ "files": ["src/bootstrap/routes.rs"], "next": next })
+    );
     assert!(compact(&project)?.contains(started));
     Ok(())
 }
@@ -99,6 +102,6 @@ async fn refuses_what_is_no_version_and_no_date() -> Test {
 async fn needs_a_version_to_start_from() -> Test {
     let refused = orbel(&project()?, &["version", "new"]).await;
 
-    assert_eq!(refused.errors, "src/routes/api.rs has no `.version(1, ...)` to start from.\n");
+    assert_eq!(refused.errors, "src/bootstrap/routes.rs has no `.version(1, ...)` to start from.\n");
     Ok(())
 }

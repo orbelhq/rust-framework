@@ -24,8 +24,8 @@ pub(crate) fn id(token: &str) -> i128 {
     i128::from_be_bytes(id)
 }
 
-/// The SHA-256 of a text, in 64 hexadecimal digits. A fast hash fits a random token, never a password.
-pub(crate) fn sha256(text: &str) -> String {
+/// The SHA-256 of a text or of a content, in 64 hexadecimal digits. A fast hash fits a random token, never a password.
+pub(crate) fn sha256(text: impl AsRef<[u8]>) -> String {
     hexadecimal(&Sha256::digest(text))
 }
 

@@ -15,7 +15,7 @@ const FOLDER: &str = "database/migrations";
 /// Applies the migrations of the API, or tells which ones are applied.
 pub(crate) async fn run(app: &App, instead: Option<Migrations>) -> Result<Output, Failure> {
     let missing =
-        || Failure::new("The API has no migrations: declare them with `.migrations(...)` in src/routes/api.rs.");
+        || Failure::new("The API has no migrations: declare them with `.migrations(...)` in src/bootstrap/app.rs.");
     let migrations = app.migrator().ok_or_else(missing)?;
     let applied = app.storage().pool()?.applied(migrations).await?;
     let known = migrations.iter().map(|migration| (name(migration), applied.get(&migration.version).copied()));

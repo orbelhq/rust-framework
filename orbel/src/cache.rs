@@ -5,11 +5,9 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use futures_util::{FutureExt, StreamExt, stream};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::task::spawn_blocking;
-use tokio::time::sleep;
 
 use entry::Entry;
 use folder::Folder;
@@ -129,28 +127,13 @@ impl Cache {
     }
 
     /// Removes the expired and damaged entries, which would stay on the disk otherwise.
-    /// [`Api::run`](crate::Api::run) calls it every 15 minutes.
+    /// [`Api::prune`](crate::Api::prune) calls it.
     ///
     /// # Errors
     ///
     /// When the folder cannot be read, or a file cannot be removed.
     pub async fn prune(&self) -> io::Result<()> {
         self.blocking("", |folder, _| folder.prune()).await
-    }
-
-    /// Prunes the cache now, then after each `pause`, without end.
-    pub(crate) fn prune_every(self, pause: Duration) -> impl Future<Output = ()> + Send {
-        stream::repeat(self).for_each(move |cache| cache.prune_then_wait(pause))
-    }
-
-    fn prune_then_wait(self, pause: Duration) -> impl Future<Output = ()> + Send {
-        self.prune_logged().then(move |()| sleep(pause))
-    }
-
-    /// Prunes the cache, and warns when it cannot: the API goes on.
-    async fn prune_logged(self) {
-        let folder = self.0.path().display().to_string();
-        self.prune().await.unwrap_or_else(|error| tracing::warn!(%error, folder, "expired files could not be removed"));
     }
 
     /// Runs the work on the files of the cache apart from the threads that answer the requests.
@@ -162,36 +145,5 @@ impl Cache {
         let (folder, key) = (self.0.clone(), key.to_owned());
 
         spawn_blocking(move || work(folder, key)).await?
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io;
-    use std::time::Duration;
-
-    use tokio::time::timeout;
-
-    use super::Cache;
-
-    /// Prunes the cache again and again for a while.
-    async fn prune_for_a_while(cache: Cache) -> bool {
-        timeout(Duration::from_millis(300), cache.prune_every(Duration::from_millis(1))).await.is_err()
-    }
-
-    #[tokio::test]
-    async fn prunes_again_after_each_pause() -> io::Result<()> {
-        let folder = tempfile::tempdir()?;
-        let cache = Cache::new(folder.path());
-        cache.set("over", &1, Duration::from_millis(5)).await?;
-
-        assert!(prune_for_a_while(cache).await);
-        assert_eq!(folder.path().read_dir()?.count(), 0);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn goes_on_when_it_cannot_prune() {
-        assert!(prune_for_a_while(Cache::new("Cargo.toml")).await);
     }
 }

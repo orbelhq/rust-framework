@@ -1,17 +1,19 @@
 use std::time::Duration;
 
 use http::HeaderName;
-use http::header::{ETAG, LOCATION, RETRY_AFTER};
+use http::header::{ETAG, LINK, LOCATION, RETRY_AFTER};
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 
 /// The headers that a script of an allowed origin may read.
-const EXPOSED: [HeaderName; 7] = [
+const EXPOSED: [HeaderName; 9] = [
     LOCATION,
     ETAG,
     RETRY_AFTER,
-    HeaderName::from_static("ratelimit-limit"),
-    HeaderName::from_static("ratelimit-remaining"),
-    HeaderName::from_static("ratelimit-reset"),
+    LINK,
+    HeaderName::from_static("deprecation"),
+    HeaderName::from_static("sunset"),
+    HeaderName::from_static("ratelimit"),
+    HeaderName::from_static("ratelimit-policy"),
     HeaderName::from_static("x-request-id"),
 ];
 /// How long a browser keeps the answer to a preflight request.

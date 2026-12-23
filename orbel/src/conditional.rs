@@ -1,11 +1,14 @@
 use std::convert::Infallible;
+use std::fmt::Display;
 use std::io;
 
 use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::{FromRequestParts, Request};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, IF_MATCH, IF_NONE_MATCH};
+use http::header::{
+    CONTENT_LENGTH, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MATCH, IF_NONE_MATCH, LOCATION,
+};
 use http::request::Parts;
 use http::{Method, StatusCode};
 use serde::Serialize;
@@ -21,8 +24,13 @@ use crate::storage::Check;
 
 /// The bytes of a digest that an `ETag` keeps: 128 bits.
 const TAG_BYTES: usize = 16;
+/// What an `ETag` is for, in the `OpenAPI` document.
+pub(crate) const TAG_ROLE: &str = "The version, for If-Match and If-None-Match.";
 
 /// The `If-Match` and `If-None-Match` of a write, so that a client never overwrites a change it has not seen.
+///
+/// A write whose handler does not take it answers `412` to an `If-Match`, before it runs: the client would believe that
+/// it was checked. [`Route::require_precondition`](crate::Route::require_precondition) refuses a request without one.
 ///
 /// ```
 /// use orbel::{NoContent, Precondition, Result};
@@ -46,9 +54,9 @@ impl Precondition {
     ///
     /// A `412` when `If-Match` names another version, or `If-None-Match` this one.
     pub fn check<T: Serialize>(&self, current: &T) -> Result<()> {
-        let refusal = self.refusal(current).map_err(Problem::internal)?;
+        let shown = enveloped(current).map_err(Problem::internal)?;
 
-        refusal.map_or(Ok(()), |reason| Err(Problem::new(StatusCode::PRECONDITION_FAILED, reason)))
+        Ok(self.compare(entity_tag(&shown))?)
     }
 
     /// The same check of the stored row, seen as its `GET` shows it, for [`Table::delete`](crate::Table::delete) or
@@ -66,23 +74,46 @@ impl Precondition {
     #[must_use]
     pub fn on<T: Clone, R: Serialize>(self, view: impl FnOnce(T) -> R + Send + 'static) -> Check<T> {
         Check::new(move |stored: &T| {
-            let refusal = self.refusal(&view(stored.clone())).map_err(io::Error::from)?;
+            let shown = enveloped(&view(stored.clone())).map_err(io::Error::from)?;
 
-            refusal.map_or(Ok(()), |reason| Err(DomainError::Outdated(reason)))
+            self.compare(entity_tag(&shown))
         })
     }
 
-    /// Why the request does not go on, when the resource is not the one it names.
-    fn refusal<T: Serialize>(&self, current: &T) -> serde_json::Result<Option<&'static str>> {
-        let tags = representations(entity_tag(&enveloped(current)?));
+    /// The check of a model that has a version of its own, such as an aggregate, whose answers are
+    /// [`Versioned`](crate::Versioned): a use case passes it the version that it read, before it changes the model.
+    ///
+    /// ```
+    /// # use orbel::{Check, DomainError, Precondition};
+    /// fn unchanged(precondition: Precondition) -> Check<i64> {
+    ///     precondition.version()
+    /// }
+    /// ```
+    ///
+    /// The write that follows still has to refuse a version that changed in the meantime, as an `UPDATE ... WHERE
+    /// version = ?` does.
+    #[must_use]
+    pub fn version<V: Display>(self) -> Check<V> {
+        Check::new(move |version: &V| self.compare(format!("\"{version}\"")))
+    }
+
+    /// Refuses the request when the resource is not the one it names.
+    fn compare(&self, tag: String) -> std::result::Result<(), DomainError> {
+        let tags = representations(tag);
 
         if self.if_match.as_deref().is_some_and(|header| named(header, &tags, Comparison::Strong).is_none()) {
-            return Ok(Some("If-Match does not name the current version: read the resource again."));
+            return Err(DomainError::Outdated("If-Match does not name the current version: read the resource again."));
         }
 
         let is_known = |header: &str| named(header, &tags, Comparison::Weak).is_some();
-        let refusal = "If-None-Match names the current version: the resource was not changed.";
-        Ok(self.if_none_match.as_deref().is_some_and(is_known).then_some(refusal))
+
+        if self.if_none_match.as_deref().is_some_and(is_known) {
+            return Err(DomainError::Outdated(
+                "If-None-Match names the current version: the resource was not changed.",
+            ));
+        }
+
+        Ok(())
     }
 }
 
@@ -97,6 +128,8 @@ impl<S: Sync> FromRequestParts<S> for Precondition {
 }
 
 impl Describe for Precondition {
+    const CHECKS_VERSION: bool = true;
+
     fn describe(operation: &mut Operation<'_>) {
         for name in ["If-Match", "If-None-Match"] {
             operation.parameter(json!({ "name": name, "in": "header", "schema": { "type": "string" } }));
@@ -124,6 +157,25 @@ pub(crate) async fn answer(request: Request, next: Next) -> Result<Response> {
     match known.and_then(|known| known_tag(&response, &known)) {
         Some(tag) => Ok(not_modified(response, &tag)),
         None => Ok(response),
+    }
+}
+
+/// Adds to a write the `ETag` of the resource that it answers, for the next one: that of a change, and that of a
+/// creation whose `Location` is under the path of the request.
+pub(crate) async fn tagged_write(request: Request, next: Next) -> Result<Response> {
+    let path = request.uri().path().to_owned();
+    let response = next.run(request).await;
+
+    if shows_resource(&response, &path) { tagged(response, false).await } else { Ok(response) }
+}
+
+fn shows_resource(response: &Response, path: &str) -> bool {
+    let location = response.headers().get(LOCATION).and_then(|location| location.to_str().ok()?.rsplit_once('/'));
+
+    match response.status() {
+        StatusCode::OK => true,
+        StatusCode::CREATED => location.is_some_and(|(folder, _)| folder == path),
+        _ => false,
     }
 }
 
@@ -184,6 +236,14 @@ impl Comparison {
     }
 }
 
+/// The `ETag` of a version, which holds what a tag may: visible ASCII without a quote.
+pub(crate) fn version_tag(version: &impl Display) -> Option<HeaderValue> {
+    let version = version.to_string();
+    let is_plain = version.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'"');
+
+    is_plain.then(|| HeaderValue::try_from(format!("\"{version}\"")).ok()).flatten()
+}
+
 /// The tag of a body, and that of its gzip: the same state in two representations, so a client may name either.
 fn representations(tag: String) -> [String; 2] {
     let zipped = gzip_tag(&tag);
@@ -193,7 +253,13 @@ fn representations(tag: String) -> [String; 2] {
 
 /// The first of the tags that a header names. `*` names any.
 fn named<'tag>(header: &str, tags: &'tag [String], comparison: Comparison) -> Option<&'tag String> {
-    let listed: Vec<&str> = header.split(',').map(|listed| comparison.opaque(listed.trim())).collect();
+    let mut quoted = false;
+    // A comma between the quotes of a tag is part of it.
+    let entries = header.split(|letter| {
+        quoted ^= letter == '"';
+        letter == ',' && !quoted
+    });
+    let listed: Vec<&str> = entries.map(|listed| comparison.opaque(listed.trim())).collect();
 
     tags.iter().find(|tag| listed.contains(&"*") || listed.contains(&comparison.opaque(tag)))
 }

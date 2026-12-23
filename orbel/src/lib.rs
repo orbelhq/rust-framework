@@ -55,6 +55,7 @@ mod file;
 mod gzip;
 mod handler;
 mod health;
+mod idempotency;
 mod input;
 mod mcp;
 mod middleware;
@@ -86,15 +87,16 @@ pub use domain::DomainError;
 pub use extract::{Form, Json, Path, Query};
 pub use handler::DescribeHandler;
 pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+pub use idempotency::Actor;
 pub use input::Patch;
 pub use middleware::{Host, HostError, RateCounter, Throttle, cors};
 pub use page::{Meta, Page, Paging};
 pub use problem::Problem;
-pub use reply::{Created, NoContent, Resource, Result};
+pub use reply::{Created, NoContent, Resource, Result, Versioned};
 pub use router::{Middleware, Route, RouteError, Routes, delete, get, patch, post, put};
 pub use session::{DatabaseSessions, Session, Sessions};
 pub use storage::{
-    Check, Connection, Fake, Model, Seed, Seeder, Selection, Storage, StorageError, Table, Transaction, Values,
+    Check, Connection, Fake, Id, Model, Seed, Seeder, Selection, Storage, StorageError, Table, Transaction, Values,
 };
 pub use tower_sessions_core::{ExpiredDeletion, SessionStore};
 pub use upload::{Image, Upload, Uploads};

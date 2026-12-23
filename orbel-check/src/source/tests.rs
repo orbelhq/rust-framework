@@ -1,16 +1,14 @@
 use std::path::Path;
-use std::{fs, io};
 
 use super::{check, violations};
-use crate::role::Place;
-use crate::scratch;
+use crate::place::Place;
 
 /// The violations of a fixture read from `path`, one `line: message` per line.
 fn report(path: &str, text: &str) -> String {
     report_at(path, None, text)
 }
 
-fn report_at(path: &str, place: Option<Place>, text: &str) -> String {
+pub(super) fn report_at(path: &str, place: Option<Place>, text: &str) -> String {
     check(path, place, text)
         .iter()
         .flat_map(|violation| [violation.line.to_string(), format!(": {}\n", violation.message)])
@@ -57,35 +55,6 @@ fn keeps_modules_private_below_the_crate_root() {
 fn lets_a_crate_root_publish_its_modules() {
     let expected = include_str!("../../fixtures/modules-root.expected");
     assert_eq!(report("src/lib.rs", include_str!("../../fixtures/modules.rs.txt")), expected);
-}
-
-/// The violations of a fixture in this file of the domain `users`.
-fn report_in_users(file: &str, text: &str) -> io::Result<String> {
-    let root = scratch::folder(&file.replace('/', "-"))?;
-    fs::create_dir_all(root.join("src/users"))?;
-    fs::write(root.join("src/users/routes.rs"), "")?;
-    let path = format!("src/{file}");
-
-    Ok(report_at(&path, Place::of(&root, &path), text))
-}
-
-#[test]
-fn keeps_each_file_of_a_domain_to_its_role() -> io::Result<()> {
-    let uses = include_str!("../../fixtures/roles.rs.txt");
-
-    assert_eq!(report_in_users("users/handlers.rs", uses)?, include_str!("../../fixtures/roles-handlers.expected"));
-    assert_eq!(report_in_users("users/service.rs", uses)?, include_str!("../../fixtures/roles-service.expected"));
-    assert_eq!(report_in_users("users/user.rs", uses)?, include_str!("../../fixtures/roles-model.expected"));
-    assert_eq!(report("src/users/service.rs", uses), "");
-    Ok(())
-}
-
-#[test]
-fn keeps_the_handlers_and_the_response_inside_their_domain() -> io::Result<()> {
-    let expected = include_str!("../../fixtures/domain.expected");
-
-    assert_eq!(report_in_users("users.rs", include_str!("../../fixtures/domain.rs.txt"))?, expected);
-    Ok(())
 }
 
 #[test]
