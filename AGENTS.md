@@ -30,6 +30,11 @@ only when `cargo xtask check` passes. The 100 % includes the lines of PostgreSQL
 `TEST_DATABASES` names, as in `.github/workflows/ci.yml`, the coverage step fails on these lines alone. A step you could
 not run is reported as not run, with its cause, never as passed.
 
+On a pull request, the job `Skeleton` of the CI runs `cargo xtask fast` and the tests of
+[`orbelhq/rust`](https://github.com/orbelhq/rust) and of its examples with this core. A change that breaks them comes
+with a branch of the same name there. So does each pull request after it, until the skeleton follows the new version of
+the core: its default branch still speaks to the last one published.
+
 On a pull request, the CI also refuses:
 
 - a copy of 5 lines and 70 tokens in the code of the crates (`Duplication`, with jscpd): `npm ci --prefix tools/jscpd`,
@@ -100,9 +105,9 @@ another name for a thing that a role never uses, the code of a git submodule, an
 
 ## Parity
 
-The cores of all languages share one design: the same responsibilities, modules and boundaries, the same names for
-the same concepts, the same behaviour, a public API in the same spirit. [The table of the cores](https://github.com/orbelhq/.github/blob/main/parity/cores.md)
-says where each one keeps each concept.
+The cores of all languages share one design: the same responsibilities, modules and boundaries, the same names for the
+same concepts, the same behaviour, a public API in the same spirit. [The table of the
+cores](https://github.com/orbelhq/.github/blob/main/parity/cores.md) says where each one keeps each concept.
 
 - A version differs only where an idiom, the official tools or the style guide of its language require it; the table
   names that reason (`idiom:`). Any other difference is a drift to fix (`gap:`), never a choice.
