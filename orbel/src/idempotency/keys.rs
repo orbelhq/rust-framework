@@ -39,8 +39,16 @@ pub(super) struct Attempt {
     pub(super) lease: Lease,
 }
 
-/// The fingerprint, the owner, the answer and the end of a row.
-type Row = (String, String, String, i64);
+/// What the table keeps of a key.
+#[derive(Debug, sqlx::FromRow)]
+struct Row {
+    fingerprint: String,
+    /// The attempt that has the key, empty once it is answered.
+    owner: String,
+    /// The answer, empty while the attempt runs.
+    response: String,
+    expires_at: i64,
+}
 
 type Stored<T> = std::result::Result<T, StorageError>;
 
@@ -57,7 +65,7 @@ impl Keys {
         // No row is left when another attempt has just given the key back.
         let Some(row) = row else { return Err(still_runs(0)) };
 
-        if row.1 == attempt.owner { Ok(None) } else { answered(attempt, &row).map(Some) }
+        if row.owner == attempt.owner { Ok(None) } else { answered(attempt, &row).map(Some) }
     }
 
     /// The row of a key that has not expired.
@@ -152,17 +160,17 @@ impl Keys {
 }
 
 /// The answer that the key of the attempt already got.
-fn answered(attempt: &Attempt, (fingerprint, _, response, expires_at): &Row) -> Result<Kept> {
-    if *fingerprint != attempt.fingerprint {
+fn answered(attempt: &Attempt, row: &Row) -> Result<Kept> {
+    if row.fingerprint != attempt.fingerprint {
         let detail = "This Idempotency-Key came with another request: send a new one.";
         return Err(Problem::new(StatusCode::UNPROCESSABLE_ENTITY, detail));
     }
 
-    if response.is_empty() {
-        return Err(still_runs(expires_at.saturating_sub(now())));
+    if row.response.is_empty() {
+        return Err(still_runs(row.expires_at.saturating_sub(now())));
     }
 
-    serde_json::from_str(response).map_err(Problem::internal)
+    serde_json::from_str(&row.response).map_err(Problem::internal)
 }
 
 /// Locks the row until the end of the transaction. It fails when the lease ended before the transaction began, and

@@ -11,6 +11,9 @@ use sqlx::MySql;
 use sqlx::Postgres;
 #[cfg(feature = "sqlite")]
 use sqlx::Sqlite;
+use sqlx::error::DatabaseError;
+#[cfg(feature = "mysql")]
+use sqlx::mysql::MySqlDatabaseError;
 
 #[cfg(feature = "sqlite")]
 use super::dates::sortable;
@@ -46,11 +49,19 @@ macro_rules! on_engine {
 pub(crate) use on_engine;
 
 /// What differs between the databases, beside the SQL that sea-query writes for each.
-pub(super) trait Engine: sqlx::Database {
+pub(crate) trait Engine: sqlx::Database {
     type Builder: QueryBuilder + Default;
 
     /// Starts a transaction that writes.
     const BEGIN: &'static str;
+
+    /// The codes of a refusal that changed nothing and that passes.
+    const BUSY: &'static [&'static str];
+
+    /// Tells whether the refusal changed nothing and passes: the same statement can succeed in a moment.
+    fn is_busy(refusal: &dyn DatabaseError) -> bool {
+        has_code(refusal, Self::BUSY)
+    }
 
     /// The value as the database compares it.
     fn value(value: Value) -> Value {
@@ -62,12 +73,20 @@ pub(super) trait Engine: sqlx::Database {
     fn last_id(table: &str) -> Expr;
 }
 
+/// Tells whether the refusal has one of these codes.
+pub(super) fn has_code(refusal: &dyn DatabaseError, codes: &[&str]) -> bool {
+    refusal.code().is_some_and(|code| codes.contains(&&*code))
+}
+
 #[cfg(feature = "sqlite")]
 impl Engine for Sqlite {
     type Builder = SqliteQueryBuilder;
 
     /// It has no lock on a row: the transaction waits here for the other writers, rather than fail on its first write.
     const BEGIN: &'static str = "BEGIN IMMEDIATE";
+
+    /// It waited too long for another writer.
+    const BUSY: &'static [&'static str] = &["5", "261", "517"];
 
     /// It has no type for a date: it compares the texts.
     fn value(value: Value) -> Value {
@@ -85,6 +104,9 @@ impl Engine for Postgres {
 
     const BEGIN: &'static str = "BEGIN";
 
+    /// It ended the transaction because of another one (`40001`, `40P01`) or of a lock (`55P03`).
+    const BUSY: &'static [&'static str] = &["40001", "40P01", "55P03"];
+
     fn last_id(table: &str) -> Expr {
         Expr::cust_with_values("(SELECT currval(pg_get_serial_sequence(quote_ident($1), 'id')))", [table])
     }
@@ -95,6 +117,16 @@ impl Engine for MySql {
     type Builder = MysqlQueryBuilder;
 
     const BEGIN: &'static str = "BEGIN";
+
+    /// It ended the transaction because of another one.
+    const BUSY: &'static [&'static str] = &["40001"];
+
+    /// Only their number tells two other refusals: it has no connection left, or waited too long for a lock.
+    fn is_busy(refusal: &dyn DatabaseError) -> bool {
+        let number = refusal.try_downcast_ref::<MySqlDatabaseError>().map(MySqlDatabaseError::number);
+
+        has_code(refusal, Self::BUSY) || number.is_some_and(|number| [1040, 1205].contains(&number))
+    }
 
     fn last_id(_table: &str) -> Expr {
         Expr::cust("(SELECT LAST_INSERT_ID())")

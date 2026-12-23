@@ -21,7 +21,7 @@ use tracing::{Level, Span};
 
 use crate::config::Config;
 use crate::gzip::{compression, negotiated};
-use crate::problem::{Problem, with_instance};
+use crate::problem::{self, Problem};
 use crate::reply::{NoContent, Result};
 use crate::version::{has_version, without_last_slash};
 
@@ -51,7 +51,7 @@ pub(crate) fn finished(routes: axum::Router, config: &Config) -> ApiService {
         .layer(from_fn(finish))
         .map_response(negotiated)
         .layer(compression())
-        .layer(from_fn(named))
+        .layer(from_fn_with_state(config.debug, reported))
         .map_response(|response| with_options(without_false_length(response)))
         .layer(from_fn_with_state(config.timeouts.write, in_time))
         .map_request(without_last_slash)
@@ -138,11 +138,11 @@ fn is_safe_id(id: &[u8]) -> bool {
     length && id.iter().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
 }
 
-/// Gives a problem the id of its request, that the log has too.
-async fn named(request: Request, next: Next) -> Response {
+/// Finishes the answer to a problem, with the id of its request, that the log has too.
+pub(crate) async fn reported(State(debug): State<bool>, request: Request, next: Next) -> Response {
     let id = request.headers().get(REQUEST_ID).cloned();
 
-    with_instance(next.run(request).await, id.as_ref())
+    problem::reported(next.run(request).await, id.as_ref(), debug)
 }
 
 /// Stops a handler that takes too long: its transactions are rolled back, and its client may try again.

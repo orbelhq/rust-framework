@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- A `Problem` is logged once the middlewares have run, and no longer where it becomes an answer: one whose client left, or
+  that a middleware replaces with another answer, is not logged.
+- The error that an agent gets from a tool has the `instance` of the request too.
+
 ## [0.1.0-alpha.8] - 2026-12-23
 
 ### Added

@@ -7,7 +7,9 @@ use axum::body::{Body, HttpBody};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, WWW_AUTHENTICATE};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+
+use crate::domain::{Changed, StoreError};
 
 /// The reason phrases of RFC 9110 that the `http` crate still writes as RFC 7231 did.
 const TITLES: [(StatusCode, &str); 2] =
@@ -151,12 +153,10 @@ impl Problem {
         (!causes.is_empty()).then(|| causes.join(": "))
     }
 
-    fn body(&self, debug: bool) -> Body {
-        Body::from(Value::Object(self.document(debug)).to_string())
-    }
-
-    fn document(&self, debug: bool) -> Map<String, Value> {
+    /// The members of the document, where an `instance` of the problem itself replaces the given one.
+    fn document(&self, debug: bool, instance: Option<String>) -> Value {
         let detail = self.shown_detail(debug).map(|detail| ("detail", Value::from(detail)));
+        let instance = instance.map(|instance| ("instance", Value::from(instance)));
         let blank = ("about:blank", title(self.0.status));
         let (kind, title) = self.0.kind.as_ref().map_or(blank, |(kind, title)| (kind, title));
         let standard = [
@@ -164,10 +164,10 @@ impl Problem {
             ("title", Value::from(title)),
             ("status", Value::from(self.0.status.as_u16())),
         ];
-        let standard = standard.into_iter().chain(detail).map(|(name, value)| (name.to_owned(), value));
+        let standard = standard.into_iter().chain(detail).chain(instance).map(|(name, value)| (name.to_owned(), value));
         let others = self.0.extensions.clone().into_iter().filter(|(name, _)| !STANDARD.contains(&name.as_str()));
 
-        standard.chain(others).collect()
+        Value::Object(standard.chain(others).collect())
     }
 
     fn shown_detail(&self, debug: bool) -> Option<String> {
@@ -177,12 +177,10 @@ impl Problem {
     }
 }
 
-/// The answer of the problem, which never shows its cause. An internal error is logged here.
+/// The answer of the problem, which never shows its cause. The API logs it once every middleware has run.
 impl IntoResponse for Problem {
     fn into_response(self) -> Response {
-        self.log();
-
-        let mut response = Response::new(self.body(false));
+        let mut response = Response::new(Body::from(self.document(false, None).to_string()));
         *response.status_mut() = self.0.status;
         response.headers_mut().clone_from(&self.0.headers);
         response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/problem+json"));
@@ -191,42 +189,14 @@ impl IntoResponse for Problem {
     }
 }
 
-/// Refuses a `401` without a challenge and a `405` without its methods, whoever answers it: a client of either cannot
-/// tell what to send instead.
-pub(crate) fn explained(response: Response, debug: bool) -> Response {
-    let status = response.status();
-    let missing = EXPLAINED.iter().find(|(refusal, name)| *refusal == status && !response.headers().contains_key(name));
-
-    let Some((_, name)) = missing else { return response };
-    let refused = Problem::internal(format!("a {} needs the header `{name}`", status.as_u16())).into_response();
-
-    if debug { with_shown_cause(refused) } else { refused }
-}
-
-/// Shows the cause of a problem to the client, in debug only.
-pub(crate) fn with_shown_cause(mut response: Response) -> Response {
-    let shown = response.extensions().get::<Arc<Problem>>().map(|problem| problem.body(true));
-
-    if let Some(body) = shown {
-        *response.body_mut() = body;
-        response.extensions_mut().insert(ShownCause);
-    }
-
-    response
-}
-
-/// Tells that the client reads the cause of the problem.
-#[derive(Debug, Clone, Copy)]
-struct ShownCause;
-
-/// Names the occurrence of a problem by the id of its request, `urn:orbel:request:...`, unless the problem has an
-/// `instance` of its own (RFC 9457 §3.1.5).
-pub(crate) fn with_instance(mut response: Response, id: Option<&HeaderValue>) -> Response {
-    let is_shown = response.extensions().get::<ShownCause>().is_some();
-    let document = response.extensions().get::<Arc<Problem>>().map(|problem| problem.document(is_shown));
-    let Some((mut document, id)) = document.zip(id.and_then(|id| id.to_str().ok())) else { return response };
-    document.entry("instance").or_insert_with(|| format!("urn:orbel:request:{id}").into());
-    let body = Value::Object(document).to_string();
+/// Finishes the answer to a problem, once the middlewares have run: logs an internal error, shows its cause in debug,
+/// and names its occurrence by the id of the request, `urn:orbel:request:...`, unless the problem has an `instance` of
+/// its own (RFC 9457 §3.1.5).
+pub(crate) fn reported(mut response: Response, id: Option<&HeaderValue>, debug: bool) -> Response {
+    let Some(problem) = response.extensions().get::<Arc<Problem>>() else { return response };
+    problem.log();
+    let instance = id.and_then(|id| id.to_str().ok()).map(|id| format!("urn:orbel:request:{id}"));
+    let body = problem.document(debug, instance).to_string();
     response.headers_mut().insert(CONTENT_LENGTH, body.len().into());
 
     // The answer to a HEAD only has the length of the body.
@@ -235,6 +205,17 @@ pub(crate) fn with_instance(mut response: Response, id: Option<&HeaderValue>) ->
     }
 
     response
+}
+
+/// Refuses a `401` without a challenge and a `405` without its methods, whoever answers it: a client of either cannot
+/// tell what to send instead.
+pub(crate) fn explained(response: Response) -> Response {
+    let status = response.status();
+    let missing = EXPLAINED.iter().find(|(refusal, name)| *refusal == status && !response.headers().contains_key(name));
+
+    missing.map_or(response, |(_, name)| {
+        Problem::internal(format!("a {} needs the header `{name}`", status.as_u16())).into_response()
+    })
 }
 
 impl fmt::Display for Problem {
@@ -263,4 +244,40 @@ impl From<io::Error> for Problem {
     fn from(error: io::Error) -> Self {
         Self::internal(error)
     }
+}
+
+impl<E: Into<Self>> From<Changed<E>> for Problem {
+    fn from(error: Changed<E>) -> Self {
+        match error {
+            Changed::Refused(error) => error.into(),
+            Changed::Store(error) => error.into(),
+        }
+    }
+}
+
+impl From<StoreError> for Problem {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::File(error) => error.into(),
+            StoreError::Storage(error) => error.into(),
+            refusal => refused(&refusal),
+        }
+    }
+}
+
+/// The answer to what the client can correct, in the sentence of the error.
+fn refused(refusal: &StoreError) -> Problem {
+    let status = match refusal {
+        StoreError::Taken(field) => return invalid(field, &refusal.to_string()),
+        StoreError::NotFound { .. } => StatusCode::NOT_FOUND,
+        StoreError::Outdated(_) => StatusCode::PRECONDITION_FAILED,
+        _ => StatusCode::CONFLICT,
+    };
+
+    Problem::new(status, refusal.to_string())
+}
+
+/// The same answer as a field that breaks a rule of its input.
+fn invalid(field: &str, sentence: &str) -> Problem {
+    Problem::invalid(json!({ field: [sentence] }))
 }

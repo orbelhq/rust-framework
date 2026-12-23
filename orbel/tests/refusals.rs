@@ -5,7 +5,8 @@ use std::error::Error;
 use orbel::axum::response::{IntoResponse, Response};
 use orbel::testing::Client;
 use orbel::{
-    App, Config, HeaderValue, Method, NoContent, Problem, Result, RouteError, Routes, StatusCode, get, header,
+    App, Changed, Config, HeaderValue, Method, NoContent, Problem, Result, RouteError, Routes, StatusCode, StoreError,
+    get, header,
 };
 
 type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
@@ -59,4 +60,13 @@ async fn names_the_methods_of_a_path() -> Test {
 
     assert_eq!((refused.status(), refused.header("allow")), (StatusCode::METHOD_NOT_ALLOWED, Some("GET,HEAD,OPTIONS")));
     Ok(())
+}
+
+#[test]
+fn answers_a_change_as_the_error_that_it_holds() {
+    let missing = StoreError::NotFound { resource: String::from("user"), id: String::from("1") };
+    let refused = Changed::Refused(StoreError::refused("The user is already deactivated."));
+
+    assert_eq!(Problem::from(refused).status(), StatusCode::CONFLICT);
+    assert_eq!(Problem::from(Changed::<StoreError>::Store(missing)).status(), StatusCode::NOT_FOUND);
 }

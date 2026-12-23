@@ -11,6 +11,7 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
+use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing;
 use http::{HeaderMap, StatusCode};
@@ -19,6 +20,7 @@ use tower::ServiceExt;
 
 use crate::extract::{parsed, read_content};
 use crate::middleware::Hosts;
+use crate::outgoing::reported;
 use crate::problem::Problem;
 use crate::reply::Result;
 use crate::router::{Paths, Route, RouteError, refuse_method};
@@ -113,15 +115,17 @@ impl Toolbox {
         Ok(Self { identity, tools, paths })
     }
 
-    /// The routes, with the endpoint that calls them when one is a tool, and every path of the API.
-    pub(crate) fn beside(self, routes: axum::Router) -> (axum::Router, Paths) {
+    /// The routes, with the endpoint that calls them when one is a tool, and every path of the API. The endpoint keeps
+    /// only the body of an answer: what finishes a problem runs before it does.
+    pub(crate) fn beside(self, routes: axum::Router, debug: bool) -> (axum::Router, Paths) {
         let paths = self.paths.clone();
 
         if self.tools.is_empty() {
             return (routes, paths);
         }
 
-        let endpoint = Endpoint { toolbox: Arc::new(self), routes: routes.clone() };
+        let called = routes.clone().layer(from_fn_with_state(debug, reported));
+        let endpoint = Endpoint { toolbox: Arc::new(self), routes: called };
         let endpoint = routing::post(receive).fallback(refuse_method).with_state(endpoint);
 
         (routes.route(PATH, endpoint), paths)

@@ -21,8 +21,8 @@ request then goes from the top to the bottom, and its answer back up:
 ```text
 Api::run (server.rs)               the connection: timeouts, graceful stop; each request has the address of its client
 └─ finished (outgoing.rs)          X-Request-Id, the span and the line of the log; on the answer: nosniff,
-   │                               Content-Security-Policy, Referrer-Policy, Cache-Control, Vary, gzip (gzip.rs), the
-   │                               `instance` of a problem; 503 when WRITE_TIMEOUT ends before the handler
+   │                               Content-Security-Policy, Referrer-Policy, Cache-Control, Vary, gzip (gzip.rs); a
+   │                               problem is logged and finished; 503 when WRITE_TIMEOUT ends before the handler
    ├─ GET /health, GET /ready      answered here, whatever the host; 503 while the database, or a check, does not (health.rs)
    ├─ GET /docs, GET /openapi.json answered here, in debug only (docs.rs); /docs with the feature `docs`
    ├─ identified (client.rs)       ClientIp, read behind TRUSTED_PROXIES
@@ -53,8 +53,10 @@ The features `sqlite`, `postgres` and `mysql` each bring the variants of `Pool`,
 derive of `sqlx::FromRow` reads the rows of all three: the bound of `Model` asks for those of the enabled ones
 (`storage/row.rs`), where the trait of a missing feature is empty. `build.rs` refuses a build without any.
 
-An error is a `Problem`, written as `application/problem+json`. A status of 500 or more is logged with its causes, which
-the client reads only in debug.
+An error is a `Problem`, written as `application/problem+json`. One layer outside the middlewares finishes it (`reported`
+in `problem.rs`): it logs a status of 500 or more with its causes, which the client reads only in debug, and adds the
+`instance`. The endpoint of MCP, which keeps only the body of an answer, does the same for each tool. A middleware that
+answers something else in place of an error logs it itself.
 
 ## A request sent twice
 

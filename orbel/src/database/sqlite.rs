@@ -1,12 +1,12 @@
 use std::time::Duration;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
-use sqlx::{SqlitePool, raw_sql};
+use sqlx::{Sqlite, SqlitePool, raw_sql};
 use tokio::time::sleep;
 
 use super::{Address, pool};
 use crate::file;
-use crate::storage::is_busy;
+use crate::storage::Engine;
 
 /// The options of a database in this file, which the first connection creates.
 pub(super) fn options(file: &str) -> SqliteConnectOptions {
@@ -47,7 +47,7 @@ pub(super) fn logged(options: SqliteConnectOptions, most: u32) -> SqlitePool {
 /// which says why: the pool would open the connection again and again.
 async fn start_log(connection: &mut SqliteConnection) -> sqlx::Result<()> {
     while let Err(error) = raw_sql("PRAGMA journal_mode = WAL").execute(&mut *connection).await {
-        if !error.as_database_error().is_some_and(is_busy) {
+        if !error.as_database_error().is_some_and(Sqlite::is_busy) {
             break;
         }
 

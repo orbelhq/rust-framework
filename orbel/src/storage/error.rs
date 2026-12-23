@@ -3,21 +3,13 @@ use std::error::Error;
 use http::StatusCode;
 use http::header::{HeaderValue, RETRY_AFTER};
 use sqlx::error::{DatabaseError, ErrorKind};
-#[cfg(feature = "mysql")]
-use sqlx::mysql::MySqlDatabaseError;
 use thiserror::Error as ThisError;
 
 use super::Model;
+use super::engine::{Engine, has_code};
 use crate::domain::StoreError;
 use crate::problem::Problem;
 
-/// The codes of a refusal that changed nothing and that passes: `SQLite` waited too long for another writer (`5`,
-/// `261`, `517`), and a server ended a transaction because of another one (`40001`, `40P01`) or of a lock (`55P03`).
-const BUSY: [&str; 6] = ["5", "261", "517", "40001", "40P01", "55P03"];
-/// The refusals of `MySQL` that pass too, and that only their number tells: it has no connection left, or waited too
-/// long for a lock.
-#[cfg(feature = "mysql")]
-const MYSQL_BUSY: [u16; 2] = [1040, 1205];
 /// The codes of a server that ends the connection, `PostgreSQL` then `MySQL`.
 const ENDING: [&str; 2] = ["57P01", "08S01"];
 /// The code of a row that `ON DELETE RESTRICT` keeps, in `PostgreSQL` since its version 18.
@@ -91,28 +83,21 @@ fn is_of(constraint: &str, column: &str) -> bool {
 
 impl From<sqlx::Error> for StorageError {
     fn from(error: sqlx::Error) -> Self {
-        match &error {
-            sqlx::Error::Database(refusal) => refusal_kind(&**refusal)(error),
-            _ => unanswered(error),
+        match error.as_database_error() {
+            Some(refusal) if is_duplicate(refusal) => Self::Duplicate(error.into()),
+            Some(refusal) if is_reference(refusal) => Self::Reference(error.into()),
+            _ => unfinished(error),
         }
     }
 }
 
-/// Tells whether a refusal is of a kind.
-type Applies = fn(&dyn DatabaseError) -> bool;
-/// The kind of error that a refusal becomes.
-type Kind = fn(sqlx::Error) -> StorageError;
-
-/// What a refusal of the database is, the first that applies: a mistake of the API when none does.
-const REFUSALS: [(Applies, Kind); 4] = [
-    (is_duplicate, |error| StorageError::Duplicate(error.into())),
-    (is_reference, |error| StorageError::Reference(error.into())),
-    (is_busy, |error| StorageError::Unavailable(error.into())),
-    (is_ending, StorageError::Interrupted),
-];
-
-fn refusal_kind(refusal: &dyn DatabaseError) -> Kind {
-    REFUSALS.iter().find(|(applies, _)| applies(refusal)).map_or(StorageError::Database, |(_, kind)| *kind)
+/// The error of a query that breaks no constraint: the server is too busy for it, or ends, or never answered.
+fn unfinished(error: sqlx::Error) -> StorageError {
+    match error.as_database_error() {
+        Some(refusal) if is_busy(refusal) => StorageError::Unavailable(error.into()),
+        Some(refusal) if has_code(refusal, &ENDING) => StorageError::Interrupted(error),
+        _ => unanswered(error),
+    }
 }
 
 fn is_duplicate(refusal: &dyn DatabaseError) -> bool {
@@ -129,27 +114,18 @@ fn is_restricted(refusal: &dyn DatabaseError) -> bool {
     has_code(refusal, &[code]) && refusal.message() == message
 }
 
-/// Tells whether the refusal changed nothing and passes: the same statement can succeed in a moment.
-pub(crate) fn is_busy(refusal: &dyn DatabaseError) -> bool {
-    #[cfg(feature = "mysql")]
-    if has_number(refusal, &MYSQL_BUSY) {
-        return true;
-    }
+/// Tells whether it is, for one of the databases, a refusal that changed nothing and that passes.
+fn is_busy(refusal: &dyn DatabaseError) -> bool {
+    let answers = [
+        #[cfg(feature = "sqlite")]
+        sqlx::Sqlite::is_busy(refusal),
+        #[cfg(feature = "postgres")]
+        sqlx::Postgres::is_busy(refusal),
+        #[cfg(feature = "mysql")]
+        sqlx::MySql::is_busy(refusal),
+    ];
 
-    has_code(refusal, &BUSY)
-}
-
-fn is_ending(refusal: &dyn DatabaseError) -> bool {
-    has_code(refusal, &ENDING)
-}
-
-fn has_code(refusal: &dyn DatabaseError, codes: &[&str]) -> bool {
-    refusal.code().is_some_and(|code| codes.contains(&&*code))
-}
-
-#[cfg(feature = "mysql")]
-fn has_number(refusal: &dyn DatabaseError, numbers: &[u16]) -> bool {
-    refusal.try_downcast_ref::<MySqlDatabaseError>().is_some_and(|refusal| numbers.contains(&refusal.number()))
+    answers.contains(&true)
 }
 
 /// The error of a query without an answer: no connection was free, the connection broke, or the code is wrong.
