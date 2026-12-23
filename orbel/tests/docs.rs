@@ -5,7 +5,7 @@ use std::error::Error;
 use orbel::testing::Client;
 use orbel::{App, Config, RouteError, StatusCode};
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 fn client(debug: bool) -> Result<Client, RouteError> {
     Ok(Client::of(App::new(Config { debug, ..Config::default() }).build()?))

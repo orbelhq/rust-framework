@@ -6,13 +6,13 @@ use tempfile::TempDir;
 use crate::project::{Test, orbel, project, read, write};
 
 /// What `make api` says of a document with these paths, in a new project.
-async fn made(paths: Value) -> Result<Value, Box<dyn Error>> {
+async fn made(paths: Value) -> Result<Value, Box<dyn Error + Send + Sync>> {
     let project = project()?;
 
     made_in(&project, &paths).await
 }
 
-async fn made_in(project: &TempDir, paths: &Value) -> Result<Value, Box<dyn Error>> {
+async fn made_in(project: &TempDir, paths: &Value) -> Result<Value, Box<dyn Error + Send + Sync>> {
     write(project, "openapi.json", &json!({ "paths": paths }).to_string())?;
     let made = orbel(project, &["make", "api", "--json"]).await;
 
@@ -30,7 +30,7 @@ fn named() -> Value {
 }
 
 /// Why no domain comes from a body whose field `name` has this schema.
-async fn refusal(schema: Value) -> Result<String, Box<dyn Error>> {
+async fn refusal(schema: Value) -> Result<String, Box<dyn Error + Send + Sync>> {
     let body = json!({ "properties": { "name": schema } });
     let made = made(json!({ "/v1/people": post(&body) })).await?;
 

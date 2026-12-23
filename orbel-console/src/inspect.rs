@@ -37,8 +37,11 @@ fn about(api: &Api) -> Result<Output, Failure> {
 
 const fn driver(pool: &Pool) -> &'static str {
     match pool {
+        #[cfg(feature = "sqlite")]
         Pool::Sqlite(_) => "sqlite",
+        #[cfg(feature = "postgres")]
         Pool::Postgres(_) => "postgres",
+        #[cfg(feature = "mysql")]
         Pool::MySql(_) => "mysql",
     }
 }

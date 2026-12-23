@@ -8,7 +8,7 @@ use orbel::{App, Cache, Config, Problem, StatusCode};
 use tempfile::TempDir;
 use tokio::time::timeout;
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 const HOUR: Duration = Duration::from_hours(1);
 

@@ -73,6 +73,7 @@ impl Failure {
         Self(Output { json: json!({ "error": text }), text })
     }
 
+    #[cfg(feature = "mcp")]
     pub(crate) fn into_output(self) -> Output {
         self.0
     }

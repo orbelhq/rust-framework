@@ -5,7 +5,7 @@ use std::error::Error;
 use orbel::{Check, Config, Model, Pool, Storage, StoreError, Table, Values};
 use sqlx::raw_sql;
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 struct Country {
@@ -17,6 +17,10 @@ impl Model for Country {
     type Id = String;
 
     const TABLE: &'static str = "countries";
+
+    fn resource() -> String {
+        String::from("country of the list")
+    }
 
     fn id(&self) -> &String {
         &self.id
@@ -50,12 +54,12 @@ async fn delete_a_text(countries: &Table<Country>) -> Test {
     assert_eq!(countries.find_many(["FR", "XX"]).await?.into_keys().collect::<Vec<_>>(), ["FR"]);
     countries.delete("FR", Check::default()).await?;
     let missing = countries.find("FR").await.err().map(|error| error.to_string());
-    assert_eq!(missing.as_deref(), Some("Nothing in countries has the id FR."));
+    assert_eq!(missing.as_deref(), Some("No country of the list has the id FR."));
     Ok(())
 }
 
 /// The storage of a database with an empty table.
-async fn database(url: &str) -> Result<Storage, Box<dyn Error>> {
+async fn database(url: &str) -> Result<Storage, Box<dyn Error + Send + Sync>> {
     let storage = Storage::new(&Config { database_url: url.parse()?, ..Config::default() });
     let create = raw_sql(
         "DROP TABLE IF EXISTS countries; CREATE TABLE countries (id VARCHAR(2) PRIMARY KEY, name VARCHAR(80) NOT NULL)",

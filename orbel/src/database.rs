@@ -1,34 +1,37 @@
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+mod server;
+#[cfg(feature = "sqlite")]
+mod sqlite;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
 use sqlx::migrate::{Migrate, MigrateError, Migrator};
-use sqlx::mysql::MySqlConnectOptions;
 use sqlx::pool::PoolOptions;
-use sqlx::postgres::PgConnectOptions;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
-use sqlx::{
-    AssertSqlSafe, Connection, Executor, FromRow, IntoArguments, MySqlPool, PgPool, SqlitePool, query_as, raw_sql,
-};
-use tokio::time::sleep;
+use sqlx::{AssertSqlSafe, Connection, Executor, FromRow, IntoArguments, query_as};
 
 use crate::date_time::DateTime;
-use crate::file;
 use crate::problem::Problem;
-use crate::storage::{StorageError, is_busy};
+use crate::storage::StorageError;
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+use server::{beside, lazy, ping};
+#[cfg(feature = "sqlite")]
+use sqlite::{lasting, logged};
 
 /// How long a request waits for a connection of the pool.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// The address of a database: `sqlite:storage/database.sqlite`, `postgres://...` or `mysql://...`.
+/// The address of a database: `sqlite:storage/database.sqlite`, `postgres://...` or `mysql://...`, each with the
+/// feature of its name.
 ///
 /// Its password never reaches a log.
 ///
 /// ```
 /// use orbel::DatabaseUrl;
 ///
-/// assert!("postgres://user:password@localhost/shop".parse::<DatabaseUrl>().is_ok());
+/// assert!("sqlite:storage/database.sqlite".parse::<DatabaseUrl>().is_ok());
 /// assert!("redis://localhost".parse::<DatabaseUrl>().is_err());
 /// ```
 #[derive(Clone)]
@@ -36,81 +39,105 @@ pub struct DatabaseUrl(Address);
 
 #[derive(Clone)]
 enum Address {
-    Sqlite(SqliteConnectOptions),
+    #[cfg(feature = "sqlite")]
+    Sqlite(sqlx::sqlite::SqliteConnectOptions),
     /// An `SQLite` database without a file, which lasts as long as its connection.
-    Memory(SqliteConnectOptions),
-    Postgres(PgConnectOptions),
-    MySql(MySqlConnectOptions),
+    #[cfg(feature = "sqlite")]
+    Memory(sqlx::sqlite::SqliteConnectOptions),
+    #[cfg(feature = "postgres")]
+    Postgres(sqlx::postgres::PgConnectOptions),
+    #[cfg(feature = "mysql")]
+    MySql(sqlx::mysql::MySqlConnectOptions),
 }
 
-/// The text is the address of no database that this crate knows.
+/// The databases by the name that their address starts with, and the feature of each.
+const ENGINES: [(&str, &str); 5] = [
+    ("sqlite", "sqlite"),
+    ("postgres", "postgres"),
+    ("postgresql", "postgres"),
+    ("mysql", "mysql"),
+    ("mariadb", "mysql"),
+];
+
+/// Why a text is the address of no database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the address of a database starts with `sqlite:`, `postgres:` or `mysql:`")]
-pub struct DatabaseUrlError;
+pub enum DatabaseUrlError {
+    /// It is not of the form that one of the databases reads.
+    #[error("the address of a database starts with `sqlite:`, `postgres:` or `mysql:`")]
+    Malformed,
+    /// It names a database that the project was built without: the feature that it needs.
+    #[error("the project was built without the feature `{0}` of `orbel`")]
+    Disabled(&'static str),
+}
+
+/// Why no enabled database reads an address that starts with this name.
+fn refused(name: &str) -> DatabaseUrlError {
+    let known = ENGINES.iter().find(|(engine, _)| *engine == name);
+
+    known.map_or(DatabaseUrlError::Malformed, |(_, feature)| DatabaseUrlError::Disabled(feature))
+}
 
 impl FromStr for DatabaseUrl {
     type Err = DatabaseUrlError;
 
     fn from_str(text: &str) -> Result<Self, DatabaseUrlError> {
-        let address = match text.split(':').next() {
-            Some("sqlite") => text.parse().map(|options| sqlite(text, options)),
-            Some("postgres" | "postgresql") => text.parse().map(Address::Postgres),
-            Some("mysql" | "mariadb") => text.parse().map(Address::MySql),
-            _ => return Err(DatabaseUrlError),
+        let name = text.split(':').next().unwrap_or_default();
+        let address = match name {
+            #[cfg(feature = "sqlite")]
+            "sqlite" => text.parse().map(|options| sqlite::address(text, options)),
+            #[cfg(feature = "postgres")]
+            "postgres" | "postgresql" => text.parse().map(Address::Postgres),
+            #[cfg(feature = "mysql")]
+            "mysql" | "mariadb" => text.parse().map(Address::MySql),
+            _ => return Err(refused(name)),
         };
 
-        address.map(Self).map_err(|_| DatabaseUrlError)
+        address.map(Self).map_err(|_| DatabaseUrlError::Malformed)
     }
-}
-
-fn sqlite(text: &str, options: SqliteConnectOptions) -> Address {
-    if text.contains(":memory:") || text.contains("mode=memory") {
-        return Address::Memory(options);
-    }
-
-    Address::Sqlite(options.create_if_missing(true))
 }
 
 impl DatabaseUrl {
     /// The database of the tests: in memory for `SQLite`, and `shop_test` beside `shop` on a server, with the same user
     /// and the same options.
     pub(crate) fn of_tests(&self) -> Self {
-        let beside = |name: Option<&str>| format!("{}_test", name.unwrap_or_default());
-
         Self(match &self.0 {
-            Address::Sqlite(_) | Address::Memory(_) => Address::Memory(SqliteConnectOptions::new().in_memory(true)),
+            #[cfg(feature = "sqlite")]
+            Address::Sqlite(_) | Address::Memory(_) => Address::Memory(sqlite::in_memory()),
+            #[cfg(feature = "postgres")]
             Address::Postgres(options) => Address::Postgres(options.clone().database(&beside(options.get_database()))),
+            #[cfg(feature = "mysql")]
             Address::MySql(options) => Address::MySql(options.clone().database(&beside(options.get_database()))),
         })
-    }
-
-    /// The name of the database, on a server.
-    pub(crate) fn name(&self) -> &str {
-        let name = match &self.0 {
-            Address::Sqlite(_) | Address::Memory(_) => None,
-            Address::Postgres(options) => options.get_database(),
-            Address::MySql(options) => options.get_database(),
-        };
-
-        name.unwrap_or_default()
     }
 
     /// From where the tables can be erased. `MySQL` erases the whole database: whoever connects to it meanwhile is
     /// refused, so this is another one, that every user can open.
     pub(crate) fn outside(&self) -> Self {
         Self(match &self.0 {
+            #[cfg(feature = "mysql")]
             Address::MySql(options) => Address::MySql(options.clone().database("information_schema")),
-            address => address.clone(),
+            #[cfg(feature = "sqlite")]
+            address @ (Address::Sqlite(_) | Address::Memory(_)) => address.clone(),
+            #[cfg(feature = "postgres")]
+            address @ Address::Postgres(_) => address.clone(),
         })
     }
 }
 
 impl Default for DatabaseUrl {
-    /// `sqlite:storage/database.sqlite`.
+    /// `sqlite:storage/database.sqlite`. Without the feature `sqlite`, the server that the variables of its own client
+    /// name, such as `PGHOST`, or else that of this computer.
     fn default() -> Self {
-        let options = SqliteConnectOptions::new().filename("storage/database.sqlite");
+        let [first, ..] = [
+            #[cfg(feature = "sqlite")]
+            Address::Sqlite(sqlite::options("storage/database.sqlite")),
+            #[cfg(feature = "postgres")]
+            Address::Postgres(sqlx::postgres::PgConnectOptions::new_without_pgpass()),
+            #[cfg(feature = "mysql")]
+            Address::MySql(sqlx::mysql::MySqlConnectOptions::new()),
+        ];
 
-        Self(sqlite("", options))
+        Self(first)
     }
 }
 
@@ -121,24 +148,31 @@ impl fmt::Debug for DatabaseUrl {
 }
 
 /// The connections to the database, for the queries that a [`Table`](crate::Table) cannot write: match it, and give the
-/// pool to sqlx.
+/// pool to sqlx. It has a case for each database whose feature is enabled.
 #[derive(Debug, Clone)]
 pub enum Pool {
     /// A file of `SQLite`, on a disk of this computer: copy it with `VACUUM INTO`.
-    Sqlite(SqlitePool),
+    #[cfg(feature = "sqlite")]
+    Sqlite(sqlx::SqlitePool),
     /// A server of `PostgreSQL`.
-    Postgres(PgPool),
+    #[cfg(feature = "postgres")]
+    Postgres(sqlx::PgPool),
     /// A server of `MySQL` or `MariaDB`.
-    MySql(MySqlPool),
+    #[cfg(feature = "mysql")]
+    MySql(sqlx::MySqlPool),
 }
 
 impl Pool {
     /// A pool that connects with its first query.
     pub(crate) fn new(DatabaseUrl(address): &DatabaseUrl, most: u32) -> Self {
         match address.clone() {
-            Address::Sqlite(options) => Self::Sqlite(logged(in_a_folder(options), most)),
+            #[cfg(feature = "sqlite")]
+            Address::Sqlite(options) => Self::Sqlite(logged(options, most)),
+            #[cfg(feature = "sqlite")]
             Address::Memory(options) => Self::Sqlite(lasting(options)),
+            #[cfg(feature = "postgres")]
             Address::Postgres(options) => Self::Postgres(lazy(options, most)),
+            #[cfg(feature = "mysql")]
             Address::MySql(options) => Self::MySql(lazy(options, most)),
         }
     }
@@ -151,8 +185,11 @@ impl Pool {
     pub async fn ping(&self) -> Result<(), StorageError> {
         let answered = match self {
             // A connection to a file is never lost: only a read tells that the file is a database.
-            Self::Sqlite(pool) => raw_sql("PRAGMA schema_version").execute(pool).await.map(drop),
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(pool) => sqlx::raw_sql("PRAGMA schema_version").execute(pool).await.map(drop),
+            #[cfg(feature = "postgres")]
             Self::Postgres(pool) => ping(pool).await,
+            #[cfg(feature = "mysql")]
             Self::MySql(pool) => ping(pool).await,
         };
 
@@ -166,8 +203,11 @@ impl Pool {
     /// When a migration fails, or one that was applied has changed since.
     pub async fn migrate(&self, migrations: &Migrator) -> Result<(), StorageError> {
         let migrated = match self {
+            #[cfg(feature = "sqlite")]
             Self::Sqlite(pool) => migrations.run(pool).await,
+            #[cfg(feature = "postgres")]
             Self::Postgres(pool) => migrations.run(pool).await,
+            #[cfg(feature = "mysql")]
             Self::MySql(pool) => migrations.run(pool).await,
         };
 
@@ -182,8 +222,11 @@ impl Pool {
     pub async fn applied(&self, migrations: &Migrator) -> Result<BTreeMap<i64, DateTime>, StorageError> {
         let table = &migrations.table_name;
         let applied = match self {
+            #[cfg(feature = "sqlite")]
             Self::Sqlite(pool) => versions(&mut *pool.acquire().await?, table).await,
+            #[cfg(feature = "postgres")]
             Self::Postgres(pool) => versions(&mut *pool.acquire().await?, table).await,
+            #[cfg(feature = "mysql")]
             Self::MySql(pool) => versions(&mut *pool.acquire().await?, table).await,
         };
 
@@ -206,59 +249,38 @@ where
     Ok(query_as(applied).fetch_all(connection).await?.into_iter().collect())
 }
 
-/// The options of the connections of a database.
-type Options<D> = <<D as sqlx::Database>::Connection as Connection>::Options;
-
-/// The options, once the folder of the database exists: `SQLite` creates the file alone. When the folder cannot be
-/// made, the first connection says so.
-fn in_a_folder(options: SqliteConnectOptions) -> SqliteConnectOptions {
-    options.get_filename().parent().map(file::create).transpose().map_or_else(drop, drop);
-
-    options
-}
-
-fn lazy<D: sqlx::Database>(options: Options<D>, most: u32) -> sqlx::Pool<D> {
-    pool(most).connect_lazy_with(options)
-}
-
 fn pool<D: sqlx::Database>(most: u32) -> PoolOptions<D> {
     PoolOptions::new().max_connections(most).acquire_timeout(ACQUIRE_TIMEOUT)
-}
-
-/// The writes of a file go through a log beside it, so that the reads do not wait for them.
-fn logged(options: SqliteConnectOptions, most: u32) -> SqlitePool {
-    let logged = pool(most).after_connect(|connection, _| Box::pin(start_log(connection)));
-
-    logged.connect_lazy_with(options)
-}
-
-/// `SQLite` refuses at once, without its own wait, some of the processes that ask for the log of a new file together:
-/// they ask again, for as long as a request waits for its connection. Any other refusal is left to the first query,
-/// which says why: the pool would open the connection again and again.
-async fn start_log(connection: &mut SqliteConnection) -> sqlx::Result<()> {
-    while let Err(error) = raw_sql("PRAGMA journal_mode = WAL").execute(&mut *connection).await {
-        if !error.as_database_error().is_some_and(is_busy) {
-            break;
-        }
-
-        sleep(Duration::from_millis(1)).await;
-    }
-
-    Ok(())
-}
-
-/// One connection that never closes: a database in memory ends with it.
-fn lasting(options: SqliteConnectOptions) -> SqlitePool {
-    pool(1).idle_timeout(None).max_lifetime(None).connect_lazy_with(options)
-}
-
-async fn ping<D: sqlx::Database>(pool: &sqlx::Pool<D>) -> sqlx::Result<()> {
-    pool.acquire().await?.ping().await
 }
 
 /// The error of a query of the application, answered as that of a table: see [`StorageError`].
 impl From<sqlx::Error> for Problem {
     fn from(error: sqlx::Error) -> Self {
         StorageError::from(error).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DatabaseUrl, DatabaseUrlError, refused};
+
+    #[test]
+    fn names_the_feature_that_an_address_needs() {
+        let reasons = ["sqlite", "postgresql", "mariadb", "redis"].map(refused);
+
+        assert_eq!(
+            reasons,
+            [
+                DatabaseUrlError::Disabled("sqlite"),
+                DatabaseUrlError::Disabled("postgres"),
+                DatabaseUrlError::Disabled("mysql"),
+                DatabaseUrlError::Malformed,
+            ]
+        );
+    }
+
+    #[test]
+    fn names_the_database_of_a_server_only() {
+        assert_eq!(DatabaseUrl::default().name(), "");
     }
 }

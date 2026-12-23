@@ -11,6 +11,15 @@ repository.workspace = true
 readme.workspace = true
 authors.workspace = true
 
+[features]
+default = ["sqlite"]
+# The databases of the project, as those of `orbel`.
+sqlite = ["orbel/sqlite"]
+postgres = ["orbel/postgres"]
+mysql = ["orbel/mysql"]
+# The command `orbel mcp`, for the AI agents that write the project.
+mcp = ["dep:rmcp"]
+
 [dependencies]
 clap.workspace = true
 futures-util.workspace = true
@@ -22,7 +31,7 @@ orbel-check.workspace = true
 pluralizer.workspace = true
 proc-macro2.workspace = true
 regex.workspace = true
-rmcp.workspace = true
+rmcp = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

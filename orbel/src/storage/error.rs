@@ -3,6 +3,7 @@ use std::error::Error;
 use http::StatusCode;
 use http::header::{HeaderValue, RETRY_AFTER};
 use sqlx::error::{DatabaseError, ErrorKind};
+#[cfg(feature = "mysql")]
 use sqlx::mysql::MySqlDatabaseError;
 use thiserror::Error as ThisError;
 
@@ -15,6 +16,7 @@ use crate::problem::Problem;
 const BUSY: [&str; 6] = ["5", "261", "517", "40001", "40P01", "55P03"];
 /// The refusals of `MySQL` that pass too, and that only their number tells: it has no connection left, or waited too
 /// long for a lock.
+#[cfg(feature = "mysql")]
 const MYSQL_BUSY: [u16; 2] = [1040, 1205];
 /// The codes of a server that ends the connection, `PostgreSQL` then `MySQL`.
 const ENDING: [&str; 2] = ["57P01", "08S01"];
@@ -129,7 +131,12 @@ fn is_restricted(refusal: &dyn DatabaseError) -> bool {
 
 /// Tells whether the refusal changed nothing and passes: the same statement can succeed in a moment.
 pub(crate) fn is_busy(refusal: &dyn DatabaseError) -> bool {
-    has_code(refusal, &BUSY) || has_number(refusal, &MYSQL_BUSY)
+    #[cfg(feature = "mysql")]
+    if has_number(refusal, &MYSQL_BUSY) {
+        return true;
+    }
+
+    has_code(refusal, &BUSY)
 }
 
 fn is_ending(refusal: &dyn DatabaseError) -> bool {
@@ -140,6 +147,7 @@ fn has_code(refusal: &dyn DatabaseError, codes: &[&str]) -> bool {
     refusal.code().is_some_and(|code| codes.contains(&&*code))
 }
 
+#[cfg(feature = "mysql")]
 fn has_number(refusal: &dyn DatabaseError, numbers: &[u16]) -> bool {
     refusal.try_downcast_ref::<MySqlDatabaseError>().is_some_and(|refusal| numbers.contains(&refusal.number()))
 }

@@ -35,7 +35,7 @@ fn fields() -> Vec<String> {
 }
 
 /// A project in git with domains of every kind, one of them as large as it can be.
-async fn filled() -> Result<TempDir, Box<dyn Error>> {
+async fn filled() -> Result<TempDir, Box<dyn Error + Send + Sync>> {
     let (project, fields) = (project()?, fields());
     write(&project, "openapi.json", include_str!("openapi.json"))?;
     let largest = [vec!["make", "resource", LONGEST], fields.iter().map(String::as_str).collect()].concat();

@@ -13,7 +13,8 @@ authors = ["Orbel contributors"]
 
 [workspace.dependencies]
 # crates.io reads the version, this repository the path: change it with that of the workspace.
-orbel = { version = "=0.1.0-alpha.7", path = "orbel" }
+orbel = { version = "=0.1.0-alpha.7", path = "orbel", default-features = false }
+orbel-console = { version = "=0.1.0-alpha.7", path = "orbel-console" }
 orbel-check = { version = "=0.1.0-alpha.7", path = "orbel-check" }
 async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false, features = ["json", "multipart", "tokio"] }
@@ -42,17 +43,14 @@ quote = "1.0.47"
 regex = "1.13.2"
 rmcp = { version = "3.16.0", default-features = false, features = ["base64", "server", "transport-io"] }
 schemars = "1.2.3"
-sea-query = { version = "1.0.2", default-features = false, features = [
-    "backend-mysql", "backend-postgres", "backend-sqlite", "thread-safe", "with-json", "with-time",
-] }
-sea-query-sqlx = { version = "0.9.1", features = ["sqlx-mysql", "sqlx-postgres", "sqlx-sqlite", "with-json", "with-time"] }
+# The features of `orbel` add the databases to sea-query, sea-query-sqlx and sqlx.
+sea-query = { version = "1.0.2", default-features = false, features = ["thread-safe", "with-json", "with-time"] }
+sea-query-sqlx = { version = "0.9.1", features = ["with-json", "with-time"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_path_to_error = "0.1.20"
 sha2 = "0.11.3"
-sqlx = { version = "0.9.1", default-features = false, features = [
-    "migrate", "mysql", "postgres", "runtime-tokio", "sqlite", "time", "tls-rustls",
-] }
+sqlx = { version = "0.9.1", default-features = false, features = ["migrate", "runtime-tokio", "time"] }
 syn = { version = "3.0.10", features = ["full", "visit", "parsing", "printing"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"

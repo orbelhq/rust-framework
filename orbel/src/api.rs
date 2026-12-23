@@ -19,11 +19,12 @@ use crate::extract::limited;
 use crate::health::{Readiness, probes};
 use crate::idempotency::Keys;
 use crate::input::Contracts;
-use crate::mcp::{Toolbox, input};
+#[cfg(feature = "mcp")]
+use crate::mcp;
 use crate::middleware::{Hosts, own_hosts_only};
-use crate::openapi::{Document, body_type, document, shows_resource};
+use crate::openapi::{Document, body_type, document, input, shows_resource};
 use crate::outgoing::{ApiService, finished, panicked};
-use crate::problem::with_shown_cause;
+use crate::problem::{explained, with_shown_cause};
 use crate::router::{Paths, Route, RouteError, into_axum, refuse_method};
 use crate::session::SessionGuard;
 use crate::storage::{Seeds, Storage, seed};
@@ -136,16 +137,16 @@ impl App {
     ///
     /// The first route that can never answer as it is written, or the first version whose deprecation makes no sense.
     pub fn build(mut self) -> Result<Api, RouteError> {
-        let mut paths = Paths::new(&self.routes)?;
+        let paths = Paths::new(&self.routes)?;
         self.routes.iter().try_for_each(Route::check)?;
         self.routes = self.deprecations.announce(self.routes)?;
         let Document { openapi, inputs, kinds } = document(&self.config, &self.routes)?;
         self.routes = self.routes.into_iter().map(|route| completed(&openapi, route)).collect();
-        let openapi = Arc::new(openapi);
         let endpoints = self.routes.iter().map(|route| Endpoint::new(route, input(&openapi, route))).collect();
-        let tools = Toolbox::new(&openapi, &self.routes, &mut paths)?;
-        let answered = tools.beside(self.careful(into_axum(&self.routes, &kinds)));
-        let readiness = self.readiness();
+        let answered = self.careful(into_axum(&self.routes, &kinds));
+        #[cfg(feature = "mcp")]
+        let (answered, paths) = mcp::beside(answered, &openapi, (&self.routes, paths))?;
+        let (readiness, openapi) = (self.readiness(), Arc::new(openapi));
         let served = self.served(self.around(answered, Arc::new(inputs)), paths, &openapi);
 
         Ok(Api {
@@ -194,10 +195,11 @@ impl App {
     /// The routes, with those that answer before the middlewares and the check of the host: a load balancer calls the
     /// API by its address.
     fn served(&self, routes: axum::Router, paths: Paths, openapi: &Arc<Value>) -> axum::Router {
-        let trusted = self.config.trusted_proxies.clone();
+        let (trusted, debug) = (self.config.trusted_proxies.clone(), self.config.debug);
         let versions = ServiceBuilder::new()
             .map_request(move |request| identified(request, &trusted))
             .map_request(move |request| versioned(request, &paths))
+            .map_response(move |response| explained(response, debug))
             .service(routes);
 
         axum::Router::new()

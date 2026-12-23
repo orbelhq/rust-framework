@@ -69,14 +69,14 @@ mod tests {
     use super::client;
 
     /// The client of a connection from 10.0.0.1, a trusted proxy, with this `X-Forwarded-For`.
-    fn behind_proxy(forwarded: &'static str) -> Result<IpAddr, Box<dyn Error>> {
+    fn behind_proxy(forwarded: &'static str) -> Result<IpAddr, Box<dyn Error + Send + Sync>> {
         let headers = HeaderMap::from_iter([("x-forwarded-for".parse()?, HeaderValue::from_static(forwarded))]);
 
         Ok(client("10.0.0.1".parse()?, &headers, &["10.0.0.0/8".parse()?]))
     }
 
     #[test]
-    fn reads_the_last_address_that_is_not_a_proxy() -> Result<(), Box<dyn Error>> {
+    fn reads_the_last_address_that_is_not_a_proxy() -> Result<(), Box<dyn Error + Send + Sync>> {
         assert_eq!(behind_proxy("198.51.100.9, 203.0.113.7, 10.0.0.2")?, "203.0.113.7".parse::<IpAddr>()?);
         assert_eq!(behind_proxy("203.0.113.7, unknown, 10.0.0.2")?, "10.0.0.2".parse::<IpAddr>()?);
         assert_eq!(behind_proxy("")?, "10.0.0.1".parse::<IpAddr>()?);
@@ -84,7 +84,7 @@ mod tests {
     }
 
     #[test]
-    fn never_reads_the_header_of_a_client() -> Result<(), Box<dyn Error>> {
+    fn never_reads_the_header_of_a_client() -> Result<(), Box<dyn Error + Send + Sync>> {
         let headers = HeaderMap::from_iter([("x-forwarded-for".parse()?, HeaderValue::from_static("203.0.113.7"))]);
 
         assert_eq!(client("::ffff:192.0.2.1".parse()?, &headers, &[]), "192.0.2.1".parse::<IpAddr>()?);

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Search {
@@ -138,12 +138,12 @@ async fn sends_a_stream_without_an_etag() -> Test {
     Ok(())
 }
 
-fn head(path: &str) -> Result<Request<Bytes>, Box<dyn Error>> {
+fn head(path: &str) -> Result<Request<Bytes>, Box<dyn Error + Send + Sync>> {
     Ok(Request::head(path).body(Bytes::new())?)
 }
 
 /// What a client that has this version receives: the status and the tag.
-async fn known(path: &str, tag: &str) -> Result<(StatusCode, Option<String>), Box<dyn Error>> {
+async fn known(path: &str, tag: &str) -> Result<(StatusCode, Option<String>), Box<dyn Error + Send + Sync>> {
     let client = client()?.with_header(HeaderName::from_static("if-none-match"), tag.parse()?);
     let answer = client.get(path).await?;
 

@@ -77,10 +77,11 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     }
 
     /// Makes the route a tool of `POST /mcp`, for AI agents, which read its [`summary`](Self::summary): expose only
-    /// what an agent should be able to do.
+    /// what an agent should be able to do. It needs the feature `mcp`.
     ///
     /// A call goes through the middlewares, the extractors and the handler of the route, as its HTTP request does, with
     /// the `Authorization` of the agent. Those of the application have run around the message.
+    #[cfg(feature = "mcp")]
     #[must_use]
     pub fn mcp(self) -> Self {
         Self { is_tool: true, ..self }
@@ -133,6 +134,7 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
 
     /// Makes the route [`idempotent`](Self::idempotent), with another lease than a minute: how long a key stays taken
     /// after its process was killed, to the second, one at least. A handler that lasts longer keeps its key to its end.
+    /// Call it without `idempotent`, which sets the minute again when it comes after.
     #[must_use]
     pub fn idempotency_lease(self, lease: Duration) -> Self {
         Self { write: Write { idempotency: Some(Lease::new(lease)), ..self.write }, ..self }
@@ -218,6 +220,7 @@ impl<S> Route<S> {
         self.is_tool
     }
 
+    #[cfg(feature = "mcp")]
     pub(crate) const fn is_private(&self) -> bool {
         self.is_private
     }

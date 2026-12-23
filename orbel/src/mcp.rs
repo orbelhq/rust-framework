@@ -26,7 +26,6 @@ use crate::session::SessionGuard;
 use message::{Message, Refusal};
 use sender::Sender;
 use tool::Tool;
-pub(crate) use tool::input;
 
 /// The path of the endpoint.
 const PATH: &str = "/mcp";
@@ -49,7 +48,7 @@ const METHODS: [(&str, Method); 4] = [
 
 /// The tools of the API, and its name with its version.
 #[derive(Debug)]
-pub(crate) struct Toolbox {
+struct Toolbox {
     identity: Value,
     tools: Vec<Tool>,
     /// The paths of every route: no argument of a tool may lead to another one.
@@ -68,6 +67,17 @@ enum Received {
 struct Endpoint {
     toolbox: Arc<Toolbox>,
     routes: axum::Router,
+}
+
+/// The routes with the endpoint that calls those of the tools, when there are some, and every path of the API.
+pub(crate) fn beside(
+    routes: axum::Router,
+    openapi: &Value,
+    (declared, mut paths): (&[Route], Paths),
+) -> std::result::Result<(axum::Router, Paths), RouteError> {
+    let tools = Toolbox::new(openapi, declared, &mut paths)?;
+
+    Ok((tools.beside(routes), paths))
 }
 
 async fn receive(
@@ -101,7 +111,7 @@ impl Endpoint {
 
 impl Toolbox {
     /// The routes marked as tools, for the API that the document describes. Their endpoint takes its path.
-    pub(crate) fn new(openapi: &Value, routes: &[Route], paths: &mut Paths) -> std::result::Result<Self, RouteError> {
+    fn new(openapi: &Value, routes: &[Route], paths: &mut Paths) -> std::result::Result<Self, RouteError> {
         let identity = json!({ "name": openapi.pointer("/info/title"), "version": openapi.pointer("/info/version") });
         let tools = tool::marked(openapi, routes)?;
 
@@ -113,7 +123,7 @@ impl Toolbox {
     }
 
     /// The routes, with the endpoint that calls them when one is a tool.
-    pub(crate) fn beside(self, routes: axum::Router) -> axum::Router {
+    fn beside(self, routes: axum::Router) -> axum::Router {
         if self.tools.is_empty() {
             return routes;
         }

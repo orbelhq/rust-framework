@@ -3,7 +3,7 @@ use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::Response;
 use http::StatusCode;
-use http::header::{HeaderValue, WWW_AUTHENTICATE};
+use http::header::HeaderValue;
 use serde_json::Value;
 
 use super::claim::Claim;
@@ -11,6 +11,8 @@ use super::{Session, Sessions};
 use crate::problem::Problem;
 use crate::reply::Result;
 
+/// The answer to a request without a token.
+const BEARER: HeaderValue = HeaderValue::from_static("Bearer");
 /// The answer to a wrong or expired token (RFC 6750): the client cannot tell which.
 const REFUSED: &str = "The token is invalid or expired.";
 const CHALLENGE: HeaderValue =
@@ -30,6 +32,7 @@ impl SessionGuard {
     }
 
     /// Tells whether the claim opens a session, for the list of the tools.
+    #[cfg(feature = "mcp")]
     pub(crate) async fn knows(&self, claim: Option<Claim>) -> Result<bool> {
         match self.verified(claim).await {
             Err(problem) if problem.status().is_server_error() => Err(problem),
@@ -45,8 +48,7 @@ impl SessionGuard {
 
     /// The session of the claim, or why it opens none.
     async fn verified(&self, claim: Option<Claim>) -> Result<Session<Value>> {
-        let claim =
-            claim.ok_or_else(|| unauthorized("A bearer token is required.", HeaderValue::from_static("Bearer")))?;
+        let claim = claim.ok_or_else(|| Problem::unauthorized(BEARER).with_detail("A bearer token is required."))?;
         let found = self.sessions.find(&claim.token).await?;
         let session = found.ok_or_else(session_over)?;
 
@@ -64,11 +66,7 @@ pub(crate) async fn require(guard: Extension<SessionGuard>, mut request: Request
 
 /// The answer to a token whose session is over.
 pub(super) fn session_over() -> Problem {
-    unauthorized(REFUSED, CHALLENGE)
-}
-
-fn unauthorized(detail: &str, challenge: HeaderValue) -> Problem {
-    Problem::new(StatusCode::UNAUTHORIZED, detail).with_header(WWW_AUTHENTICATE, challenge)
+    Problem::unauthorized(CHALLENGE).with_detail(REFUSED)
 }
 
 /// The answer to a request of the cookie that another site may have made the browser send.

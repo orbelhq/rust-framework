@@ -11,7 +11,7 @@ use tower_sessions_core::session::{Id, Record};
 
 use crate::table;
 
-type Outcome<T> = Result<T, Box<dyn Error>>;
+type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 /// The address of a database of the folder.
 fn sqlite(folder: &TempDir) -> String {

@@ -19,7 +19,7 @@ use tower_http::cors::{Any, CorsLayer};
 /// An origin that the API allows.
 const APP: &str = "https://app.example.com";
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 /// The names of the middlewares that ran, in their order.
 #[derive(Debug, Clone, Default)]
@@ -53,7 +53,7 @@ fn app() -> App {
     App::new(Config::default())
 }
 
-async fn ask(app: App, method: &str, headers: &[(&'static str, &str)]) -> Result<Answer, Box<dyn Error>> {
+async fn ask(app: App, method: &str, headers: &[(&'static str, &str)]) -> Result<Answer, Box<dyn Error + Send + Sync>> {
     let mut request = http::Request::builder().method(method).uri("/trail");
 
     for (name, value) in headers {
@@ -109,14 +109,14 @@ fn limits(answer: &http::HeaderMap) -> String {
 }
 
 /// The limits that two answers list, of an API that lets `outer` requests in, and `inner` ones to its route.
-async fn shown(outer: u32, inner: u32) -> Result<[String; 2], Box<dyn Error>> {
+async fn shown(outer: u32, inner: u32) -> Result<[String; 2], Box<dyn Error + Send + Sync>> {
     let window = Duration::from_hours(1_000_000);
     let routes = Routes::new([get("/", async || NoContent).layer(Throttle::new(inner, window))]);
     let api = app().routes(|_| routes).layer(Throttle::new(outer, window)).build()?;
     let ask = || async {
         let request = Request::get("/").extension(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 4000))));
 
-        Ok::<_, Box<dyn Error>>(limits(
+        Ok::<_, Box<dyn Error + Send + Sync>>(limits(
             api.clone().into_service().oneshot(request.body(Body::empty())?).await?.headers(),
         ))
     };
@@ -173,7 +173,7 @@ async fn gives_no_right_to_another_origin() -> Test {
 }
 
 /// The answer to a browser that asks whether `https://app.example.com` may send a `PATCH`.
-async fn preflight(layer: CorsLayer) -> Result<Answer, Box<dyn Error>> {
+async fn preflight(layer: CorsLayer) -> Result<Answer, Box<dyn Error + Send + Sync>> {
     let headers = [
         ("origin", "https://app.example.com"),
         ("access-control-request-method", "PATCH"),

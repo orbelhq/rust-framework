@@ -6,7 +6,7 @@ use orbel::StatusCode;
 use orbel::testing::Client;
 use serde_json::{Value, json};
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 #[tokio::test]
 async fn takes_null_and_what_is_left_out() -> Test {

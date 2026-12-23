@@ -22,6 +22,16 @@ pub(crate) fn hides(attribute: &Attribute) -> bool {
     }
 }
 
+/// Tells whether an attribute takes its item away with a feature: `cfg(not(feature = "sqlite"))`. On a trait or an
+/// implementation that holds nothing, it hides no code: it is the twin of the one that the feature brings.
+pub(crate) fn is_without_feature(attribute: &Attribute) -> bool {
+    let condition = attribute.parse_args::<Meta>().ok().filter(|_| last_name(attribute.path()) == "cfg");
+    let excluded = condition.as_ref().and_then(|condition| condition.require_list().ok());
+    let excluded = excluded.filter(|list| last_name(&list.path) == "not").map(syn::MetaList::parse_args::<Meta>);
+
+    excluded.and_then(Result::ok).is_some_and(|condition| is_known(&condition, &["feature"]))
+}
+
 /// Tells whether there are conditions, and only these ones: without any, it is always true or always false, and
 /// `false` is not even one.
 fn all_known(conditions: Result<Conditions>, names: &[&str]) -> bool {

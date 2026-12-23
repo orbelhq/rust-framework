@@ -1,7 +1,13 @@
 use std::sync::{Arc, Weak};
 
+#[cfg(feature = "mysql")]
+use sqlx::MySql;
+#[cfg(feature = "postgres")]
+use sqlx::Postgres;
+#[cfg(feature = "sqlite")]
+use sqlx::Sqlite;
+use sqlx::Transaction;
 use sqlx::pool::PoolConnection;
-use sqlx::{MySql, Postgres, Sqlite, Transaction};
 use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard, OwnedMutexGuard};
 
 use super::engine::Engine;
@@ -10,16 +16,22 @@ use crate::database::Pool;
 
 /// The way from the tables to their database.
 pub(super) enum Link {
+    #[cfg(feature = "sqlite")]
     Sqlite(Source<Sqlite>),
+    #[cfg(feature = "postgres")]
     Postgres(Source<Postgres>),
+    #[cfg(feature = "mysql")]
     MySql(Source<MySql>),
 }
 
 impl Link {
     pub(super) fn to(pool: &Pool) -> Self {
         match pool {
+            #[cfg(feature = "sqlite")]
             Pool::Sqlite(pool) => Self::Sqlite(Source::Pool(pool.clone())),
+            #[cfg(feature = "postgres")]
             Pool::Postgres(pool) => Self::Postgres(Source::Pool(pool.clone())),
+            #[cfg(feature = "mysql")]
             Pool::MySql(pool) => Self::MySql(Source::Pool(pool.clone())),
         }
     }
@@ -28,16 +40,22 @@ impl Link {
 /// The way to the place of a transaction, which owns it: the tables end with it.
 #[derive(Clone)]
 pub(super) enum Place {
+    #[cfg(feature = "sqlite")]
     Sqlite(Weak<Slot<Sqlite>>),
+    #[cfg(feature = "postgres")]
     Postgres(Weak<Slot<Postgres>>),
+    #[cfg(feature = "mysql")]
     MySql(Weak<Slot<MySql>>),
 }
 
 impl From<Place> for Link {
     fn from(place: Place) -> Self {
         match place {
+            #[cfg(feature = "sqlite")]
             Place::Sqlite(slot) => Self::Sqlite(Source::Transaction(slot)),
+            #[cfg(feature = "postgres")]
             Place::Postgres(slot) => Self::Postgres(Source::Transaction(slot)),
+            #[cfg(feature = "mysql")]
             Place::MySql(slot) => Self::MySql(Source::Transaction(slot)),
         }
     }

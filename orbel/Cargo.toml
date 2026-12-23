@@ -11,6 +11,17 @@ repository.workspace = true
 readme.workspace = true
 authors.workspace = true
 
+[features]
+default = ["sqlite"]
+# The databases that `DATABASE_URL` may name: at least one.
+sqlite = ["sqlx/sqlite", "sea-query/backend-sqlite", "sea-query-sqlx/sqlx-sqlite"]
+postgres = ["sqlx/postgres", "sqlx/tls-rustls", "sea-query/backend-postgres", "sea-query-sqlx/sqlx-postgres"]
+mysql = ["sqlx/mysql", "sqlx/tls-rustls", "sea-query/backend-mysql", "sea-query-sqlx/sqlx-mysql"]
+# The routes as tools of AI agents, at `POST /mcp`.
+mcp = []
+# The page of the documentation, at `GET /docs` in debug.
+docs = []
+
 [dependencies]
 async-trait.workspace = true
 axum.workspace = true
@@ -53,6 +64,9 @@ flate2.workspace = true
 sqlx = { workspace = true, features = ["macros"] }
 tower-http = { workspace = true, features = ["fs"] }
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true

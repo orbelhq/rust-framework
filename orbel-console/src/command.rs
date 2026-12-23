@@ -66,6 +66,7 @@ pub(crate) enum Asked {
     #[command(flatten)]
     Inspect(Inspect),
     /// Give the commands check, openapi and routes to an AI agent, by the standard input and output.
+    #[cfg(feature = "mcp")]
     Mcp,
     /// Serve the API on <http://127.0.0.1:8000>, or the address of HOST and PORT.
     Serve,

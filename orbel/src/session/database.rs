@@ -129,7 +129,10 @@ fn insertion(record: &Record) -> InsertStatement {
 }
 
 /// The record that a row holds.
-fn record(id: Id, (content, expires_at): &Row) -> std::result::Result<Record, Box<dyn std::error::Error>> {
+fn record(
+    id: Id,
+    (content, expires_at): &Row,
+) -> std::result::Result<Record, Box<dyn std::error::Error + Send + Sync>> {
     let expiry_date = OffsetDateTime::from_unix_timestamp(*expires_at)?;
 
     Ok(Record { id, data: serde_json::from_str(content)?, expiry_date })

@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use crate::account::in_files;
 use crate::table;
 
-type Outcome<T> = Result<T, Box<dyn Error>>;
+type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 async fn me(session: Session<String>) -> Resource<String> {
     Resource(session.values)

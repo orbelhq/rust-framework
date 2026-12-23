@@ -9,7 +9,7 @@
 //! }
 //!
 //! # #[tokio::main(flavor = "current_thread")]
-//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 //! let client = Client::new(api).await?;
 //! let health = client.get("/health").await?;
 //!
@@ -20,6 +20,7 @@
 
 mod database;
 mod form;
+mod request;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -28,7 +29,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::ConnectInfo;
-use http::header::{CONTENT_TYPE, HOST, HeaderMap, HeaderName, HeaderValue};
+use http::header::{HOST, HeaderMap, HeaderName, HeaderValue};
 use http::{Method, Request, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -38,9 +39,13 @@ use tower::ServiceExt;
 
 use crate::api::Api;
 use crate::app::App;
-use crate::config::{Config, Variables};
+use crate::config::{Config, Variables, database_url};
 use database::TestDatabase;
 pub use form::MultipartForm;
+pub use request::ClientRequest;
+
+/// Why a request of a test failed, which a test of any thread returns with `?`.
+type Failure = Box<dyn Error + Send + Sync>;
 
 /// A client of the API at 127.0.0.1.
 #[derive(Debug, Clone)]
@@ -68,9 +73,9 @@ impl Client {
     ///
     /// When a route can never answer as it is written, a migration fails, or the database of the tests does not answer:
     /// after a minute when another client keeps it.
-    pub async fn new(api: impl FnOnce(Config) -> App) -> Result<Self, Box<dyn Error>> {
+    pub async fn new(api: impl FnOnce(Config) -> App) -> Result<Self, Failure> {
         let folder = tempfile::tempdir()?;
-        let project = Variables::load(Path::new(".env"))?.get("DATABASE_URL")?.unwrap_or_default();
+        let project = database_url(&Variables::load(Path::new(".env"))?)?.unwrap_or_default();
         let database = TestDatabase::new(&project).await?;
         let app = api(Config {
             database_url: database.url.clone(),
@@ -104,13 +109,18 @@ impl Client {
         self
     }
 
+    /// A request of any method, to give it headers of its own: see [`ClientRequest`].
+    pub fn request(&self, method: Method, path: &str) -> ClientRequest<'_> {
+        ClientRequest::new(self, method, path)
+    }
+
     /// Sends `GET path`.
     ///
     /// # Errors
     ///
     /// When the path is not valid.
-    pub async fn get(&self, path: &str) -> Result<Answer, Box<dyn Error>> {
-        self.send(Request::get(path).body(Bytes::new())?).await
+    pub async fn get(&self, path: &str) -> Result<Answer, Failure> {
+        self.request(Method::GET, path).send().await
     }
 
     /// Sends `DELETE path`.
@@ -118,8 +128,8 @@ impl Client {
     /// # Errors
     ///
     /// When the path is not valid.
-    pub async fn delete(&self, path: &str) -> Result<Answer, Box<dyn Error>> {
-        self.send(Request::delete(path).body(Bytes::new())?).await
+    pub async fn delete(&self, path: &str) -> Result<Answer, Failure> {
+        self.request(Method::DELETE, path).send().await
     }
 
     /// Sends `POST path` with a JSON body.
@@ -127,10 +137,8 @@ impl Client {
     /// # Errors
     ///
     /// When the path is not valid, or the body is no JSON.
-    pub async fn post<T: Serialize + Sync>(&self, path: &str, body: &T) -> Result<Answer, Box<dyn Error>> {
-        let request = json(Method::POST, path, body)?;
-
-        self.send(request).await
+    pub async fn post<T: Serialize + Sync>(&self, path: &str, body: &T) -> Result<Answer, Failure> {
+        self.request(Method::POST, path).json(body).send().await
     }
 
     /// Sends `POST path` with a form, as a page that sends files does.
@@ -138,10 +146,8 @@ impl Client {
     /// # Errors
     ///
     /// When the path is not valid.
-    pub async fn post_form(&self, path: &str, form: MultipartForm) -> Result<Answer, Box<dyn Error>> {
-        let request = Request::post(path).header(CONTENT_TYPE, MultipartForm::MEDIA_TYPE).body(form.finish())?;
-
-        self.send(request).await
+    pub async fn post_form(&self, path: &str, form: MultipartForm) -> Result<Answer, Failure> {
+        self.request(Method::POST, path).form(form).send().await
     }
 
     /// Sends `PUT path` with a JSON body.
@@ -149,10 +155,8 @@ impl Client {
     /// # Errors
     ///
     /// When the path is not valid, or the body is no JSON.
-    pub async fn put<T: Serialize + Sync>(&self, path: &str, body: &T) -> Result<Answer, Box<dyn Error>> {
-        let request = json(Method::PUT, path, body)?;
-
-        self.send(request).await
+    pub async fn put<T: Serialize + Sync>(&self, path: &str, body: &T) -> Result<Answer, Failure> {
+        self.request(Method::PUT, path).json(body).send().await
     }
 
     /// Sends `PATCH path` with a JSON body.
@@ -160,10 +164,8 @@ impl Client {
     /// # Errors
     ///
     /// When the path is not valid, or the body is no JSON.
-    pub async fn patch<T: Serialize + Sync>(&self, path: &str, body: &T) -> Result<Answer, Box<dyn Error>> {
-        let request = json(Method::PATCH, path, body)?;
-
-        self.send(request).await
+    pub async fn patch<T: Serialize + Sync>(&self, path: &str, body: &T) -> Result<Answer, Failure> {
+        self.request(Method::PATCH, path).json(body).send().await
     }
 
     /// Sends any request, with the headers of the client that it does not set itself.
@@ -171,7 +173,7 @@ impl Client {
     /// # Errors
     ///
     /// When the body of the answer is a stream that fails.
-    pub async fn send(&self, mut request: Request<Bytes>) -> Result<Answer, Box<dyn Error>> {
+    pub async fn send(&self, mut request: Request<Bytes>) -> Result<Answer, Failure> {
         let own = std::mem::replace(request.headers_mut(), self.headers.clone());
         request.headers_mut().extend(own);
         request.extensions_mut().get_or_insert(ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))));
@@ -217,10 +219,4 @@ impl Answer {
     pub fn json<T: DeserializeOwned>(&self) -> serde_json::Result<T> {
         serde_json::from_slice(self.body())
     }
-}
-
-fn json<T: Serialize>(method: Method, path: &str, body: &T) -> Result<Request<Bytes>, Box<dyn Error>> {
-    let content = Bytes::from(serde_json::to_vec(body)?);
-
-    Ok(Request::builder().method(method).uri(path).header(CONTENT_TYPE, "application/json").body(content)?)
 }

@@ -5,7 +5,7 @@ use std::fs;
 
 use orbel::{Upload, Uploads};
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 /// Paths that `store` never returns, some of which lead out of the folder.
 const OTHERS: [&str; 12] = [

@@ -49,14 +49,17 @@ impl Sort {
 
 /// The refusal of an id that the table does not have.
 pub(super) fn missing<T: Model>(id: &T::Id) -> StoreError {
-    StoreError::NotFound { table: T::TABLE, id: id.to_string() }
+    StoreError::NotFound { resource: T::resource(), id: id.to_string() }
 }
 
 /// The table of the model in this storage.
 pub(super) fn records<T: Model>(storage: &Storage) -> Box<dyn Records<T>> {
     match storage.link() {
+        #[cfg(feature = "sqlite")]
         Link::Sqlite(source) => Box::new(SqlTable(source)),
+        #[cfg(feature = "postgres")]
         Link::Postgres(source) => Box::new(SqlTable(source)),
+        #[cfg(feature = "mysql")]
         Link::MySql(source) => Box::new(SqlTable(source)),
     }
 }

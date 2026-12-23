@@ -9,7 +9,7 @@ use orbel::{App, Config, NoContent, Routes, Seeder, StoreError, delete, get};
 use orbel_console::{Console, Outcome};
 use serde_json::{Value, json};
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 async fn nothing() -> NoContent {
     NoContent
@@ -35,21 +35,21 @@ fn broken(config: Config) -> App {
 }
 
 /// The settings of a project whose files are all in this folder.
-fn settings(folder: &Path) -> Result<Config, Box<dyn Error>> {
+fn settings(folder: &Path) -> Result<Config, Box<dyn Error + Send + Sync>> {
     let database_url = format!("sqlite:{}", folder.join("api.sqlite").display()).parse()?;
 
     Ok(Config { cache_path: folder.join("cache"), database_url, ..Config::default() })
 }
 
 /// The outcome of a command in this folder.
-async fn orbel(folder: &Path, line: &[&str]) -> Result<Outcome, Box<dyn Error>> {
+async fn orbel(folder: &Path, line: &[&str]) -> Result<Outcome, Box<dyn Error + Send + Sync>> {
     let config = settings(folder)?;
 
     Ok(Console::new(api).call(folder, config, line).await)
 }
 
 /// What a command answers to a program, in a folder of its own.
-async fn answer(line: &[&str]) -> Result<Value, Box<dyn Error>> {
+async fn answer(line: &[&str]) -> Result<Value, Box<dyn Error + Send + Sync>> {
     let folder = tempfile::tempdir()?;
     let answered = orbel(folder.path(), &[line, &["--json"]].concat()).await?;
 
@@ -57,7 +57,7 @@ async fn answer(line: &[&str]) -> Result<Value, Box<dyn Error>> {
 }
 
 /// What a command shows to a person, in a folder of its own.
-async fn shown(line: &[&str]) -> Result<String, Box<dyn Error>> {
+async fn shown(line: &[&str]) -> Result<String, Box<dyn Error + Send + Sync>> {
     Ok(orbel(tempfile::tempdir()?.path(), line).await?.output)
 }
 

@@ -6,10 +6,10 @@ use http::Request;
 use orbel::testing::Client;
 use orbel::{App, Config, Resource, Routes, StatusCode, get};
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 /// A configuration that lists `api.example.com` and an address.
-fn listed() -> Result<Config, Box<dyn Error>> {
+fn listed() -> Result<Config, Box<dyn Error + Send + Sync>> {
     Ok(Config { hosts: vec!["api.example.com".parse()?, "2001:db8::1".parse()?], ..Config::default() })
 }
 
@@ -18,7 +18,7 @@ fn debug() -> Config {
 }
 
 /// The status of a request to this `Host`, with the same `Origin`.
-async fn status(config: Config, host: &str, line: (&str, &str)) -> Result<StatusCode, Box<dyn Error>> {
+async fn status(config: Config, host: &str, line: (&str, &str)) -> Result<StatusCode, Box<dyn Error + Send + Sync>> {
     let latest = async || Resource("latest");
     let api = App::new(config).routes(|_| Routes::new([get("/latest", latest).mcp()])).build()?;
     let (method, path) = line;

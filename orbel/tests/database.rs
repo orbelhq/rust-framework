@@ -16,7 +16,7 @@ use sqlx::{SqlitePool, raw_sql};
 use tempfile::TempDir;
 use tokio::task::JoinSet;
 
-type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
+type Outcome<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 async fn broken() -> Result<NoContent> {
     Err(sqlx::Error::Protocol(String::from("secret detail")))?
@@ -201,6 +201,6 @@ fn needs_the_address_of_a_known_database() {
         ["redis://localhost", "", "postgres://localhost/api?sslmode=wrong", "mysql://localhost/api?ssl-mode=no"];
 
     for url in wrong {
-        assert_eq!(url.parse::<orbel::DatabaseUrl>().err(), Some(orbel::DatabaseUrlError), "{url}");
+        assert_eq!(url.parse::<orbel::DatabaseUrl>().err(), Some(orbel::DatabaseUrlError::Malformed), "{url}");
     }
 }

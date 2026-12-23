@@ -14,7 +14,7 @@ use rmcp::{Peer, RoleClient, ServiceExt};
 use serde_json::Value;
 use tokio::process::Command;
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 /// The commands that are tools too.
 const COMMANDS: [&str; 3] = ["check", "routes", "openapi"];
@@ -67,7 +67,7 @@ async fn answers(server: &Peer<RoleClient>, folder: &Path) -> Test {
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<ExitCode, Box<dyn Error>> {
+async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     if args_os().any(|argument| argument == "mcp") {
         return Ok(Console::new(api).run().await);
     }

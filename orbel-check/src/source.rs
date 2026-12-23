@@ -99,6 +99,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
         let outer = self.trait_impl;
         self.trait_impl = node.trait_.is_some();
+        self.twin(&node.attrs, node.items.is_empty());
         visit::visit_item_impl(self, node);
         self.trait_impl = outer;
     }
@@ -240,6 +241,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
     fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
         self.declared(&node.ident);
+        self.twin(&node.attrs, node.items.is_empty());
         visit::visit_item_trait(self, node);
     }
 

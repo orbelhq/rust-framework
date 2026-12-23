@@ -7,7 +7,7 @@ use orbel::{App, Config};
 use orbel_console::{Console, Outcome};
 use tempfile::TempDir;
 
-pub(crate) type Test = Result<(), Box<dyn Error>>;
+pub(crate) type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 /// The lints of every project, which `orbel-check` pins with the first files.
 const LINTS: &str = include_str!("../../../orbel-check/config/lints.toml");
@@ -48,7 +48,7 @@ pub fn api(config: Config) -> App {
 ";
 
 /// A project named `my-api`, with the dependencies that the code of a domain needs.
-pub(crate) fn project() -> Result<TempDir, Box<dyn Error>> {
+pub(crate) fn project() -> Result<TempDir, Box<dyn Error + Send + Sync>> {
     let folder = tempfile::tempdir()?;
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../orbel");
     let manifest = include_str!("Cargo.toml.txt").replace("=VERSION", concat!("=", env!("CARGO_PKG_VERSION")));
@@ -76,7 +76,7 @@ pub(crate) async fn orbel(project: &TempDir, line: &[&str]) -> Outcome {
 }
 
 /// Whether cargo succeeds in the project, and what it says, with the crates that this repository has already fetched.
-pub(crate) fn cargo(project: &TempDir, line: &[&str]) -> Result<(bool, String), Box<dyn Error>> {
+pub(crate) fn cargo(project: &TempDir, line: &[&str]) -> Result<(bool, String), Box<dyn Error + Send + Sync>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     fs::copy(root.join("Cargo.lock"), project.path().join("Cargo.lock"))?;
     let mut cargo = Command::new("cargo");

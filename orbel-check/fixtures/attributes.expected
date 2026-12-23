@@ -27,3 +27,6 @@
 70: a condition that can hide code from the check is refused
 74: an example marked `ignore` is refused: it is a test that never runs
 78: an example marked `ignore` is refused: it is a test that never runs
+83: a condition that can hide code from the check is refused
+88: a condition that can hide code from the check is refused
+91: a condition that can hide code from the check is refused

@@ -22,7 +22,9 @@ use crate::reply::Result;
 pub use form::Form;
 pub(crate) use form::read_form;
 pub use json::Json;
-pub(crate) use json::{read_bytes, read_object};
+pub(crate) use json::read_bytes;
+#[cfg(feature = "mcp")]
+pub(crate) use json::read_object;
 pub use query::Query;
 
 /// The largest body read, 128 KiB.

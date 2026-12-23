@@ -7,7 +7,7 @@ use std::path::Path;
 use orbel::{App, Config, Pool, Storage};
 use orbel_console::{Console, Outcome};
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 const FILE: &str = "database/migrations/0001_create_idempotency_keys.sql";
 

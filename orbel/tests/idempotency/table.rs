@@ -50,3 +50,21 @@ async fn keeps_a_key_that_was_not_given_back_for_the_lease() -> Outcome<()> {
     assert_eq!(bank.payments.runs(), 2);
     Ok(())
 }
+
+/// Another attempt can give the key back between two statements of this one: a trigger does it each time.
+#[tokio::test]
+async fn answers_409_when_the_key_goes_away_in_the_meantime() -> Outcome<()> {
+    for moment in ["INSERT", "UPDATE"] {
+        let bank = Bank::open().await?;
+        let trigger = format!(
+            "CREATE TRIGGER given_back AFTER {moment} ON idempotency_keys BEGIN DELETE FROM idempotency_keys; END"
+        );
+        run(&bank.payments.storage, &trigger).await?;
+        let refused = bank.pay("a", 100).await?;
+
+        assert_eq!((refused.status(), refused.header("retry-after")), (StatusCode::CONFLICT, Some("1")), "{moment}");
+        assert_eq!(bank.payments.total().await?, 0);
+    }
+
+    Ok(())
+}

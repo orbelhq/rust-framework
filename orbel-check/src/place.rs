@@ -3,7 +3,7 @@ use std::path::{Component, Path};
 
 use toml::Table;
 
-use crate::role::{EXPORTS, LIST, MIDDLEWARE, Role, START};
+use crate::role::{EXPORTS, LIST, MIDDLEWARE, Role, START, impure};
 
 /// The files that make a module of `src/` a domain: flat, or in layers.
 const ENTRIES: [&str; 3] = ["routes.rs", "service.rs", "module.rs"];
@@ -36,10 +36,14 @@ impl Place {
     pub(crate) fn refusal(&self, path: &[String], depth: usize) -> Option<String> {
         let found = self.absolute(path, depth);
 
-        self.role.concern(path, &self.dependencies).or_else(|| match found.as_deref()? {
-            [domain, name, ..] if self.module.first() == Some(domain) => self.inside(name),
-            [domain, name, rest @ ..] => self.elsewhere(domain, name, rest),
-            _ => None,
+        self.role.concern(path, &self.dependencies).or_else(|| {
+            let (domain, inner) = found.as_deref()?.split_first()?;
+
+            if self.module.first() == Some(domain) {
+                self.inside(inner.first()?)
+            } else {
+                self.elsewhere(domain, inner)
+            }
         })
     }
 
@@ -74,7 +78,13 @@ impl Place {
     }
 
     /// Refuses what another domain keeps for itself, and all of it to a pure domain.
-    fn elsewhere(&self, domain: &str, name: &str, rest: &[String]) -> Option<String> {
+    fn elsewhere(&self, domain: &str, inner: &[String]) -> Option<String> {
+        if self.role.is_pure() {
+            return Some(impure(domain));
+        }
+
+        let (name, rest) = inner.split_first()?;
+
         if self.role == LIST {
             return self.unlisted(domain, name, rest);
         }
@@ -83,11 +93,7 @@ impl Place {
             return self.shared(domain);
         }
 
-        if self.role.is_pure {
-            return Some(format!("`{domain}` is not for the layer domain, which uses only itself and what computes"));
-        }
-
-        (PRIVATE.contains(&name) && !rest.is_empty())
+        (PRIVATE.contains(&name.as_str()) && !rest.is_empty())
             .then(|| format!("`{domain}::{name}` is the entry of another domain: call its service instead"))
     }
 

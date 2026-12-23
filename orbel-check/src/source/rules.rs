@@ -5,6 +5,7 @@ use syn::{Attribute, Block, Expr, FnArg, Signature};
 
 use super::Checker;
 use super::attributes::{derived, refusals};
+use crate::condition::is_without_feature;
 use crate::meter;
 use crate::names;
 use crate::violation::Violation;
@@ -21,6 +22,14 @@ const MAX_LINE_CHARACTERS: usize = 120;
 impl Checker<'_> {
     pub(super) fn flag(&mut self, line: usize, message: String) {
         self.found.push(Violation { path: self.path.to_owned(), line, message });
+    }
+
+    /// Accepts the condition of an empty trait or implementation that stands in for that of a feature: read here, its
+    /// attribute is not read again.
+    pub(super) fn twin(&mut self, attributes: &[Attribute], is_empty: bool) {
+        let accepted = attributes.iter().filter(|attribute| is_empty && is_without_feature(attribute));
+
+        self.attributes.extend(accepted.map(|attribute| attribute.pound_token.span.start()));
     }
 
     /// The length of the file and of its lines.

@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
-type Test = Result<(), Box<dyn Error>>;
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Note {
@@ -29,7 +29,7 @@ fn client() -> Result<Client, orbel::RouteError> {
     App::new(Config::default()).routes(|_| routes).build().map(Client::of)
 }
 
-async fn answer(form: MultipartForm) -> Result<Answer, Box<dyn Error>> {
+async fn answer(form: MultipartForm) -> Result<Answer, Box<dyn Error + Send + Sync>> {
     client()?.post_form("/forms", form).await
 }
 

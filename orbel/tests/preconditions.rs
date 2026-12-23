@@ -6,7 +6,7 @@ use orbel::testing::{Answer, Client};
 use orbel::{App, Config, Precondition, Resource, Result, RouteError, Routes, StatusCode, header, patch};
 use serde_json::{Value, json};
 
-type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
+type Outcome<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 async fn change(precondition: Precondition) -> Result<Resource<Option<i64>>> {
     precondition.expected().map(Resource)

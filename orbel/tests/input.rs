@@ -9,7 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -120,7 +120,10 @@ fn errors(answer: &Answer) -> serde_json::Result<Value> {
     answer.at("/errors")
 }
 
-async fn send(media: Option<&str>, body: &'static [u8]) -> std::result::Result<StatusCode, Box<dyn Error>> {
+async fn send(
+    media: Option<&str>,
+    body: &'static [u8],
+) -> std::result::Result<StatusCode, Box<dyn Error + Send + Sync>> {
     let mut request = http::Request::post("/").body(bytes::Bytes::from_static(body))?;
     let media = media.map(str::parse).transpose()?;
     request.headers_mut().extend(media.map(|media| (CONTENT_TYPE, media)));
@@ -129,7 +132,7 @@ async fn send(media: Option<&str>, body: &'static [u8]) -> std::result::Result<S
 }
 
 /// The fields that were sent, among those that the handler received.
-fn sent(answer: &Answer) -> std::result::Result<Value, Box<dyn Error>> {
+fn sent(answer: &Answer) -> std::result::Result<Value, Box<dyn Error + Send + Sync>> {
     let mut members: Map<String, Value> = serde_json::from_value(received(answer)?)?;
     members.retain(|_, value| !value.is_null());
 
@@ -164,7 +167,7 @@ async fn reads_each_type_from_a_query_string() -> Test {
 }
 
 /// Sends a body that is refused, and returns the errors of its fields.
-async fn refused(body: Value) -> std::result::Result<Value, Box<dyn Error>> {
+async fn refused(body: Value) -> std::result::Result<Value, Box<dyn Error + Send + Sync>> {
     let answer = client()?.post("/", &body).await?;
     assert_eq!(answer.status(), StatusCode::UNPROCESSABLE_ENTITY);
 

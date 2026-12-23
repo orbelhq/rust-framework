@@ -29,6 +29,7 @@ mod edit;
 mod field;
 mod inspect;
 mod literal;
+#[cfg(feature = "mcp")]
 mod mcp;
 mod migration;
 mod names;

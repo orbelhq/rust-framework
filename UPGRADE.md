@@ -23,7 +23,45 @@ then `cargo xtask check`, which names most of the lines to change.
 - `DomainError` is called `StoreError`: replace the name everywhere.
 - `Table::change` answers a `Changed<E>`, whose `E` is the error of the rule. A flat domain writes
   `Ok(table.change(id, rule).await?)`; the adapter of a domain in layers matches `Changed::Refused`, its own error, and
-  `Changed::Store`.
+  `Changed::Store`. A rule written as a closure names its error: it ends with `Ok::<(), StoreError>(())`, or calls a
+  method of the model that answers one.
+
+### Features
+
+A project builds what it uses. SQLite is there by default; the rest is a feature, in the `Cargo.toml` of the project:
+
+```toml
+orbel = { version = "=0.1.0-alpha.7", features = ["postgres", "docs", "mcp"] }
+orbel-console = { version = "=0.1.0-alpha.7", features = ["postgres", "mcp"] }
+```
+
+| To use | Enable |
+| --- | --- |
+| `DATABASE_URL=postgres://...` or `mysql://...` | `postgres` or `mysql`, in both crates; `default-features = false` leaves SQLite out |
+| `.mcp()` on a route, and `POST /mcp` | `mcp` of `orbel` |
+| `GET /docs` in debug | `docs` of `orbel`; `GET /openapi.json` needs none |
+| `cargo orbel mcp` | `mcp` of `orbel-console` |
+
+A `match` on `Pool` or on `Connection` names the databases of the enabled features only.
+
+### Layers
+
+A use case in `application/` that names `tokio`, `Cache` or `Uploads` calls a port of its domain, that `infrastructure/`
+implements. A type of `domain/` that names `core::net`, `crate::bootstrap`, or `SystemTime` or `Instant` of `std::time`
+receives from its caller a value that only computes, such as a `Duration` since 1970 or a date of its own. Its
+error may derive `thiserror::Error`.
+
+### Answers and tests
+
+- Write `Problem::unauthorized(HeaderValue::from_static("Bearer"))` for a `401`: without a challenge, the API answers a
+  `500` that the log explains. So does a `401` of a layer that gives none, such as the bearer check of tower-http, and a
+  `405` of your own without `Allow`.
+- `DatabaseUrlError` is an enum, and `ConfigError` has the case `Database`: a `match` on either names them.
+- `StoreError::NotFound { table, id }` is written `StoreError::NotFound { resource, id }`, whose `resource` is a
+  `String`.
+- A test of a `404` reads `No user has the id 42.`. Write `fn resource() -> String` in the `impl Model` of a type whose
+  name says how it is stored, such as `OrderRow`.
+- A test returns `Result<(), Box<dyn Error + Send + Sync>>`.
 
 ## From 0.1.0-alpha.5 to 0.1.0-alpha.6
 

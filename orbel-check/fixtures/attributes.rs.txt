@@ -79,3 +79,14 @@ fn skipped_example_again() {}
  * ````ignore
  */
 fn skipped_example_too() {}
+
+#[cfg(not(feature = "xml"))]
+trait Read {
+    fn read(&self);
+}
+
+#[cfg(not(test))]
+impl Read for u8 {}
+
+#[cfg(all(not(feature = "xml"), test))]
+impl Read for u16 {}

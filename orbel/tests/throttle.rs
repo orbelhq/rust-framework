@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 /// A window that no test sees the end of.
 const WINDOW: Duration = Duration::from_hours(1_000_000);
 
-type Outcome<T> = Result<T, Box<dyn Error>>;
+type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 /// A store that servers share, such as Redis.
 #[derive(Debug, Default)]

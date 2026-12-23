@@ -129,7 +129,7 @@ mod tests {
     use super::{Counts, MAX_COUNTS};
 
     #[test]
-    fn counts_each_client_in_its_window() -> Result<(), Box<dyn Error>> {
+    fn counts_each_client_in_its_window() -> Result<(), Box<dyn Error + Send + Sync>> {
         let mut counts = Counts::default();
         let (ada, alan) = ("192.0.2.1".parse()?, "192.0.2.2".parse()?);
 
@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_the_clients_beyond_the_most_by_network() -> Result<(), Box<dyn Error>> {
+    fn counts_the_clients_beyond_the_most_by_network() -> Result<(), Box<dyn Error + Send + Sync>> {
         let mut counts = full_of_clients();
 
         assert_eq!(counts.hit("203.0.113.1".parse()?, 0), 1);
@@ -163,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn shares_one_count_between_the_networks_beyond_the_most() -> Result<(), Box<dyn Error>> {
+    fn shares_one_count_between_the_networks_beyond_the_most() -> Result<(), Box<dyn Error + Send + Sync>> {
         let mut counts = full_of_clients();
         (1..u128::MAX).take(MAX_COUNTS).for_each(|bits| {
             counts.hit(Ipv6Addr::from_bits(bits << 80).into(), 0);

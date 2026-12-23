@@ -42,7 +42,7 @@ fn forms() -> [(MultipartForm, u16); 5] {
 }
 
 #[tokio::test]
-async fn leaves_no_file_behind_a_request() -> std::result::Result<(), Box<dyn Error>> {
+async fn leaves_no_file_behind_a_request() -> std::result::Result<(), Box<dyn Error + Send + Sync>> {
     let folder = tempfile::tempdir()?;
     tempfile::env::override_temp_dir(folder.path()).map_err(|_| "another test has a folder")?;
     let routes = Routes::new([post("/notes", hold)]).with_state(folder.path().into());

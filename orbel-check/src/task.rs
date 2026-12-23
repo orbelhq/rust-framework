@@ -37,14 +37,23 @@ const DOCS: (&str, Step) = (
     "docs",
     Step::Run(
         "cargo",
-        &["doc", "--workspace", "--no-deps", "--locked", "--config", "build.rustdocflags = ['-D', 'warnings']"],
+        &[
+            "doc",
+            "--workspace",
+            "--all-features",
+            "--no-deps",
+            "--locked",
+            "--config",
+            "build.rustdocflags = ['-D', 'warnings']",
+        ],
     ),
 );
 const TEST: (&str, Step) = (
     "test",
     Step::Run("cargo", &["llvm-cov", "--workspace", "--all-features", "--locked", "--fail-under-lines", "100"]),
 );
-const EXAMPLES: (&str, Step) = ("examples", Step::Run("cargo", &["test", "--workspace", "--doc", "--locked"]));
+const EXAMPLES: (&str, Step) =
+    ("examples", Step::Run("cargo", &["test", "--workspace", "--all-features", "--doc", "--locked"]));
 const AUDIT: (&str, Step) = ("audit", Step::Run("cargo", &["audit", "--deny", "warnings"]));
 const HOOKS: (&str, Step) = ("hooks", Step::Run("git", &["config", "core.hooksPath", ".githooks"]));
 

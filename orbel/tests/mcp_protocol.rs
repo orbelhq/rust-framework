@@ -7,7 +7,7 @@ use orbel::testing::{Answer, Client};
 use orbel::{App, Config, Resource, Result, Routes, StatusCode, get};
 use serde_json::{Value, json};
 
-type Test = std::result::Result<(), Box<dyn Error>>;
+type Test = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
 const CURRENT: &str = "2026-07-28";
 
@@ -22,7 +22,7 @@ fn client() -> std::result::Result<Client, orbel::RouteError> {
 }
 
 /// Sends a message with these headers.
-async fn post(headers: &[(&str, &str)], message: &Value) -> std::result::Result<Answer, Box<dyn Error>> {
+async fn post(headers: &[(&str, &str)], message: &Value) -> std::result::Result<Answer, Box<dyn Error + Send + Sync>> {
     let start = Request::post("/mcp").header("content-type", "application/json");
     let request = headers.iter().fold(start, |request, (name, value)| request.header(*name, *value));
 

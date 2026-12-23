@@ -1,7 +1,12 @@
 use std::fmt;
 use std::sync::Arc;
 
-use sqlx::{MySql, Postgres, Sqlite};
+#[cfg(feature = "mysql")]
+use sqlx::MySql;
+#[cfg(feature = "postgres")]
+use sqlx::Postgres;
+#[cfg(feature = "sqlite")]
+use sqlx::Sqlite;
 
 use super::connection::{Held, Place, Slot, begin, check, commit, held};
 use super::current::{Current, Part, Undone};
@@ -96,25 +101,34 @@ pub struct Transaction {
 #[derive(Debug)]
 pub enum Connection<'transaction> {
     /// To a file of `SQLite`.
+    #[cfg(feature = "sqlite")]
     Sqlite(Held<'transaction, Sqlite>),
     /// To a server of `PostgreSQL`.
+    #[cfg(feature = "postgres")]
     Postgres(Held<'transaction, Postgres>),
     /// To a server of `MySQL`.
+    #[cfg(feature = "mysql")]
     MySql(Held<'transaction, MySql>),
 }
 
 /// The transaction itself, in its place.
 enum Parts {
+    #[cfg(feature = "sqlite")]
     Sqlite(Arc<Slot<Sqlite>>),
+    #[cfg(feature = "postgres")]
     Postgres(Arc<Slot<Postgres>>),
+    #[cfg(feature = "mysql")]
     MySql(Arc<Slot<MySql>>),
 }
 
 impl Parts {
     async fn begin(pool: &Pool) -> Result<Self, StorageError> {
         Ok(match pool {
+            #[cfg(feature = "sqlite")]
             Pool::Sqlite(pool) => Self::Sqlite(begin(pool).await?),
+            #[cfg(feature = "postgres")]
             Pool::Postgres(pool) => Self::Postgres(begin(pool).await?),
+            #[cfg(feature = "mysql")]
             Pool::MySql(pool) => Self::MySql(begin(pool).await?),
         })
     }
@@ -122,8 +136,11 @@ impl Parts {
     /// The transaction in its place, unless it has ended.
     fn at(place: &Place) -> Option<Self> {
         match place {
+            #[cfg(feature = "sqlite")]
             Place::Sqlite(slot) => slot.upgrade().map(Self::Sqlite),
+            #[cfg(feature = "postgres")]
             Place::Postgres(slot) => slot.upgrade().map(Self::Postgres),
+            #[cfg(feature = "mysql")]
             Place::MySql(slot) => slot.upgrade().map(Self::MySql),
         }
     }
@@ -131,24 +148,33 @@ impl Parts {
     /// Refuses a transaction that has ended.
     async fn check(&self) -> Result<(), StorageError> {
         match self {
+            #[cfg(feature = "sqlite")]
             Self::Sqlite(slot) => check(slot).await,
+            #[cfg(feature = "postgres")]
             Self::Postgres(slot) => check(slot).await,
+            #[cfg(feature = "mysql")]
             Self::MySql(slot) => check(slot).await,
         }
     }
 
     async fn commit(&self) -> Result<(), StorageError> {
         match self {
+            #[cfg(feature = "sqlite")]
             Self::Sqlite(slot) => commit(slot).await,
+            #[cfg(feature = "postgres")]
             Self::Postgres(slot) => commit(slot).await,
+            #[cfg(feature = "mysql")]
             Self::MySql(slot) => commit(slot).await,
         }
     }
 
     fn place(&self) -> Place {
         match self {
+            #[cfg(feature = "sqlite")]
             Self::Sqlite(slot) => Place::Sqlite(Arc::downgrade(slot)),
+            #[cfg(feature = "postgres")]
             Self::Postgres(slot) => Place::Postgres(Arc::downgrade(slot)),
+            #[cfg(feature = "mysql")]
             Self::MySql(slot) => Place::MySql(Arc::downgrade(slot)),
         }
     }
@@ -185,7 +211,7 @@ impl Transaction {
     }
 
     /// The connection of the transaction, for a query that a [`Table`](crate::Table) cannot write. The tables wait
-    /// until it is dropped.
+    /// until it is dropped. It has a case for each database whose feature is enabled, here the three.
     ///
     /// ```
     /// use orbel::{Connection, StoreError, StorageError, Transaction};
@@ -209,8 +235,11 @@ impl Transaction {
     /// [`Finished`](StorageError::Finished) when the database refused one of the changes of its tables.
     pub async fn connection(&self) -> Result<Connection<'_>, StorageError> {
         Ok(match &self.parts {
+            #[cfg(feature = "sqlite")]
             Parts::Sqlite(slot) => Connection::Sqlite(held(slot).await?),
+            #[cfg(feature = "postgres")]
             Parts::Postgres(slot) => Connection::Postgres(held(slot).await?),
+            #[cfg(feature = "mysql")]
             Parts::MySql(slot) => Connection::MySql(held(slot).await?),
         })
     }

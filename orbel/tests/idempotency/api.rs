@@ -8,7 +8,7 @@ use std::time::Duration;
 use orbel::testing::{Answer, Client};
 use orbel::{
     App, Config, Created, Json, Model, Paging, Path, Pool, Problem, Resource, Result, Routes, State, StatusCode,
-    Storage, StoreError, Table, Values, header, patch, post,
+    Storage, StoreError, Table, Timeouts, Values, header, patch, post,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ use sqlx::raw_sql;
 use tempfile::TempDir;
 use tokio::sync::Notify;
 
-pub(crate) type Outcome<T> = std::result::Result<T, Box<dyn Error>>;
+pub(crate) type Outcome<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 #[derive(Debug, Clone, Serialize, JsonSchema, sqlx::FromRow)]
 pub(crate) struct Payment {
@@ -127,9 +127,14 @@ impl Bank {
     }
 
     pub(crate) async fn with(routes: impl FnOnce(&App, Payments) -> Routes) -> Outcome<Self> {
+        Self::within(Timeouts::default(), routes).await
+    }
+
+    /// The API in a file of `SQLite`, with these timeouts.
+    pub(crate) async fn within(timeouts: Timeouts, routes: impl FnOnce(&App, Payments) -> Routes) -> Outcome<Self> {
         let folder = tempfile::tempdir()?;
         let database_url = format!("sqlite:{}", folder.path().join("api.sqlite").display()).parse()?;
-        let config = Config { database_url, cache_path: folder.path().join("cache"), ..Config::default() };
+        let config = Config { database_url, cache_path: folder.path().join("cache"), timeouts, ..Config::default() };
 
         Self::of(config, folder, routes).await
     }
@@ -196,4 +201,17 @@ pub(crate) async fn run(storage: &Storage, sql: &str) -> Outcome<()> {
         Pool::MySql(pool) => sql.execute(pool).await.map(drop),
     }?;
     Ok(())
+}
+
+/// The answer to a payment whose key a stopped request gives back in a task of its own: `409` until then.
+pub(crate) async fn once_given_back(client: &Client) -> Outcome<StatusCode> {
+    loop {
+        let status = client.post("/slow", &()).await?.status();
+
+        if status != StatusCode::CONFLICT {
+            return Ok(status);
+        }
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
