@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::middleware::{from_fn, map_request};
+use futures_util::future::OptionFuture;
 use http::Method;
 use serde_json::Value;
 use tower::ServiceBuilder;
@@ -25,7 +26,7 @@ use crate::openapi::{Document, body_type, document, input, shows_resource};
 use crate::outgoing::{ApiService, finished, panicked};
 use crate::problem::explained;
 use crate::router::{Paths, Route, RouteError, into_axum, refuse_method};
-use crate::session::SessionGuard;
+use crate::session::{DatabaseSessions, SessionGuard};
 use crate::storage::{Seeds, Storage, seed};
 use crate::version::versioned;
 
@@ -104,9 +105,9 @@ impl Api {
         seed(self.storage(), &self.seeds).await
     }
 
-    /// Deletes what has expired and that nothing reads again: the entries of the cache, then the answers of the
-    /// [`idempotent`](Route::idempotent) routes. [`run`](Self::run) does it every hour, and `orbel cache prune`
-    /// for an API that never stays up that long.
+    /// Deletes what has expired and that nothing reads again: the entries of the cache, the sessions of
+    /// [`DatabaseSessions`](crate::DatabaseSessions), then the answers of the [`idempotent`](Route::idempotent)
+    /// routes. [`run`](Self::run) does it every hour, and `orbel cache prune` for an API that never stays up that long.
     ///
     /// # Errors
     ///
@@ -114,9 +115,10 @@ impl Api {
     pub async fn prune(&self) -> Result<(), StoreError> {
         let pruned = Cache::new(&self.config.cache_path).prune().await;
 
-        if let Some((_, keys)) = &self.readiness.keys {
-            keys.delete_expired().await?;
-        }
+        let sessions = OptionFuture::from(self.readiness.sessions.as_ref().map(DatabaseSessions::purge)).await;
+        let keys = OptionFuture::from(self.readiness.keys.as_ref().map(|(_, keys)| keys.delete_expired())).await;
+        sessions.transpose()?;
+        keys.transpose()?;
 
         Ok(pruned?)
     }
@@ -162,7 +164,12 @@ impl App {
         let first = self.routes.iter().find(|route| route.is_idempotent());
         let keys = first.map(|route| (route.to_string(), self.keys()));
 
-        Readiness { storage: self.storage.clone(), keys, checks: self.checks.clone() }
+        Readiness {
+            storage: self.storage.clone(),
+            keys,
+            sessions: self.session_table.clone(),
+            checks: self.checks.clone(),
+        }
     }
 
     fn keys(&self) -> Keys {

@@ -4,6 +4,7 @@ mod cached;
 mod claim;
 mod database;
 mod guard;
+mod outage;
 mod owner;
 mod store;
 
@@ -27,6 +28,7 @@ use owner::Owner;
 
 pub use database::DatabaseSessions;
 pub(crate) use guard::{SessionGuard, require};
+pub(crate) use outage::is_outage;
 pub use store::Sessions;
 
 /// The session of a signed-in client: its token, and the values given to [`Sessions::start`].

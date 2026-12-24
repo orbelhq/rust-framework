@@ -1,5 +1,6 @@
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::response::IntoResponse;
@@ -9,10 +10,14 @@ use futures_util::future::BoxFuture;
 use http::StatusCode;
 use http::header::CACHE_CONTROL;
 use serde::Serialize;
+use tokio::sync::Mutex;
+use tokio::time::error::Elapsed;
+use tokio::time::{Instant, timeout};
 
 use crate::idempotency::Keys;
 use crate::problem::Problem;
 use crate::reply::Resource;
+use crate::session::DatabaseSessions;
 use crate::storage::{Storage, StorageError};
 
 /// What the API needs to answer.
@@ -21,6 +26,8 @@ pub(crate) struct Readiness {
     pub(crate) storage: Storage,
     /// The first idempotent route, when there is one, and the keys of them all.
     pub(crate) keys: Option<(String, Keys)>,
+    /// The table of the sessions, when the core keeps them in one.
+    pub(crate) sessions: Option<DatabaseSessions>,
     pub(crate) checks: Checks,
 }
 
@@ -30,6 +37,13 @@ impl Readiness {
         self.stored().await?;
 
         self.checks.run().await
+    }
+
+    /// What the probes tell.
+    async fn outcome(&self) -> Outcome {
+        self.stored().await.map_err(|fault| ("The storage is not ready.", fault.into()))?;
+
+        self.checks.run().await.map_err(|fault| ("What the API needs does not answer.", fault.into()))
     }
 
     /// Refuses a database that does not answer, or that misses the table of the keys when a route needs it.
@@ -78,10 +92,52 @@ impl Checks {
     }
 }
 
+/// How long what the API needs has to answer `GET /ready`.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// What the API lacks to be ready: the detail for the client, and the error behind it.
+type Outcome = Result<(), (&'static str, Arc<dyn Error + Send + Sync>)>;
+
+/// What `GET /ready` asks: many calls at once ask the database once.
+#[derive(Clone)]
+struct Probe {
+    readiness: Readiness,
+    /// The last outcome, and when its check began.
+    last: Arc<Mutex<Option<(Instant, Outcome)>>>,
+}
+
+impl Probe {
+    /// The outcome for a call, that waits at most for a check that had begun and for its own.
+    async fn outcome(&self) -> Outcome {
+        timeout(PATIENCE * 2, self.shared(Instant::now())).await.unwrap_or_else(late)
+    }
+
+    /// The outcome of a check that began after the call, by this call or by one that waited with it.
+    async fn shared(&self, called: Instant) -> Outcome {
+        let mut last = self.last.lock().await;
+
+        if let Some((_, outcome)) = last.as_ref().filter(|(began, _)| *began >= called) {
+            return outcome.clone();
+        }
+
+        let began = Instant::now();
+        let outcome = timeout(PATIENCE, self.readiness.outcome()).await.unwrap_or_else(late);
+        *last = Some((began, outcome.clone()));
+
+        outcome
+    }
+}
+
+fn late(elapsed: Elapsed) -> Outcome {
+    Err(("What the API needs does not answer in time.", Arc::new(elapsed)))
+}
+
 /// The routes of the probes: `GET /health` tells that the API answers, and `GET /ready` that its database and what it
 /// checks do.
 pub(crate) fn probes(readiness: Readiness) -> axum::Router {
-    axum::Router::new().route("/health", get(health)).route("/ready", get(ready).with_state(readiness))
+    let probe = Probe { readiness, last: Arc::default() };
+
+    axum::Router::new().route("/health", get(health)).route("/ready", get(ready).with_state(probe))
 }
 
 /// The body of `GET /health` and `GET /ready`.
@@ -94,10 +150,9 @@ async fn health() -> impl IntoResponse {
     ([(CACHE_CONTROL, "no-store")], Resource(Health { status: "ok" }))
 }
 
-async fn ready(State(readiness): State<Readiness>) -> Result<impl IntoResponse, Problem> {
+async fn ready(State(probe): State<Probe>) -> Result<impl IntoResponse, Problem> {
     let down = |detail| Problem::new(StatusCode::SERVICE_UNAVAILABLE, detail);
-    readiness.stored().await.map_err(|fault| down("The storage is not ready.").with_cause(fault))?;
-    readiness.checks.run().await.map_err(|fault| down("What the API needs does not answer.").with_cause(fault))?;
+    probe.outcome().await.map_err(|(detail, fault)| down(detail).with_cause(fault))?;
 
     Ok(health().await)
 }
