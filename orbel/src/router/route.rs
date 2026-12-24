@@ -170,7 +170,8 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
     }
 
     /// Takes a body of this many bytes at most, where a JSON body has 128 KiB and a form 10 MB: `max_body(1 << 20)` for
-    /// 1 MiB.
+    /// 1 MiB. A handler that reads the body itself, from a [`Request`](axum::extract::Request), is held to it too: more
+    /// is an error of the body.
     #[must_use]
     pub fn max_body(self, bytes: usize) -> Self {
         self.layer(DefaultBodyLimit::max(bytes))

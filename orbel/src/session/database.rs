@@ -110,7 +110,7 @@ impl SessionStore for DatabaseSessions {
 #[async_trait]
 impl ExpiredDeletion for DatabaseSessions {
     async fn delete_expired(&self) -> Result<()> {
-        self.change(Query::delete().from_table(TABLE).and_where(expired())).await
+        self.0.purge(TABLE, now()).await.map_err(|error| failure(&error))
     }
 }
 
@@ -143,7 +143,11 @@ fn is(id: &Id) -> Expr {
 }
 
 fn expired() -> Expr {
-    Expr::col(EXPIRES_AT).lte(OffsetDateTime::now_utc().unix_timestamp())
+    Expr::col(EXPIRES_AT).lte(now())
+}
+
+fn now() -> i64 {
+    OffsetDateTime::now_utc().unix_timestamp()
 }
 
 /// The id in digits that every database compares alike, whatever its collation.

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::error::Error;
+use std::future::pending;
 use std::io;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use async_trait::async_trait;
 use orbel::testing::Client;
 use orbel::{App, Config, NoContent, RateCounter, Routes, StatusCode, Throttle, get};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 
 /// A window that no test sees the end of.
 const WINDOW: Duration = Duration::from_hours(1_000_000);
@@ -38,6 +40,28 @@ struct Down;
 impl RateCounter for Down {
     async fn hit(&self, _: &str, _: IpAddr, _: u64) -> io::Result<u32> {
         Err(io::Error::other("the store is down"))
+    }
+}
+
+/// A store that keeps its clients waiting.
+#[derive(Debug)]
+struct Stuck;
+
+#[async_trait]
+impl RateCounter for Stuck {
+    async fn hit(&self, _: &str, _: IpAddr, _: u64) -> io::Result<u32> {
+        pending().await
+    }
+}
+
+/// A store that forgets what it counts.
+#[derive(Debug)]
+struct Forgetful;
+
+#[async_trait]
+impl RateCounter for Forgetful {
+    async fn hit(&self, _: &str, _: IpAddr, _: u64) -> io::Result<u32> {
+        Ok(0)
     }
 }
 
@@ -88,13 +112,20 @@ async fn a_count_ends_with_its_window() -> Outcome<()> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn refuses_the_requests_that_it_cannot_count() -> Outcome<()> {
-    let client = server(Throttle::new(9, WINDOW).shared("whole", Arc::new(Down)), Throttle::new(9, WINDOW))?;
+    let counters: [Arc<dyn RateCounter>; 3] = [Arc::new(Down), Arc::new(Stuck), Arc::new(Forgetful)];
 
-    let refused = client.get("/").await?;
+    for counter in counters {
+        let limit = Throttle::new(9, WINDOW).shared("whole", counter);
+        let start = Instant::now();
+        let refused = server(limit, Throttle::new(9, WINDOW))?.get("/").await?;
 
-    assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(!String::from_utf8_lossy(refused.body()).contains("the store is down"));
+        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(refused.at("/detail")?, "The API cannot count its requests. Try again in a moment.");
+        assert!(!String::from_utf8_lossy(refused.body()).contains("the store is down"));
+        assert!(start.elapsed() < Duration::from_secs(6));
+    }
+
     Ok(())
 }

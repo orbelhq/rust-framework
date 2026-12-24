@@ -41,6 +41,7 @@ const MOST: &str = "DATABASE_MAX_CONNECTIONS";
 /// | `IDEMPOTENCY_LIFETIME` | `86400` | How long an idempotent route keeps an answer, in seconds |
 /// | `DATABASE_URL` | `sqlite:storage/database.sqlite` | `sqlite:...`, `postgres://...` or `mysql://...` |
 /// | `DATABASE_MAX_CONNECTIONS` | `25` | The most connections open at once to the database |
+/// | `DATABASE_TIMEOUT` | `30` | Seconds for a statement on `PostgreSQL` or `MySQL`, `0` for no limit |
 /// | `READ_HEADER_TIMEOUT` | `10` | Seconds for a client to send the headers of a request, or its next one |
 /// | `READ_TIMEOUT` | `60` | Seconds for a client to send the body of a request |
 /// | `WRITE_TIMEOUT` | `60` | Seconds for a handler to answer, and for a client to read on |
@@ -112,6 +113,7 @@ impl Timeouts {
     fn of(variables: &Variables) -> Result<Self, ConfigError> {
         let defaults = Self::default();
         let read = |name, default| Ok(variables.get(name)?.map_or(default, seconds));
+        variables.database_timeout()?;
 
         Ok(Self {
             read_header: read("READ_HEADER_TIMEOUT", defaults.read_header)?,

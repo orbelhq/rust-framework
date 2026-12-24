@@ -5,7 +5,7 @@ mod server;
 
 use std::fmt::Debug;
 
-use crate::database::{DatabaseUrl, Pool};
+use crate::database::{DatabaseUrl, Limits, Pool};
 use crate::storage::StorageError;
 
 /// The connection that holds the lock of a database, whatever its server: the lock ends with it.
@@ -24,7 +24,7 @@ impl TestDatabase {
     /// sees the rows that they add, and none of another test.
     pub(super) async fn new(project: &DatabaseUrl) -> Result<Self, StorageError> {
         let url = project.of_tests();
-        let lock: Option<Lock> = match Pool::new(&url.outside(), 1) {
+        let lock: Option<Lock> = match Pool::new(&url.outside(), Limits::ONE) {
             #[cfg(feature = "sqlite")]
             Pool::Sqlite(pool) => {
                 pool.close().await;
@@ -53,7 +53,7 @@ mod tests {
     use tokio::time::{sleep, timeout};
 
     use super::TestDatabase;
-    use crate::database::{DatabaseUrl, Pool};
+    use crate::database::{DatabaseUrl, Limits, Pool};
     use crate::storage::{StorageError, on_engine};
 
     type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -62,7 +62,7 @@ mod tests {
     async fn run(url: &DatabaseUrl, statement: String) -> Result<(), StorageError> {
         let statement = raw_sql(AssertSqlSafe(statement));
 
-        Ok(on_engine!(Pool, Pool::new(url, 1), |pool| statement.execute(&pool).await.map(drop))?)
+        Ok(on_engine!(Pool, Pool::new(url, Limits::ONE), |pool| statement.execute(&pool).await.map(drop))?)
     }
 
     /// Refused when the table is there already.

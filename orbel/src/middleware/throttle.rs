@@ -1,5 +1,6 @@
-use std::io;
+use std::error::Error;
 use std::net::IpAddr;
+use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -9,6 +10,7 @@ use axum::middleware::{FromFn, Next, from_fn_with_state};
 use axum::response::Response;
 use http::header::{HeaderName, HeaderValue, RETRY_AFTER};
 use http::{HeaderMap, StatusCode};
+use tokio::time::timeout;
 use tower::Layer;
 
 use super::counter::{Memory, RateCounter, network};
@@ -19,6 +21,8 @@ use crate::reply::Result;
 /// The host bits of the address that counts for a client: a /64 in IPv6, the smallest network that a provider hands
 /// out, and the address itself in IPv4.
 const CLIENT_HOST_BITS: (u32, u32) = (64, 0);
+/// How long a request waits for a shared counter.
+const PATIENCE: Duration = Duration::from_secs(5);
 /// The headers of a limit, and of what is left of it (draft-ietf-httpapi-ratelimit-headers).
 const POLICY: HeaderName = HeaderName::from_static("ratelimit-policy");
 const LEFT: HeaderName = HeaderName::from_static("ratelimit");
@@ -58,7 +62,8 @@ impl Throttle {
 
     /// Counts in a counter that several servers share, under a name that no other limit has there, such as `login`.
     ///
-    /// When the counter fails, the request gets a `500`: a limit that stops an attack is never lifted in silence.
+    /// When the counter fails, gives no answer in 5 seconds, or gives 0, the request gets a `503`: a limit that stops
+    /// an attack is never lifted in silence.
     #[must_use]
     pub fn shared(self, name: &str, counter: Arc<dyn RateCounter>) -> Self {
         Self { limit: Arc::new(Limit { name: name.to_owned(), counter }), ..self }
@@ -77,11 +82,14 @@ impl Throttle {
     }
 
     /// Counts a request of the client.
-    async fn hit(&self, client: IpAddr) -> io::Result<Usage> {
+    async fn hit(&self, client: IpAddr) -> Result<Usage> {
         let Limit { name, counter } = &*self.limit;
         let now = unix_time();
         let reset = self.reset(now);
-        let count = counter.hit(name, network(client, CLIENT_HOST_BITS), now + reset).await?;
+        let counted = counter.hit(name, network(client, CLIENT_HOST_BITS), now + reset);
+        let count = timeout(PATIENCE, counted).await.map_err(uncounted)?.map_err(uncounted)?;
+        // The request itself counts: a counter at 0 has lost it, and would never reach the limit.
+        let count = NonZeroU32::new(count).ok_or_else(|| uncounted("the counter gives 0"))?.get();
 
         Ok(Usage { limit: self.requests, seconds: self.seconds, count, reset })
     }
@@ -90,6 +98,12 @@ impl Throttle {
     const fn reset(&self, now: u64) -> u64 {
         self.seconds - now % self.seconds
     }
+}
+
+/// The answer to a request that the counter cannot count.
+fn uncounted(cause: impl Into<Box<dyn Error + Send + Sync>>) -> Problem {
+    Problem::new(StatusCode::SERVICE_UNAVAILABLE, "The API cannot count its requests. Try again in a moment.")
+        .with_cause(cause)
 }
 
 /// What the clones of a [`Throttle`] share: they are one limit.
