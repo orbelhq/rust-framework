@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 ### Added
 
 - `Api::run`, and `orbel cache prune`, delete the expired rows of the `DatabaseSessions` given to `App::session_store`
