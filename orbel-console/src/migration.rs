@@ -3,10 +3,11 @@ use std::path::Path;
 
 use orbel::{App, DateTime, Storage};
 use serde_json::{Value, json};
-use sqlx::migrate::Migration;
+use sqlx::migrate::{Migration, Migrator};
 
 use crate::command::Migrations;
 use crate::dialect::Dialect;
+use crate::inspect::environment;
 use crate::output::{Failure, Output, aligned};
 use crate::project::{Source, write};
 use crate::resource::{NEXT, Project};
@@ -15,14 +16,39 @@ const FOLDER: &str = "src/database/migrations";
 
 /// Applies the migrations of the API, or tells which ones are applied.
 pub(crate) async fn run(app: &App, instead: Option<Migrations>) -> Result<Output, Failure> {
-    let missing =
-        || Failure::new("The API has no migrations: declare them with `.migrations(...)` in src/bootstrap/app.rs.");
-    let migrations = app.migrator().ok_or_else(missing)?;
+    let migrations = declared(app)?;
     let applied = app.storage().pool()?.applied(migrations).await?;
     let known = migrations.iter().map(|migration| (name(migration), applied.get(&migration.version).copied()));
     let known: Vec<(String, Option<DateTime>)> = known.collect();
 
     if instead.is_some() { Ok(status(&known)) } else { apply(app, known).await }
+}
+
+fn declared(app: &App) -> Result<&Migrator, Failure> {
+    let missing =
+        || Failure::new("The API has no migrations: declare them with `.migrations(...)` in src/bootstrap/app.rs.");
+
+    app.migrator().ok_or_else(missing)
+}
+
+/// Erases the database, then applies the migrations again. It asks nothing, so that it does the same in a script:
+/// `APP_ENV` alone, `production` by default, protects the database of a server.
+pub(crate) async fn reset(app: &App) -> Result<Output, Failure> {
+    let config = app.config();
+
+    if !config.is_development()? {
+        return Err(Failure::new(format!(
+            "orbel db reset erases the whole database: it runs with APP_ENV=local, development or testing only, \
+             not {:?}.",
+            environment(config)?
+        )));
+    }
+
+    declared(app)?;
+    app.storage().pool()?.erase().await?;
+    let Output { json, text } = run(app, None).await?;
+
+    Ok(Output::new(json, format!("Erased the database.\n{text}")))
 }
 
 async fn apply(app: &App, known: Vec<(String, Option<DateTime>)>) -> Result<Output, Failure> {

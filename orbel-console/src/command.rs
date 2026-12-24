@@ -115,6 +115,9 @@ pub(crate) enum CacheChange {
 
 #[derive(Debug, Clone, Copy, Subcommand)]
 pub(crate) enum Db {
+    /// Erase the whole database, then apply the migrations again; refused out of `APP_ENV=local`, `development` or
+    /// `testing`.
+    Reset,
     /// Fill the tables with the seeds of the API.
     Seed,
 }
