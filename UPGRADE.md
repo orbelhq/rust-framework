@@ -7,7 +7,7 @@ The three crates move together: write the new version after the `=` of
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
-## From 1.1.0 to the next version
+## From 1.1.0 to 1.2.0
 
 A handler that reads a body of more than 128 KiB from the `Request` gives its size to its route, `.max_body(20 << 20)`:
 the body ends with an error beyond it. Nothing else changes in the code. On PostgreSQL and MySQL:

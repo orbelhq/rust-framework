@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-24
+
 ### Added
 
 - `DATABASE_TIMEOUT`, 30 seconds by default: PostgreSQL stops a statement that runs for longer, MySQL a `SELECT` and the
