@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-24
+
 ### Added
 
 - `DATABASE_READ_URL`, optional, names a replica of the database, a PostgreSQL or a MySQL server.
