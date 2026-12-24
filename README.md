@@ -108,7 +108,7 @@ pub fn api(config: Config) -> App {
 | Input | JSON bodies up to 128 KiB and query strings, read into your types by serde and checked against their JSON Schema, every wrong field at once, `Patch<T>` for a field that can be cleared |
 | Uploads | `Form<T>` reads a form of up to 10 MB, whose files are fields of the type `Upload` or `Image`, written to the disk as they arrive; `Uploads` keeps them in `storage/uploads` under random names, finds them and deletes them |
 | Answers | `Resource`, `Created`, `Page`, `NoContent`, `Accepted` for work that ends later, `ETag` and `304`, safe headers by default; `.cache(Duration::from_hours(1))` after a `GET` lets a client use its answer without asking again |
-| Middlewares | Any layer of tower on the application, a group or a route, your own with `axum::middleware::from_fn`, `cors`, and `Throttle` with the client behind `TRUSTED_PROXIES`; several servers count together with `Throttle::shared` and a `RateCounter` on their store, such as Redis |
+| Middlewares | Any layer of tower on the application, a group or a route, your own with `axum::middleware::from_fn`, `cors`, and `Throttle` with the client behind `TRUSTED_PROXIES`; several servers count together with `Throttle::shared` and a `RateCounter` on their store, such as Redis, whose failure answers `503` |
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
 | MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP. Feature `mcp` |
 | Retries | `.idempotent()` runs a `POST` or a `PATCH` once per `Idempotency-Key`: a client that lost the answer sends the request again and gets it. `cargo orbel make migration idempotency` writes its table. Experimental |

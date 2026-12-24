@@ -7,6 +7,20 @@ The three crates move together: write the new version after the `=` of
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
+## From 1.1.0 to the next version
+
+A handler that reads a body of more than 128 KiB from the `Request` gives its size to its route, `.max_body(20 << 20)`:
+the body ends with an error beyond it. Nothing else changes in the code. On PostgreSQL and MySQL:
+
+- A route whose SQL runs for more than 30 seconds sets `DATABASE_TIMEOUT`, in seconds, or `0` for no limit.
+- Behind a PgBouncer, which refuses the parameters that it does not know, set `DATABASE_TIMEOUT=0` and give
+  `statement_timeout` to the role in PostgreSQL, or add `options` to `ignore_startup_parameters`, which drops the limit.
+- After slow statements or a broken network, an API may hold up to twice `DATABASE_MAX_CONNECTIONS` in the server for the
+  time of `DATABASE_TIMEOUT`: keep that many under its `max_connections`. Without a limit, and for a write in MySQL,
+  nothing bounds them.
+- A write that its client left goes on in MySQL, which limits a `SELECT` alone: a route that writes for long is
+  `idempotent`.
+
 ## From 0.1.0-alpha.10 to 1.0.0
 
 Nothing to change in the code.

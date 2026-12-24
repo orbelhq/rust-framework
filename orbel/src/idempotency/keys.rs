@@ -155,7 +155,7 @@ impl Keys {
 
     /// Deletes the keys whose answer is no longer kept.
     pub(crate) async fn delete_expired(&self) -> Stored<()> {
-        self.storage.execute(Query::delete().from_table(TABLE).and_where(expired())).await
+        self.storage.purge(TABLE, now()).await
     }
 }
 

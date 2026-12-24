@@ -1,4 +1,5 @@
 mod erase;
+mod limits;
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 mod server;
 #[cfg(feature = "sqlite")]
@@ -20,8 +21,9 @@ use crate::storage::{StorageError, on_engine};
 pub(crate) use erase::new_database;
 #[cfg(feature = "postgres")]
 pub(crate) use erase::new_schema;
+pub(crate) use limits::{DATABASE_TIMEOUT, Limits};
 #[cfg(any(feature = "postgres", feature = "mysql"))]
-use server::{beside, lazy, ping};
+use server::{beside, ping};
 #[cfg(feature = "sqlite")]
 use sqlite::{lasting, logged};
 
@@ -169,16 +171,16 @@ pub enum Pool {
 
 impl Pool {
     /// A pool that connects with its first query.
-    pub(crate) fn new(DatabaseUrl(address): &DatabaseUrl, most: u32) -> Self {
+    pub(crate) fn new(DatabaseUrl(address): &DatabaseUrl, limits: Limits) -> Self {
         match address.clone() {
             #[cfg(feature = "sqlite")]
-            Address::Sqlite(options) => Self::Sqlite(logged(options, most)),
+            Address::Sqlite(options) => Self::Sqlite(logged(options, limits.most)),
             #[cfg(feature = "sqlite")]
             Address::Memory(options) => Self::Sqlite(lasting(options)),
             #[cfg(feature = "postgres")]
-            Address::Postgres(options) => Self::Postgres(lazy(options, most)),
+            Address::Postgres(options) => Self::Postgres(server::postgres(options, limits)),
             #[cfg(feature = "mysql")]
-            Address::MySql(options) => Self::MySql(lazy(options, most)),
+            Address::MySql(options) => Self::MySql(server::mysql(options, limits)),
         }
     }
 
@@ -202,12 +204,20 @@ impl Pool {
     }
 
     /// Applies the migrations that are not applied yet, such as those of `sqlx::migrate!("src/database/migrations")`.
+    /// `DATABASE_TIMEOUT` does not limit them.
     ///
     /// # Errors
     ///
     /// When a migration fails, or one that was applied has changed since.
     pub async fn migrate(&self, migrations: &Migrator) -> Result<(), StorageError> {
-        let migrated = on_engine!(Self, self, |pool| migrations.run(pool).await);
+        let migrated = match self {
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(pool) => migrations.run(pool).await,
+            #[cfg(feature = "postgres")]
+            Self::Postgres(pool) => migrations.run(&server::unlimited(pool, server::POSTGRES).await?).await,
+            #[cfg(feature = "mysql")]
+            Self::MySql(pool) => migrations.run(&server::unlimited(pool, server::MYSQL).await?).await,
+        };
 
         Ok(migrated.map_err(sqlx::Error::from)?)
     }

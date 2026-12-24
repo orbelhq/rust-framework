@@ -4,6 +4,7 @@ mod query;
 
 use std::time::Duration;
 
+use axum::RequestExt;
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Request};
 use http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderName, HeaderValue};
 use http::request::Parts;
@@ -90,6 +91,16 @@ pub(crate) fn encoded_segment(text: &str) -> String {
 /// Gives the request the limit of its body, that of a form or of any other one. A route may set another.
 pub(crate) async fn limited(mut request: Request) -> Request {
     DefaultBodyLimit::max(if is_form(request.headers()) { MAX_FORM_BYTES } else { MAX_BODY_BYTES }).apply(&mut request);
+
+    request
+}
+
+/// Ends the body at the limit of the route, for a handler that reads it from the [`Request`]: the extractors alone
+/// know the limit until then.
+pub(crate) async fn bounded(request: Request) -> Request {
+    let mut request = request.with_limited_body();
+    // A second limit around this one would hide from the extractors that the body is too large.
+    DefaultBodyLimit::disable().apply(&mut request);
 
     request
 }

@@ -109,6 +109,14 @@ fn reads_the_database() -> Test {
 }
 
 #[test]
+fn refuses_a_limit_of_the_statements_that_is_no_number_of_seconds() {
+    let refused = ["-1", "1.5", "soon", "2073601"].map(|limit| config(&[("DATABASE_TIMEOUT", limit)]).is_err());
+
+    assert_eq!(refused, [true; 4]);
+    assert!(["0", "2073600"].iter().all(|limit| config(&[("DATABASE_TIMEOUT", limit)]).is_ok()));
+}
+
+#[test]
 fn hides_a_secret() -> Test {
     let secret: Secret = "s3cret".parse()?;
 

@@ -53,7 +53,8 @@ pub trait RateCounter: Debug + Send + Sync {
     ///
     /// # Errors
     ///
-    /// When the store does not answer: the request gets a `500`. The request waits for the answer, so set a timeout.
+    /// When the store does not answer: the request gets a `503`, as after 5 seconds without an answer or for a count of
+    /// 0.
     async fn hit(&self, limit: &str, client: IpAddr, until: u64) -> io::Result<u32>;
 }
 

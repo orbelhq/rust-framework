@@ -6,6 +6,27 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `DATABASE_TIMEOUT`, 30 seconds by default: PostgreSQL stops a statement that runs for longer, MySQL a `SELECT` and the
+  wait for a row that another transaction holds, MariaDB both, and the request answers `503`. `0` sets no limit, a limit
+  in `DATABASE_URL` wins, and a migration has none. See [UPGRADE.md](UPGRADE.md).
+
+### Changed
+
+- The request that a counter given to `Throttle::shared` cannot count answers `503` instead of `500`. So does one whose
+  counter takes more than 5 seconds, or gives 0.
+
+### Fixed
+
+- The connection of a request that left while its statement ran is closed after 2 seconds, and another one takes its
+  place: a few slow statements no longer stop the whole API, nor does a network that loses the connections of a server
+  in silence. PostgreSQL runs at most twice `DATABASE_MAX_CONNECTIONS` statements meanwhile, with `DATABASE_TIMEOUT`.
+- A handler that reads the body from the `Request` is held to the limit of its route, 128 KiB or `max_body`: the body
+  ends with an error beyond it.
+- The expired sessions and idempotency keys are deleted a thousand at a time: on MySQL and SQLite, one statement for them
+  all held the writes of the table until its end.
+
 ## [1.1.0] - 2026-12-24
 
 ### Added

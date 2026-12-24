@@ -130,6 +130,24 @@ async fn deletes_the_expired_records_alone() -> Outcome<()> {
     Ok(())
 }
 
+/// They are deleted a thousand at a time.
+#[tokio::test]
+async fn deletes_all_the_expired_records_however_many() -> Outcome<()> {
+    let folder = tempfile::tempdir()?;
+    let store = table::open(&sqlite(&folder)).await?;
+    let storage = table::storage(&sqlite(&folder))?;
+    let Pool::Sqlite(pool) = storage.pool()? else { return Err("not SQLite".into()) };
+    let many = "WITH RECURSIVE number AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM number WHERE n < 2001)
+                INSERT INTO sessions SELECT 'old-' || n, '{}', 1 FROM number";
+    sqlx::raw_sql(many).execute(pool).await?;
+    store.save(&record("Ada")?).await?;
+    store.delete_expired().await?;
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions").fetch_one(pool).await?;
+
+    assert_eq!(left, 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn fails_without_its_table() -> Outcome<()> {
     let folder = tempfile::tempdir()?;
@@ -137,6 +155,7 @@ async fn fails_without_its_table() -> Outcome<()> {
     let mut record = record("Ada")?;
 
     assert!(store.create(&mut record).await.is_err());
+    assert!(store.delete_expired().await.is_err());
     assert!(store.load(&record.id).await.is_err());
     assert!(store.delete(&record.id).await.is_err());
     Ok(())

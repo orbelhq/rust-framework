@@ -2,8 +2,13 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
+use std::time::Duration;
 
 use super::ConfigError;
+use crate::database::DATABASE_TIMEOUT;
+
+/// The longest limit of a statement: the servers count it in milliseconds, up to some 24 days.
+const LONGEST: Duration = Duration::from_hours(24 * 24);
 
 /// The variables that [`Config`](super::Config) was read from, those of the project among them.
 ///
@@ -52,6 +57,13 @@ impl Variables {
             text.iter().flat_map(|text| text.split(',')).map(|text| entry(text.trim())).collect();
 
         entries.map_err(|_| ConfigError::Variable(name))
+    }
+
+    /// How long a statement may run in the database, zero without a limit.
+    pub(crate) fn database_timeout(&self) -> Result<Duration, ConfigError> {
+        let limit = self.get("DATABASE_TIMEOUT")?.map_or(DATABASE_TIMEOUT, Duration::from_secs);
+
+        if limit > LONGEST { Err(ConfigError::Variable("DATABASE_TIMEOUT")) } else { Ok(limit) }
     }
 
     /// The variables of the file, if it exists, then those of the environment, which win.

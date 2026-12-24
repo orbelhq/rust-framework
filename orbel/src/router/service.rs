@@ -4,7 +4,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::middleware::{Next, from_fn, from_fn_with_state};
+use axum::middleware::{Next, from_fn, from_fn_with_state, map_request};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{self, MethodRouter};
 use http::header::{IF_MATCH, IF_NONE_MATCH};
@@ -15,7 +15,7 @@ use super::Route;
 use super::kind::Kind;
 use super::template::Template;
 use crate::conditional::{compared, tagged_write};
-use crate::extract::no_route;
+use crate::extract::{bounded, no_route};
 use crate::outgoing::kept;
 use crate::problem::Problem;
 use crate::reply::Result;
@@ -98,7 +98,8 @@ impl Route {
     /// The handler, which runs once for each `Idempotency-Key` when the route says so, unless its `If-Match` refuses
     /// the request first.
     fn declared(&self, service: MethodRouter) -> MethodRouter {
-        let compared = if self.contract.version.is_made { service.route_layer(from_fn(compared)) } else { service };
+        let bounded = service.route_layer(map_request(bounded));
+        let compared = if self.contract.version.is_made { bounded.route_layer(from_fn(compared)) } else { bounded };
         let tagged =
             if self.contract.write.shows_resource { compared.route_layer(from_fn(tagged_write)) } else { compared };
         let once = match self.contract.write.idempotency {

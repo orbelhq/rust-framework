@@ -26,7 +26,7 @@ use std::sync::{Arc, OnceLock};
 use sea_query::Value;
 
 use crate::config::Config;
-use crate::database::{DatabaseUrl, Pool};
+use crate::database::{DatabaseUrl, Limits, Pool};
 use connection::{Link, Place};
 use current::Current;
 use row::FromAnyRow;
@@ -120,13 +120,13 @@ enum Source {
 /// The pool of a database, made with the first query: an application is declared without the runtime that a pool needs.
 pub(crate) struct Lazy {
     url: DatabaseUrl,
-    most: u32,
+    limits: Limits,
     pool: OnceLock<Pool>,
 }
 
 impl Lazy {
     fn pool(&self) -> &Pool {
-        self.pool.get_or_init(|| Pool::new(&self.url, self.most))
+        self.pool.get_or_init(|| Pool::new(&self.url, self.limits))
     }
 }
 
@@ -134,9 +134,9 @@ impl Storage {
     /// The tables of the database of `DATABASE_URL`.
     #[must_use]
     pub fn new(config: &Config) -> Self {
-        let (url, most) = (config.database_url.clone(), config.database_max_connections.get());
+        let (url, limits) = (config.database_url.clone(), config.into());
 
-        Self(Source::Database(Arc::new(Lazy { url, most, pool: OnceLock::new() })))
+        Self(Source::Database(Arc::new(Lazy { url, limits, pool: OnceLock::new() })))
     }
 
     /// The connections to the database, for a query that a [`Table`] cannot write.
