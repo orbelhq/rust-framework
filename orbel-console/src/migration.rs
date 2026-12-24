@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use sqlx::migrate::{Migration, Migrator};
 
 use crate::command::Migrations;
+use crate::console;
 use crate::dialect::Dialect;
 use crate::inspect::environment;
 use crate::output::{Failure, Output, aligned};
@@ -81,8 +82,13 @@ fn name(migration: &Migration) -> String {
     format!("{:04}_{}.sql", migration.version, migration.description.replace(' ', "_"))
 }
 
-/// Creates the next migration of the project, which has no statement yet.
-pub(crate) fn make(name: &str, folder: &Path) -> Result<Output, Failure> {
+/// Creates the next migration of the project, which has no statement yet, or that of the idempotent routes. Only this
+/// one needs the settings, which say what the database is.
+pub(crate) fn make(name: &str, (folder, settings): console::Project<'_>) -> Result<Output, Failure> {
+    if name == "idempotency" {
+        return make_keys((folder, &settings?));
+    }
+
     if !is_plain(name) {
         return Err(Failure::new(format!("{name:?} is not a name such as create_orders.")));
     }
@@ -98,7 +104,7 @@ const KEYS: &str = "create_idempotency_keys";
 
 /// Creates the migration of the table of the idempotent routes, once: a second one would create the same table, and
 /// fail.
-pub(crate) fn make_keys((folder, config): Project<'_>) -> Result<Output, Failure> {
+fn make_keys((folder, config): Project<'_>) -> Result<Output, Failure> {
     if let Some(present) = files(&folder.join(FOLDER))?.iter().find(|file| is_named(file, KEYS)) {
         return Err(Failure::new(format!("{FOLDER}/{present} exists already: nothing was written.")));
     }

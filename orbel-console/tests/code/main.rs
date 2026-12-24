@@ -4,6 +4,7 @@ mod ai;
 mod api;
 mod project;
 mod resource;
+mod seed;
 mod version;
 
 use std::error::Error;
@@ -16,11 +17,13 @@ use crate::project::{Test, cargo, git, orbel, project, write};
 /// The longest name that a model can have.
 const LONGEST: &str = "InternationalShippingContainer";
 
-const LINES: [&[&str]; 6] = [
+const LINES: [&[&str]; 8] = [
     &["make", "resource", "Shelf", "width:number"],
     &["make", "resource", "ProductLine", "name:string", "price:number", "on:boolean", "type:string", "order:integer"],
     &["make", "resource", "Event", "starts_at:datetime", "day:date", "contact:email", "page:url", "reference:uuid"],
     &["make", "api", "openapi.json"],
+    &["make", "seed", "shelves"],
+    &["make", "seed", "product_lines"],
     &["version", "new"],
     &["version", "deprecate", "1", "--sunset", "9999-01-01"],
 ];

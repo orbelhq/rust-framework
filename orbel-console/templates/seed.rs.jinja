@@ -1,0 +1,12 @@
+use orbel::{Seeder, StoreError};
+
+/// Adds rows of `{{ name }}`: give their number, and create each one with the service of its domain.
+pub(crate) async fn {{ name }}(seeder: &mut Seeder) -> Result<(), StoreError> {
+    seeder
+        .add("{{ name }}", 0, |fake, number| {
+            let row = (fake.name(), number);
+
+            async move { Ok(row) }
+        })
+        .await
+}

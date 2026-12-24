@@ -5,11 +5,11 @@ use std::{env, io, iter};
 
 use clap::Parser;
 use orbel::{Api, App, Config, ConfigError};
-use serde_json::{Map, json};
+use serde_json::json;
 
 use crate::command::{Ai, Asked, CacheChange, Code, Command, Db, Line, Make, Stored, list};
 use crate::output::{Failure, Outcome, Output};
-use crate::{ai, api, inspect, migration, process, resource, version};
+use crate::{ai, api, inspect, migration, process, resource, seed, version};
 
 /// The commands of one project, which reads its routes, its migrations and its seeds from its [`App`].
 ///
@@ -34,7 +34,7 @@ pub struct Console {
 }
 
 /// The folder of the project, and its settings.
-type Project<'a> = (&'a Path, Result<Config, ConfigError>);
+pub(crate) type Project<'a> = (&'a Path, Result<Config, ConfigError>);
 
 /// Goes to the root of the project that Cargo runs, where its paths start.
 fn enter() -> io::Result<()> {
@@ -96,8 +96,8 @@ fn write(code: Code, folder: &Path, settings: Result<Config, ConfigError>) -> Re
 
 fn make(code: Make, folder: &Path, settings: Result<Config, ConfigError>) -> Result<Output, Failure> {
     match code {
-        Make::Migration { name } if name == "idempotency" => migration::make_keys((folder, &settings?)),
-        Make::Migration { name } => migration::make(&name, folder),
+        Make::Migration { name } => migration::make(&name, (folder, settings)),
+        Make::Seed { name } => seed::make(&name, folder),
         Make::Resource(asking) => resource::make(asking, (folder, &settings?)),
         Make::Api { document } => api::make(&folder.join(document), (folder, &settings?)),
     }
@@ -118,7 +118,7 @@ async fn store(app: App, change: Stored) -> Result<Output, Failure> {
         Stored::Cache(CacheChange::Clear) => clear(&app).await,
         Stored::Cache(CacheChange::Prune) => prune(&app.build()?).await,
         Stored::Db(Db::Reset) => migration::reset(&app).await,
-        Stored::Db(Db::Seed) => seed(&app.build()?).await,
+        Stored::Db(Db::Seed) => seed::run(&app.build()?).await,
         Stored::Migrate { instead } => migration::run(&app, instead).await,
     }
 }
@@ -138,14 +138,4 @@ async fn prune(api: &Api) -> Result<Output, Failure> {
     api.prune().await?;
 
     Ok(Output::new(json!({ "pruned": true }), "Expired entries deleted."))
-}
-
-async fn seed(api: &Api) -> Result<Output, Failure> {
-    let seeded = api.seed().await?;
-    let counts: Vec<String> = seeded.iter().map(|(name, count)| format!("{name}: {count} rows")).collect();
-    let text = format!("Seeded {}", counts.join(", "));
-    let counted: Map<_, _> = seeded.into_iter().map(|(name, count)| (name, count.into())).collect();
-    let nothing = "Nothing to seed: add a seed with `.seeds(...)` in src/bootstrap/app.rs.";
-
-    Ok(Output::new(json!({ "seeded": counted }), if counts.is_empty() { nothing } else { &text }))
 }

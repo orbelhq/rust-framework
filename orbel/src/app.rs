@@ -167,7 +167,7 @@ impl App {
     }
 
     /// Adds the seeds of a domain, `async fn users(seeder: &mut Seeder) -> Result<(), StoreError>`, that
-    /// `orbel db seed` runs in order.
+    /// `orbel db seed` runs in order: `orbel make seed` adds each one.
     #[must_use]
     pub fn seeds(mut self, seeds: impl for<'run> Seed<'run> + 'static) -> Self {
         self.seeds.push(Box::new(seeds));

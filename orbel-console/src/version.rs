@@ -3,7 +3,7 @@ use std::path::Path;
 use time::{Date, UtcDateTime};
 
 use crate::command::VersionChange;
-use crate::edit::{Call, calls, end_of_api, inserted};
+use crate::edit::{Call, calls, end_of, inserted};
 use crate::output::{Failure, Output};
 use crate::project::{format, read, write};
 
@@ -33,7 +33,7 @@ pub(crate) fn served(code: &str, version: u32, routes: &str) -> Result<String, F
     let calls = calls(code, "version")?;
     let after = calls.iter().rfind(|call| call.version == version).or_else(|| calls.last());
     let missing = || Failure::new(format!("{API} declares no API: its function `api` returns the `App`."));
-    let place = after.map_or_else(|| end_of_api(code), |call| Ok(Some(call.place.end)))?.ok_or_else(missing)?;
+    let place = after.map_or_else(|| end_of("api", code), |call| Ok(Some(call.place.end)))?.ok_or_else(missing)?;
 
     Ok(inserted(code, place, &format!("\n.version({version}, {routes})")))
 }
@@ -76,11 +76,11 @@ fn deprecated(code: &str, version: u32, sunset: Option<Date>) -> Result<(String,
     kept.replace_range(earlier.map_or(0..0, |call| call.place), "");
     let announcement = format!("\n.deprecate({version}, {since}, {stop})");
 
-    Ok((inserted(&kept, end_of(&kept, version)?, &announcement), told(version, sunset)))
+    Ok((inserted(&kept, end_of_version(&kept, version)?, &announcement), told(version, sunset)))
 }
 
 /// Where the last domain of a version ends.
-fn end_of(code: &str, version: u32) -> Result<usize, Failure> {
+fn end_of_version(code: &str, version: u32) -> Result<usize, Failure> {
     let last = calls(code, "version")?.into_iter().rfind(|call| call.version == version);
     let missing = || Failure::new(format!("{API} has no `.version({version}, ...)`: give a version of the API."));
 

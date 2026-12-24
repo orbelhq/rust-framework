@@ -118,7 +118,7 @@ pub(crate) enum Db {
     /// Erase the whole database, then apply the migrations again; refused out of `APP_ENV=local`, `development` or
     /// `testing`.
     Reset,
-    /// Fill the tables with the seeds of the API.
+    /// Add the rows of the seeds of the API, in their order.
     Seed,
 }
 
@@ -133,6 +133,11 @@ pub(crate) enum Make {
     /// Create the next migration of `src/database/migrations`: `make migration create_orders`, or `idempotency`.
     Migration {
         /// What it does, such as `create_orders`; `idempotency` creates the table of the idempotent routes.
+        name: String,
+    },
+    /// Create a seed of `src/database/seeds`, run after the others: `make seed orders`.
+    Seed {
+        /// What it adds, such as `orders`.
         name: String,
     },
     /// Create a domain and its table, in the last version: `make resource Product name:string price:number`.
