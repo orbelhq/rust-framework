@@ -204,7 +204,13 @@ impl Pool {
     }
 
     /// Applies the migrations that are not applied yet, such as those of `sqlx::migrate!("src/database/migrations")`.
-    /// `DATABASE_TIMEOUT` does not limit them.
+    /// `DATABASE_TIMEOUT` does not limit them, but the queries of a table wait behind the migration that waits for it.
+    /// In `PostgreSQL`, one that waits for 5 seconds for a table that a transaction holds fails: run it again later, or
+    /// start it with `SET LOCAL lock_timeout = 0`. It waits in `MySQL`, and when one of the migrations is
+    /// `-- no-transaction`, such as `CREATE INDEX CONCURRENTLY`: migrate while no long transaction runs.
+    ///
+    /// `MySQL` keeps what a failed migration already changed, and refuses the next ones as partially applied: undo it,
+    /// then `DELETE FROM _sqlx_migrations WHERE success = 0`. Write one statement for each file to undo nothing.
     ///
     /// # Errors
     ///
@@ -214,9 +220,9 @@ impl Pool {
             #[cfg(feature = "sqlite")]
             Self::Sqlite(pool) => migrations.run(pool).await,
             #[cfg(feature = "postgres")]
-            Self::Postgres(pool) => migrations.run(&server::unlimited(pool, server::POSTGRES).await?).await,
+            Self::Postgres(pool) => server::migrate_postgres(pool, migrations).await,
             #[cfg(feature = "mysql")]
-            Self::MySql(pool) => migrations.run(&server::unlimited(pool, server::MYSQL).await?).await,
+            Self::MySql(pool) => server::migrate_mysql(pool, migrations).await,
         };
 
         Ok(migrated.map_err(sqlx::Error::from)?)

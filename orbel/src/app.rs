@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use crate::deprecation::{Deprecation, Deprecations};
 use crate::health::{Checks, Fault};
 use crate::router::{Middleware, Route, Routes};
 use crate::server::log;
-use crate::session::Sessions;
+use crate::session::{DatabaseSessions, Sessions};
 use crate::storage::{Seed, Seeds, Storage, StorageError};
 use crate::upload::Uploads;
 
@@ -50,6 +51,8 @@ pub struct App {
     pub(crate) config: Config,
     pub(crate) storage: Storage,
     session_store: Option<Arc<dyn SessionStore>>,
+    /// That store, when it is the table of the core, for its expired rows.
+    pub(crate) session_table: Option<DatabaseSessions>,
     pub(crate) layers: Vec<Around>,
     pub(crate) routes: Vec<Route>,
     pub(crate) deprecations: Deprecations,
@@ -66,6 +69,7 @@ impl App {
             storage: Storage::new(&config),
             config,
             session_store: None,
+            session_table: None,
             layers: Vec::new(),
             routes: Vec::new(),
             deprecations: Deprecations::default(),
@@ -108,7 +112,9 @@ impl App {
     /// Keeps the sessions in a store that several servers share, see [`Sessions`]: declare it before the versions.
     #[must_use]
     pub fn session_store(self, store: impl SessionStore) -> Self {
-        Self { session_store: Some(Arc::new(store)), ..self }
+        let session_table = (&store as &dyn Any).downcast_ref::<DatabaseSessions>().cloned();
+
+        Self { session_store: Some(Arc::new(store)), session_table, ..self }
     }
 
     /// Runs a middleware around every request, those that no route matches too. The first one declared is the
@@ -177,7 +183,8 @@ impl App {
     /// Adds what the API needs besides its database: `checks(ping_queue)`, for an `async fn ping_queue() -> Result<(),
     /// QueueError>`, or a closure that returns such a future.
     ///
-    /// The API does not [`run`](Self::run) while one fails, and `GET /ready` answers `503` for as long as it does.
+    /// The API does not [`run`](Self::run) while one fails, and `GET /ready` answers `503` for as long as it does, or
+    /// when they take more than 5 seconds together.
     #[must_use]
     pub fn checks<E: Into<Fault> + 'static, Asked>(mut self, check: impl Fn() -> Asked + Send + Sync + 'static) -> Self
     where
@@ -193,7 +200,7 @@ impl App {
         self.migrations.as_ref()
     }
 
-    /// Applies the migrations that the database has not applied yet.
+    /// Applies the migrations that the database has not applied yet, as [`Pool::migrate`](crate::Pool::migrate) says.
     ///
     /// # Errors
     ///

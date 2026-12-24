@@ -9,15 +9,16 @@ use serde_json::Value;
 use time::OffsetDateTime;
 use tower_sessions_core::SessionStore;
 use tower_sessions_core::session::{Id, Record};
+use tower_sessions_core::session_store;
 
 use super::Session;
 use super::cached::CachedSessions;
 use super::claim::COOKIE;
 use super::guard::session_over;
+use super::outage;
 use super::owner::{self, Owner};
 use crate::cache::Cache;
 use crate::config::Config;
-use crate::problem::Problem;
 use crate::reply::Result;
 use crate::token;
 
@@ -61,7 +62,7 @@ const MARK_LIFETIME: Duration = Duration::from_hours(401 * 24);
 ///
 /// The store must keep each record until it expires: one that drops them early, such as a Redis that evicts keys when
 /// its memory is full, may also forget that [`end_all`](Self::end_all) ended a session. The expired ones are its own to
-/// remove.
+/// remove. When it fails, a request with a session, or one that starts or ends one with `?`, answers `503`.
 ///
 /// Its `create` must give another id to a record whose id is taken, in one step: this is how one request
 /// [rotates](Self::rotate) a token, among all the servers. The stores of `tower-sessions-sqlx-store` 0.16 for
@@ -69,15 +70,18 @@ const MARK_LIFETIME: Duration = Duration::from_hours(401 * 24);
 #[derive(Debug, Clone)]
 pub struct Sessions {
     store: Arc<dyn SessionStore>,
+    /// Whether the store is one that the servers share, in place of the files.
+    is_shared: bool,
     lifetime: Duration,
 }
 
 impl Sessions {
     /// The sessions of an API, in its cache unless it has a store for them.
     pub(crate) fn new(config: &Config, store: Option<Arc<dyn SessionStore>>) -> Self {
+        let is_shared = store.is_some();
         let store = store.unwrap_or_else(|| Arc::new(CachedSessions(Cache::new(&config.cache_path))));
 
-        Self { store, lifetime: config.session_lifetime.min(LONGEST) }
+        Self { store, is_shared, lifetime: config.session_lifetime.min(LONGEST) }
     }
 
     /// Starts a session of `account`, for example when a user signs in. Give its token to the client once.
@@ -98,7 +102,7 @@ impl Sessions {
         let kept = serde_json::to_value((&session.owner, &session.values))?;
         let mut record = record(&session.token, self.lifetime);
         record.data.insert(SESSION.to_owned(), kept);
-        self.store.create(&mut record).await.map_err(io::Error::other)?;
+        self.answered(self.store.create(&mut record).await)?;
 
         Ok(session)
     }
@@ -125,12 +129,12 @@ impl Sessions {
         let key = owner::key(account);
         let mut record = record(&key, MARK_LIFETIME);
         record.data.insert(MARK.to_owned(), token::random()?.into());
-        self.store.save(&record).await.map_err(io::Error::other)?;
+        self.answered(self.store.save(&record).await)?;
 
         // Some stores, such as that of Redis, save only a record that exists. When two calls create the first mark at
         // once, the store keeps the second one apart, which no session has: the first one ends them all the same.
         if self.mark(account).await?.is_none() {
-            self.store.create(&mut record).await.map_err(io::Error::other)?;
+            self.answered(self.store.create(&mut record).await)?;
         }
 
         Ok(())
@@ -143,7 +147,7 @@ impl Sessions {
 
     /// What the store keeps for the key, at its place in the record.
     async fn kept<T: DeserializeOwned>(&self, key: &str, place: &str) -> io::Result<Option<T>> {
-        let record = self.store.load(&id(key)).await.map_err(io::Error::other)?;
+        let record = self.answered(self.store.load(&id(key)).await)?;
         let kept = record.and_then(|mut record| record.data.remove(place));
 
         Ok(kept.map(serde_json::from_value).transpose()?)
@@ -187,13 +191,18 @@ impl Sessions {
         let mut mark = record(&format!("rotated:{token}"), self.lifetime);
         mark.data.insert(ROTATED.to_owned(), Value::Null);
         let asked = mark.id;
-        self.store.create(&mut mark).await.map_err(Problem::internal)?;
+        self.answered(self.store.create(&mut mark).await)?;
 
         Ok((mark.id, mark.id == asked))
     }
 
     async fn forget(&self, id: &Id) -> Result<()> {
-        self.store.delete(id).await.map_err(Problem::internal)
+        Ok(self.answered(self.store.delete(id).await)?)
+    }
+
+    /// What the store answered, or its error as that of the system.
+    fn answered<T>(&self, answer: session_store::Result<T>) -> io::Result<T> {
+        answer.map_err(|error| outage::failure(error, self.is_shared))
     }
 
     /// Ends a session, for example when a user signs out: its token stops working.
@@ -202,7 +211,7 @@ impl Sessions {
     ///
     /// When the store cannot forget it: the token would go on working.
     pub async fn end<T: Sync>(&self, session: &Session<T>) -> io::Result<()> {
-        self.store.delete(&id(&session.token)).await.map_err(io::Error::other)
+        self.answered(self.store.delete(&id(&session.token)).await)
     }
 
     /// The `Set-Cookie` that gives the session to a browser, for as long as it lasts. The API reads this cookie with

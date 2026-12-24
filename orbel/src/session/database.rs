@@ -28,29 +28,18 @@ type Row = (String, i64);
 ///
 /// In `MySQL`, a `TEXT` holds 64 KB: write `MEDIUMTEXT` for larger sessions.
 ///
-/// An expired session opens nothing, but its row stays: remove these rows now and then, on one server or on each.
+/// An expired session opens nothing, but its row stays. Given to [`App::session_store`](crate::App::session_store) as
+/// it is, [`Api::run`](crate::Api::run) deletes these rows every hour, and `orbel cache prune` for an API that never
+/// stays up that long. Behind a store of your own, call `delete_expired` of [`ExpiredDeletion`].
 ///
 /// ```
-/// use std::time::Duration;
-///
-/// use orbel::{App, Config, DatabaseSessions, ExpiredDeletion};
+/// use orbel::{App, Config, DatabaseSessions};
 ///
 /// fn app(config: Config) -> App {
 ///     let app = App::new(config);
 ///     let sessions = DatabaseSessions::new(app.storage());
 ///
 ///     app.session_store(sessions)
-/// }
-///
-/// /// To spawn beside the API.
-/// async fn clean(sessions: DatabaseSessions) {
-///     loop {
-///         tokio::time::sleep(Duration::from_mins(15)).await;
-///
-///         if let Err(error) = sessions.delete_expired().await {
-///             tracing::error!(%error, "expired sessions not deleted");
-///         }
-///     }
 /// }
 /// ```
 #[derive(Debug, Clone)]
@@ -70,6 +59,11 @@ impl DatabaseSessions {
             Err(StorageError::Duplicate(_)) => Ok(false),
             inserted => inserted.map(|()| true).map_err(|error| failure(&error)),
         }
+    }
+
+    /// Deletes the rows of the expired sessions.
+    pub(crate) async fn purge(&self) -> std::result::Result<(), StorageError> {
+        self.0.purge(TABLE, now()).await
     }
 
     async fn change(&self, statement: &(impl SqlxBinder + Sync)) -> Result<()> {
@@ -110,7 +104,7 @@ impl SessionStore for DatabaseSessions {
 #[async_trait]
 impl ExpiredDeletion for DatabaseSessions {
     async fn delete_expired(&self) -> Result<()> {
-        self.0.purge(TABLE, now()).await.map_err(|error| failure(&error))
+        self.purge().await.map_err(|error| failure(&error))
     }
 }
 

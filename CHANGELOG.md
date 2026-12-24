@@ -6,6 +6,24 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `Api::run`, and `orbel cache prune`, delete the expired rows of the `DatabaseSessions` given to `App::session_store`
+  too: a task of the project that did it can go.
+
+### Changed
+
+- `GET /ready` checks once for the calls that wait together. The checks have 5 seconds together, `503` beyond: a call
+  that comes during one waits for the next, 10 seconds at most.
+- On PostgreSQL, a migration that waits for 5 seconds for a table that a transaction holds fails, instead of stopping
+  every query of this table with it: run it again. `SET LOCAL lock_timeout = 0` starts one that has to wait. None has
+  this limit when one of them is `-- no-transaction`.
+
+### Fixed
+
+- When a store given to `App::session_store` fails, such as a database that is down, a request with a session and a
+  sign-in answer `503` instead of `500`.
+
 ## [1.2.0] - 2026-12-24
 
 ### Added

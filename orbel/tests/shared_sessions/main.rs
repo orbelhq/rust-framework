@@ -2,5 +2,6 @@
 
 mod account;
 mod database;
+mod outages;
 mod servers;
 mod table;

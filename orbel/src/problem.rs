@@ -10,6 +10,7 @@ use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, H
 use serde_json::{Map, Value, json};
 
 use crate::domain::{Changed, StoreError};
+use crate::session::is_outage;
 
 /// The reason phrases of RFC 9110 that the `http` crate still writes as RFC 7231 did.
 const TITLES: [(StatusCode, &str); 2] =
@@ -239,9 +240,15 @@ pub(crate) fn title(status: StatusCode) -> &'static str {
     renamed.or_else(|| status.canonical_reason()).unwrap_or("Error")
 }
 
-/// An unexpected error of the system, such as a file that cannot be read: a `500`.
+/// An unexpected error of the system, such as a file that cannot be read: a `500`. That of a store of sessions which
+/// does not answer is a `503`.
 impl From<io::Error> for Problem {
     fn from(error: io::Error) -> Self {
+        if is_outage(&error) {
+            let detail = "The sessions cannot be reached. Try again in a moment.";
+            return Self::new(StatusCode::SERVICE_UNAVAILABLE, detail).with_cause(error);
+        }
+
         Self::internal(error)
     }
 }
