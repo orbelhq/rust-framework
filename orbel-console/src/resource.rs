@@ -108,7 +108,8 @@ fn domain(resource: &Resource, folder: &Path) -> Result<Vec<Source>, Failure> {
     filled.collect()
 }
 
-fn filled(template: &str, words: &Value) -> Result<String, Failure> {
+/// The code of a template with these words.
+pub(crate) fn filled(template: &str, words: &Value) -> Result<String, Failure> {
     let mut environment = Environment::new();
     environment.set_undefined_behavior(UndefinedBehavior::Strict);
 

@@ -39,6 +39,7 @@ mod project;
 mod resource;
 mod samples;
 mod schema;
+mod seed;
 mod version;
 
 pub use console::Console;

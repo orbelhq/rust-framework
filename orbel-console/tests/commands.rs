@@ -56,7 +56,7 @@ async fn shown(line: &[&str]) -> Result<String, Box<dyn Error + Send + Sync>> {
     Ok(orbel(tempfile::tempdir()?.path(), line).await?.output)
 }
 
-const COMMANDS: [&str; 22] = [
+const COMMANDS: [&str; 23] = [
     "list",
     "check",
     "up",
@@ -66,6 +66,7 @@ const COMMANDS: [&str; 22] = [
     "version deprecate",
     "ai install",
     "make migration",
+    "make seed",
     "make resource",
     "make api",
     "about",

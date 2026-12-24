@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Expr, ExprLit, ExprMethodCall, File, Item, ItemUse, Lit, Stmt, UseTree};
+use syn::{Expr, ExprLit, ExprMethodCall, File, Item, ItemMod, ItemUse, Lit, Stmt, UseTree};
 
 use crate::output::Failure;
 
@@ -35,11 +35,11 @@ pub(crate) fn calls(code: &str, method: &str) -> Result<Vec<Call>, Failure> {
     Ok(search.calls)
 }
 
-/// Where the API that the function `api` returns ends.
-pub(crate) fn end_of_api(code: &str) -> Result<Option<usize>, Failure> {
+/// Where the API that this function returns ends.
+pub(crate) fn end_of(function: &str, code: &str) -> Result<Option<usize>, Failure> {
     let file: File = syn::parse_str(code)?;
     let returned = file.items.iter().find_map(|declared| match declared {
-        Item::Fn(function) if function.sig.ident == "api" => function.block.stmts.last(),
+        Item::Fn(found) if found.sig.ident == function => found.block.stmts.last(),
         _ => None,
     });
 
@@ -75,6 +75,41 @@ pub(crate) fn declared(code: &str, module: &str) -> Result<String, Failure> {
     let first = file.items.first().map_or(code.len(), |first| place(first).start);
 
     Ok(inserted(code, first, &format!("mod {module};\n")))
+}
+
+/// The code with one more module in `mod database { mod seeds { ... } }`, which exports its function; none when the
+/// module `database` holds no such module.
+pub(crate) fn seeded(code: &str, seed: &str) -> Result<Option<String>, Failure> {
+    let file: File = syn::parse_str(code)?;
+    let (declared, exported) = (format!("\nmod {seed};"), format!("pub(crate) use {seed}::{seed};\n"));
+
+    let Some(database) = module(&file.items, "database") else {
+        let end = end_of_modules(&file).unwrap_or(code.len());
+        let seeds = format!("\n\nmod database {{\npub(crate) mod seeds {{{declared}\n\n{exported}}}\n}}\n");
+
+        return Ok(Some(inserted(code, end, &seeds)));
+    };
+
+    let seeds = database.content.as_ref().and_then(|(_, inside)| module(inside, "seeds")?.content.as_ref());
+
+    Ok(seeds.map(|(braces, _)| {
+        let code = inserted(code, braces.span.close().byte_range().start, &exported);
+
+        inserted(&code, braces.span.open().byte_range().end, &declared)
+    }))
+}
+
+fn end_of_modules(file: &File) -> Option<usize> {
+    let last = file.items.iter().rfind(|declared| matches!(declared, Item::Mod(_)));
+
+    last.map(|last| place(last).end)
+}
+
+fn module<'a>(declared: &'a [Item], name: &str) -> Option<&'a ItemMod> {
+    declared.iter().find_map(|known| match known {
+        Item::Mod(module) if module.ident == name => Some(module),
+        _ => None,
+    })
 }
 
 /// The code with one more module of the crate in scope, after the others, and before those of `super`.
