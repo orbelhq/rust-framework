@@ -83,6 +83,16 @@ async fn go_out(State(payments): State<Payments>) -> Result<NoContent> {
     }
 }
 
+/// Reads by the replica the row that the request adds.
+async fn read_by_the_replica(State(payments): State<Payments>) -> Result<NoContent> {
+    let replica = Payments::new(&payments.storage.replica());
+    let before = replica.total().await.map_err(Problem::internal)?;
+    payments.add(1).await?;
+    let added = replica.total().await.map_err(Problem::internal)? - before;
+
+    if added == 1 { Ok(NoContent) } else { Err(Problem::new(StatusCode::CONFLICT, "The replica misses the row.")) }
+}
+
 /// A task of its own is not in the transaction.
 async fn spawn_a_task(State(payments): State<Payments>) -> Result<NoContent> {
     let pool = tokio::spawn(async move { payments.storage.pool().map(drop) });
@@ -98,6 +108,7 @@ pub(crate) fn parts(payments: Payments) -> Routes {
         post("/forgotten", forget).idempotent(),
         post("/broken", commit_a_failure).idempotent(),
         post("/outside", go_out).idempotent(),
+        post("/replicas", read_by_the_replica).idempotent(),
         post("/tasks", spawn_a_task).idempotent(),
     ])
     .with_state(payments)
@@ -119,6 +130,7 @@ pub(crate) async fn join_the_transactions(bank: &Bank) -> Outcome<()> {
     assert_eq!(ends(bank, "/forgotten").await?, ([StatusCode::INTERNAL_SERVER_ERROR; 2], 0));
     assert_eq!(ends(bank, "/broken").await?, ([StatusCode::CONFLICT; 2], 0));
     assert_eq!(ends(bank, "/outside").await?, ([StatusCode::NO_CONTENT; 2], 0));
+    assert_eq!(ends(bank, "/replicas").await?, ([StatusCode::NO_CONTENT; 2], 1));
     assert_eq!(ends(bank, "/tasks").await?, ([StatusCode::NO_CONTENT; 2], 0));
     Ok(())
 }

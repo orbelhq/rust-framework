@@ -5,7 +5,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use super::ConfigError;
-use crate::database::DATABASE_TIMEOUT;
+use crate::database::{DATABASE_TIMEOUT, DatabaseUrl};
 
 /// The longest limit of a statement: the servers count it in milliseconds, up to some 24 days.
 const LONGEST: Duration = Duration::from_hours(24 * 24);
@@ -57,6 +57,32 @@ impl Variables {
             text.iter().flat_map(|text| text.split(',')).map(|text| entry(text.trim())).collect();
 
         entries.map_err(|_| ConfigError::Variable(name))
+    }
+
+    /// The address of the database, whose refusal says when a feature is missing.
+    pub(crate) fn database_url(&self) -> Result<Option<DatabaseUrl>, ConfigError> {
+        let text = self.get::<String>("DATABASE_URL")?;
+
+        text.map(|text| text.parse()).transpose().map_err(ConfigError::Database)
+    }
+
+    /// The address of the database, once that of its replica has been checked.
+    pub(super) fn replicated_database_url(&self) -> Result<DatabaseUrl, ConfigError> {
+        let main = self.database_url()?.unwrap_or_default();
+        self.database_read_url(&main)?;
+
+        Ok(main)
+    }
+
+    /// The address of the replica of the database: a server of the same kind.
+    pub(crate) fn database_read_url(&self, main: &DatabaseUrl) -> Result<Option<DatabaseUrl>, ConfigError> {
+        let replica = self.get::<DatabaseUrl>("DATABASE_READ_URL")?;
+
+        if replica.as_ref().is_some_and(|replica| !replica.is_server_like(main)) {
+            return Err(ConfigError::Variable("DATABASE_READ_URL"));
+        }
+
+        Ok(replica)
     }
 
     /// How long a statement may run in the database, zero without a limit.

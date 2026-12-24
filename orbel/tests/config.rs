@@ -109,6 +109,25 @@ fn reads_the_database() -> Test {
 }
 
 #[test]
+fn refuses_a_replica_that_is_no_server_of_the_same_database() {
+    let read =
+        |url, replica| config(&[("DATABASE_URL", url), ("DATABASE_READ_URL", replica)]).map_err(|e| e.to_string());
+    let refused = Some(String::from("DATABASE_READ_URL has a value that it cannot take"));
+
+    for (url, replica) in [
+        ("postgres://db/api", "mysql://copy/api"),
+        ("sqlite:api.sqlite", "sqlite:copy.sqlite"),
+        ("", "postgres://copy/api"),
+        ("mysql://db/api", "redis://copy"),
+    ] {
+        assert_eq!(read(url, replica).err(), refused);
+    }
+
+    assert!(read("postgres://db/api", "postgresql://copy/api").is_ok());
+    assert!(read("mysql://db/api", "mariadb://copy/api").is_ok());
+}
+
+#[test]
 fn refuses_a_limit_of_the_statements_that_is_no_number_of_seconds() {
     let refused = ["-1", "1.5", "soon", "2073601"].map(|limit| config(&[("DATABASE_TIMEOUT", limit)]).is_err());
 

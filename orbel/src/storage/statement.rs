@@ -18,7 +18,7 @@ type Result<T> = std::result::Result<T, StorageError>;
 impl Storage {
     /// Runs a statement that changes rows, in the transaction of the request when it has one.
     pub(crate) async fn execute(&self, statement: &(impl SqlxBinder + Sync)) -> Result<()> {
-        on_engine!(Link, self.link(), |source| execute(&source, statement).await)
+        on_engine!(Link, self.to_write()?.link(), |source| execute(&source, statement).await)
     }
 
     /// The first row that a statement selects.
