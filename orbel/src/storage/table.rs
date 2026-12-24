@@ -101,7 +101,7 @@ impl<T: Model> Table<T> {
     ///
     /// [`Taken`](crate::StoreError::Taken), or when the table cannot be written.
     pub async fn create(&self, model: T) -> Result<T> {
-        records(&self.storage).create(model).await
+        records(self.storage.to_write()?).create(model).await
     }
 
     /// Changes the row of the id by a rule, and gives it back as the database stored it. No other change of the row
@@ -177,7 +177,7 @@ impl<T: Model> Table<T> {
     ) -> std::result::Result<T, Changed<E>> {
         let id = id.into();
 
-        ruled(rule, async |accept| records(&self.storage).change(id, accept).await).await
+        ruled(rule, async |accept| records(self.storage.to_write()?).change(id, accept).await).await
     }
 
     /// Deletes the row of the id, when it passes the check: `Check::default()` accepts every row.
@@ -189,7 +189,7 @@ impl<T: Model> Table<T> {
         let id = id.into();
         let rule = |stored: &mut T| check.pass(stored);
 
-        Ok(ruled(rule, async |accept| records(&self.storage).delete(id, accept).await).await?)
+        Ok(ruled(rule, async |accept| records(self.storage.to_write()?).delete(id, accept).await).await?)
     }
 }
 

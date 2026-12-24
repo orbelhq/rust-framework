@@ -1,5 +1,6 @@
 mod erase;
 mod limits;
+mod replica;
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 mod server;
 #[cfg(feature = "sqlite")]

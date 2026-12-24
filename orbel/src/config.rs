@@ -40,6 +40,7 @@ const MOST: &str = "DATABASE_MAX_CONNECTIONS";
 /// | `SESSION_COOKIE` | `false` | Reads the session of a browser from its cookie too |
 /// | `IDEMPOTENCY_LIFETIME` | `86400` | How long an idempotent route keeps an answer, in seconds |
 /// | `DATABASE_URL` | `sqlite:storage/database.sqlite` | `sqlite:...`, `postgres://...` or `mysql://...` |
+/// | `DATABASE_READ_URL` | none | A replica of that server, which [`Storage::replica`](crate::Storage::replica) reads |
 /// | `DATABASE_MAX_CONNECTIONS` | `25` | The most connections open at once to the database |
 /// | `DATABASE_TIMEOUT` | `30` | Seconds for a statement on `PostgreSQL` or `MySQL`, `0` for no limit |
 /// | `READ_HEADER_TIMEOUT` | `10` | Seconds for a client to send the headers of a request, or its next one |
@@ -225,7 +226,7 @@ impl Config {
             address: address(variables, defaults.address)?,
             log_level: variables.get("LOG_LEVEL")?.unwrap_or(defaults.log_level),
             access_log_level: variables.get("ACCESS_LOG_LEVEL")?.unwrap_or(defaults.access_log_level),
-            database_url: database_url(variables)?.unwrap_or(defaults.database_url),
+            database_url: variables.replicated_database_url()?,
             database_max_connections: variables.get(MOST)?.unwrap_or(defaults.database_max_connections),
             cache_path: variables.get("CACHE_PATH")?.unwrap_or(defaults.cache_path),
             upload_path: variables.get("UPLOAD_PATH")?.unwrap_or(defaults.upload_path),
@@ -246,13 +247,6 @@ impl Config {
     pub fn is_development(&self) -> Result<bool, ConfigError> {
         is_development(&self.variables)
     }
-}
-
-/// The address of the database, whose refusal says when a feature is missing.
-pub(crate) fn database_url(variables: &Variables) -> Result<Option<DatabaseUrl>, ConfigError> {
-    let text = variables.get::<String>("DATABASE_URL")?;
-
-    text.map(|text| text.parse()).transpose().map_err(ConfigError::Database)
 }
 
 /// Tells whether `APP_DEBUG` asks for debug, in an environment where it counts.

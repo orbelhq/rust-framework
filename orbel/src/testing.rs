@@ -39,7 +39,7 @@ use tower::ServiceExt;
 
 use crate::api::Api;
 use crate::app::App;
-use crate::config::{Config, Variables, database_url};
+use crate::config::{Config, Variables};
 use database::TestDatabase;
 pub use form::MultipartForm;
 pub use request::ClientRequest;
@@ -75,7 +75,7 @@ impl Client {
     /// after a minute when another client keeps it.
     pub async fn new(api: impl FnOnce(Config) -> App) -> Result<Self, Failure> {
         let folder = tempfile::tempdir()?;
-        let project = database_url(&Variables::load(Path::new(".env"))?)?.unwrap_or_default();
+        let project = Variables::load(Path::new(".env"))?.database_url()?.unwrap_or_default();
         let database = TestDatabase::new(&project).await?;
         let app = api(Config {
             database_url: database.url.clone(),

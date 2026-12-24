@@ -45,6 +45,9 @@ pub enum StorageError {
     /// own takes that of [`Transaction::connection`](crate::Transaction::connection).
     #[error("the storage is already in a transaction")]
     InTransaction,
+    /// A [`replica`](crate::Storage::replica) stores nothing: the code writes with the storage that it comes from.
+    #[error("a replica only reads: write with the storage that it comes from")]
+    Replica,
     /// The database refuses the query, such as an unknown column or a value that a `CHECK` refuses.
     #[error(transparent)]
     Database(sqlx::Error),

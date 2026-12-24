@@ -108,7 +108,13 @@ fn words(name: &str) -> String {
 
 /// The tables of the API. Its clones share the same connections, which the first query opens.
 #[derive(Clone)]
-pub struct Storage(Source);
+pub struct Storage {
+    source: Source,
+    /// The connections to the replica of `DATABASE_READ_URL`, without which the database itself is read.
+    replica: Option<Arc<Lazy>>,
+    /// Whether these are the tables of [`Storage::replica`].
+    is_replica: bool,
+}
 
 /// Where the tables find their connection.
 #[derive(Clone)]
@@ -125,6 +131,10 @@ pub(crate) struct Lazy {
 }
 
 impl Lazy {
+    fn new(url: DatabaseUrl, limits: Limits) -> Arc<Self> {
+        Arc::new(Self { url, limits, pool: OnceLock::new() })
+    }
+
     fn pool(&self) -> &Pool {
         self.pool.get_or_init(|| Pool::new(&self.url, self.limits))
     }
@@ -134,9 +144,37 @@ impl Storage {
     /// The tables of the database of `DATABASE_URL`.
     #[must_use]
     pub fn new(config: &Config) -> Self {
-        let (url, limits) = (config.database_url.clone(), config.into());
+        let (main, limits) = (&config.database_url, Limits::from(config));
+        let replica = config.variables.database_read_url(main).ok().flatten();
 
-        Self(Source::Database(Arc::new(Lazy { url, limits, pool: OnceLock::new() })))
+        Self {
+            source: Source::Database(Lazy::new(main.clone(), limits)),
+            replica: replica.map(|url| Lazy::new(url, limits.read_only())),
+            is_replica: false,
+        }
+    }
+
+    /// The same tables, read in the replica that `DATABASE_READ_URL` names, or in the same database without it: for the
+    /// reads that may miss the last changes, such as a list or a report.
+    ///
+    /// ```
+    /// use orbel::{Model, Storage, Table};
+    ///
+    /// fn reports<Report: Model>(storage: &Storage) -> Table<Report> {
+    ///     Table::new(&storage.replica())
+    /// }
+    /// ```
+    ///
+    /// In the tables of a [`Transaction`], and in the handler of an [`idempotent`](crate::Route::idempotent) route, it
+    /// reads in the transaction. A write is [`StorageError::Replica`]. Only the server of a real replica refuses one
+    /// that a query of [`pool`](Self::pool) makes.
+    ///
+    /// The replica is that of the `variables` of the configuration, a server of the same kind as its `database_url`. A
+    /// `PgBouncer` in front of it needs `ignore_startup_parameters = options`: `PostgreSQL` learns there that the
+    /// connection only reads.
+    #[must_use]
+    pub fn replica(&self) -> Self {
+        Self { is_replica: true, ..self.clone() }
     }
 
     /// The connections to the database, for a query that a [`Table`] cannot write.
@@ -147,8 +185,8 @@ impl Storage {
     /// of the pool would not be part of it. So it is in the handler of an [`idempotent`](crate::Route::idempotent)
     /// route.
     pub fn pool(&self) -> Result<&Pool, StorageError> {
-        match &self.0 {
-            Source::Database(database) if Current::of(database).is_none() => Ok(database.pool()),
+        match &self.source {
+            Source::Database(database) if Current::of(database).is_none() => Ok(self.reached(database).pool()),
             _ => Err(StorageError::InTransaction),
         }
     }
@@ -161,9 +199,12 @@ impl Storage {
     ///
     /// # Errors
     ///
-    /// When the database does not answer, or [`StorageError::InTransaction`] in the tables of a [`Transaction`].
+    /// When the database does not answer, [`StorageError::InTransaction`] in the tables of a [`Transaction`], or
+    /// [`StorageError::Replica`] in those of a [`replica`](Self::replica).
     pub async fn begin(&self) -> Result<Transaction, StorageError> {
-        match &self.0 {
+        self.to_write()?;
+
+        match &self.source {
             Source::Database(database) => match Current::of(database) {
                 Some(current) => Transaction::join(current),
                 None => Transaction::begin(database).await,
@@ -172,17 +213,26 @@ impl Storage {
         }
     }
 
+    /// Refuses the writes to a replica.
+    const fn to_write(&self) -> Result<&Self, StorageError> {
+        if self.is_replica { Err(StorageError::Replica) } else { Ok(self) }
+    }
+
     fn link(&self) -> Link {
-        match &self.0 {
-            Source::Database(database) => {
-                Current::of(database).map_or_else(|| Link::to(database.pool()), |current| current.place.into())
-            }
+        match &self.source {
+            Source::Database(database) => Current::of(database)
+                .map_or_else(|| Link::to(self.reached(database).pool()), |current| current.place.into()),
             Source::Transaction(place) => place.clone().into(),
         }
     }
 
+    /// The database that a query out of a transaction reaches: this one, or its replica.
+    fn reached<'own>(&'own self, main: &'own Lazy) -> &'own Lazy {
+        self.replica.as_deref().filter(|_| self.is_replica).unwrap_or(main)
+    }
+
     const fn within(place: Place) -> Self {
-        Self(Source::Transaction(place))
+        Self { source: Source::Transaction(place), replica: None, is_replica: false }
     }
 }
 

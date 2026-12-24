@@ -112,7 +112,7 @@ pub fn api(config: Config) -> App {
 | OpenAPI | The 3.1 document of your routes, written from the types of their handlers: `GET /openapi.json` in debug |
 | MCP | `.mcp()` after a route: an AI agent calls it on `POST /mcp`, with the same rules as HTTP. Feature `mcp` |
 | Retries | `.idempotent()` runs a `POST` or a `PATCH` once per `Idempotency-Key`: a client that lost the answer sends the request again and gets it. `cargo orbel make migration idempotency` writes its table. Experimental |
-| Tables | `Table<T>` keeps a model in SQLite to start, in PostgreSQL or MySQL with `DATABASE_URL` and the feature of its name, with the same code: `find`, `create`, `change`, `delete`, and `select()` with filters, a sort and pages |
+| Tables | `Table<T>` keeps a model in SQLite to start, in PostgreSQL or MySQL with `DATABASE_URL` and the feature of its name, with the same code: `find`, `create`, `change`, `delete`, and `select()` with filters, a sort and pages; reads in a replica for a project that sets `DATABASE_READ_URL` |
 | Business rules | `StoreError` refuses without a status: refused is a `409`, not found a `404`, a taken value a `422` with its field. `Table::change` applies the rule to the row it holds, so of two requests at once, the second gets what the first stored, and keeps the error of a domain of your own: `Changed::Refused(OrderError::AlreadyPaid)` |
 | Transactions | `storage.begin()` gives a `Transaction`, whose tables change together: `commit` stores everything, an error or a drop nothing |
 | Documentation | In debug, `GET /docs` shows the routes and tries them, from `GET /openapi.json`. Feature `docs` |

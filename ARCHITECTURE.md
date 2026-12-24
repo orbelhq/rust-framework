@@ -106,7 +106,7 @@ An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the tabl
 | `openapi.rs` | `Operation`, which the `Describe` of each argument and answer fills in, and the document of the routes; `described.rs` reads the input of a route from it |
 | `mcp.rs` | `POST /mcp`: the versions of the protocol, the tools read from the OpenAPI document, the request of a call |
 | `database.rs`, `date_time.rs` | `DatabaseUrl`, and the `Pool` of sqlx of SQLite, PostgreSQL or MySQL with its migrations; `DateTime`, the same moment in the JSON and in each of them |
-| `storage.rs` | `Storage`, the tables of the database; `Table<T>`, `Model`, `Selection` and `Transaction`. `records.rs` and `sql.rs` run the statements that sea-query writes in `statements.rs`; `Engine` is what differs between the databases; `error.rs` tells their refusals apart; `connection.rs` shares the connection of a transaction. `Check` is what a row held passes before it changes; `Seeder` and `Fake` fill the tables for `db seed` |
+| `storage.rs` | `Storage`, the tables of the database, and `replica()`, the same ones read on the `DATABASE_READ_URL`; `Table<T>`, `Model`, `Selection` and `Transaction`. `records.rs` and `sql.rs` run the statements that sea-query writes in `statements.rs`; `Engine` is what differs between the databases; `error.rs` tells their refusals apart; `connection.rs` shares the connection of a transaction. `Check` is what a row held passes before it changes; `Seeder` and `Fake` fill the tables for `db seed` |
 | `file.rs` | The files that the cache and the uploads write, each replaced whole |
 | `upload.rs` | `Upload` and `Image`, the files of a form; `Uploads`, the folder that keeps them |
 | `cache.rs` | `Cache`: one file for each key, written apart then renamed |

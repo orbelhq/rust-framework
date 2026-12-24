@@ -33,6 +33,9 @@ const LONGEST: Duration = Duration::from_secs(30);
 const UNLIMITED: &str = "SET statement_timeout = 0";
 #[cfg(feature = "postgres")]
 const IMPATIENT: &str = "SET lock_timeout = '5s'";
+/// What makes `PostgreSQL` refuse the writes of a connection to a replica.
+#[cfg(feature = "postgres")]
+const READ_ONLY: (&str, &str) = ("default_transaction_read_only", "on");
 /// No limit of the time either for `MySQL`, whose comment `MariaDB` skips, and for `MariaDB`, whose comment `MySQL`
 /// skips.
 #[cfg(feature = "mysql")]
@@ -43,7 +46,9 @@ const MIGRATING: &str = "SET /*!50708 SESSION max_execution_time = 0, */ /*M! SE
 /// `?options=-c statement_timeout=5000`, wins.
 #[cfg(feature = "postgres")]
 pub(super) fn postgres(options: PgConnectOptions, limits: Limits) -> PgPool {
-    returning(limits).connect_lazy_with(limited(options, limits.statement))
+    let options = limited(options, limits.statement);
+
+    returning(limits).connect_lazy_with(if limits.is_read_only { options.options([READ_ONLY]) } else { options })
 }
 
 /// The options with the limit. Without one, they stay as they are: `PgBouncer` refuses even empty parameters.
@@ -58,27 +63,38 @@ fn limited(options: PgConnectOptions, limit: Duration) -> PgConnectOptions {
     options.options([("statement_timeout", limit.as_millis())])
 }
 
-/// A pool whose server stops a `SELECT` that runs for too long, any statement in `MariaDB`, and any wait for a row that
-/// another transaction holds.
+/// A pool whose connections start with the settings of the limits.
 #[cfg(feature = "mysql")]
 pub(super) fn mysql(options: MySqlConnectOptions, limits: Limits) -> MySqlPool {
-    let seconds = limits.statement.as_secs();
+    let settings = settings(limits);
 
-    if seconds == 0 {
+    if settings.is_empty() {
         return returning(limits).connect_lazy_with(options);
     }
 
-    let limit = format!(
-        "SET /*!50708 SESSION max_execution_time = {seconds}000, */ /*M! SESSION max_statement_time = {seconds}, */ \
-         SESSION innodb_lock_wait_timeout = {seconds}"
-    );
-    let limited = returning(limits).after_connect(move |connection: &mut MySqlConnection, _| {
-        let limit = AssertSqlSafe(limit.clone());
+    let ready = returning(limits).after_connect(move |connection: &mut MySqlConnection, _| {
+        let settings = AssertSqlSafe(settings.clone());
 
-        Box::pin(async move { connection.execute(raw_sql(limit)).await.map(drop) })
+        Box::pin(async move { connection.execute(raw_sql(settings)).await.map(drop) })
     });
 
-    limited.connect_lazy_with(options)
+    ready.connect_lazy_with(options)
+}
+
+/// What makes the server refuse the writes to a replica, and stop a `SELECT` that runs for too long, any statement in
+/// `MariaDB`, and any wait for a row that another transaction holds.
+#[cfg(feature = "mysql")]
+fn settings(limits: Limits) -> String {
+    let seconds = limits.statement.as_secs();
+    let access = limits.is_read_only.then(|| String::from("SET SESSION TRANSACTION READ ONLY"));
+    let limit = (seconds > 0).then(|| {
+        format!(
+            "SET /*!50708 SESSION max_execution_time = {seconds}000, */ \
+             /*M! SESSION max_statement_time = {seconds}, */ SESSION innodb_lock_wait_timeout = {seconds}"
+        )
+    });
+
+    access.into_iter().chain(limit).collect::<Vec<_>>().join("; ")
 }
 
 /// The options of a pool that waits for the end of a statement only as [`Abandoned`] says.

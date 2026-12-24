@@ -13,6 +13,9 @@ pub(crate) struct Limits {
     /// How long a statement may run in a server, zero without a limit.
     #[cfg(any(feature = "postgres", feature = "mysql"))]
     pub(crate) statement: Duration,
+    /// Whether the server refuses to change anything, for a replica.
+    #[cfg(any(feature = "postgres", feature = "mysql"))]
+    pub(crate) is_read_only: bool,
 }
 
 impl Limits {
@@ -21,7 +24,18 @@ impl Limits {
         most: 1,
         #[cfg(any(feature = "postgres", feature = "mysql"))]
         statement: Duration::ZERO,
+        #[cfg(any(feature = "postgres", feature = "mysql"))]
+        is_read_only: false,
     };
+
+    /// The same, for the connections to a replica.
+    pub(crate) const fn read_only(self) -> Self {
+        let limits = self;
+        #[cfg(any(feature = "postgres", feature = "mysql"))]
+        let limits = Self { is_read_only: true, ..limits };
+
+        limits
+    }
 }
 
 impl From<&Config> for Limits {
@@ -30,6 +44,8 @@ impl From<&Config> for Limits {
             most: config.database_max_connections.get(),
             #[cfg(any(feature = "postgres", feature = "mysql"))]
             statement: config.variables.database_timeout().unwrap_or(DATABASE_TIMEOUT),
+            #[cfg(any(feature = "postgres", feature = "mysql"))]
+            is_read_only: false,
         }
     }
 }
