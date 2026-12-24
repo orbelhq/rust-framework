@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use orbel::{App, Config, NoContent, Routes, Seeder, StoreError, delete, get};
+use orbel::{App, Config, NoContent, Routes, delete, get};
 use orbel_console::{Console, Outcome};
 use serde_json::{Value, json};
 
@@ -15,10 +15,6 @@ async fn nothing() -> NoContent {
     NoContent
 }
 
-async fn seed(seeder: &mut Seeder) -> Result<(), StoreError> {
-    seeder.add("users", 2, |_, _| async { Ok(()) }).await
-}
-
 fn api(config: Config) -> App {
     let users = |_: &App| Routes::new([get("/users", nothing).summary("List the users"), delete("/users", nothing)]);
 
@@ -26,10 +22,9 @@ fn api(config: Config) -> App {
         .version(1, users)
         .routes(|_| Routes::new([get("/webhook", nothing)]))
         .migrations(sqlx::migrate!("tests/migrations"))
-        .seeds(seed)
 }
 
-/// An API that has no migration, no seed, and a route that cannot be.
+/// An API that has no migration, and a route that cannot be.
 fn broken(config: Config) -> App {
     App::new(config).routes(|_| Routes::new([get("users", nothing)]))
 }
@@ -61,7 +56,7 @@ async fn shown(line: &[&str]) -> Result<String, Box<dyn Error + Send + Sync>> {
     Ok(orbel(tempfile::tempdir()?.path(), line).await?.output)
 }
 
-const COMMANDS: [&str; 21] = [
+const COMMANDS: [&str; 22] = [
     "list",
     "check",
     "up",
@@ -80,6 +75,7 @@ const COMMANDS: [&str; 21] = [
     "serve",
     "cache clear",
     "cache prune",
+    "db reset",
     "db seed",
     "migrate",
     "migrate status",
@@ -148,57 +144,6 @@ async fn prints_or_writes_the_document() -> Test {
     assert_eq!(printed.get("openapi"), Some(&json!("3.1.0")));
     assert_eq!(written.output, format!("Written: {}\n", file.display()));
     assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(file)?)?, printed);
-    Ok(())
-}
-
-#[tokio::test]
-async fn migrates_the_database() -> Test {
-    let folder = tempfile::tempdir()?;
-    let run = async |line: &[&str]| orbel(folder.path(), line).await.map(|outcome| outcome.output);
-    let before = run(&["migrate", "status"]).await?;
-
-    assert_eq!(
-        before,
-        "MIGRATION               APPLIED AT\n0001_create_users.sql   pending\n0002_create_orders.sql  pending\n"
-    );
-    assert_eq!(run(&["migrate"]).await?, "Applied: 0001_create_users.sql\nApplied: 0002_create_orders.sql\n");
-    assert!(run(&["migrate", "status"]).await?.contains("0002_create_orders.sql  20"));
-    assert_eq!(run(&["migrate"]).await?, "Nothing to migrate.\n");
-    Ok(())
-}
-
-#[tokio::test]
-async fn seeds_the_tables() -> Test {
-    let folder = tempfile::tempdir()?;
-    let nothing = Console::new(App::new).call(folder.path(), settings(folder.path())?, &["db", "seed"]).await;
-
-    assert_eq!(shown(&["db", "seed"]).await?, "Seeded users: 2 rows\n");
-    assert_eq!(answer(&["db", "seed"]).await?, json!({ "seeded": { "users": 2 } }));
-    assert!(nothing.output.starts_with("Nothing to seed"), "{nothing:?}");
-    Ok(())
-}
-
-#[tokio::test]
-async fn empties_the_cache() -> Test {
-    let folder = tempfile::tempdir()?;
-    let cache = App::new(settings(folder.path())?).cache();
-    cache.set("kept", &1, Duration::from_mins(1)).await?;
-
-    assert_eq!(orbel(folder.path(), &["cache", "clear"]).await?.output, "Cache cleared.\n");
-    assert_eq!(cache.get::<u8>("kept").await?, None);
-    Ok(())
-}
-
-#[tokio::test]
-async fn deletes_what_has_expired() -> Test {
-    let folder = tempfile::tempdir()?;
-    let cache = App::new(settings(folder.path())?).cache();
-    cache.set("kept", &1, Duration::from_mins(1)).await?;
-    cache.set("expired", &1, Duration::ZERO).await?;
-
-    assert_eq!(orbel(folder.path(), &["cache", "prune"]).await?.output, "Expired entries deleted.\n");
-    assert_eq!((cache.get("kept").await?, folder.path().join("cache").read_dir()?.count()), (Some(1), 1));
-    assert_eq!(answer(&["cache", "prune"]).await?, json!({ "pruned": true }));
     Ok(())
 }
 

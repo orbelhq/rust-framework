@@ -1,3 +1,4 @@
+mod erase;
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 mod server;
 #[cfg(feature = "sqlite")]
@@ -15,6 +16,10 @@ use sqlx::{AssertSqlSafe, Connection, Executor, FromRow, IntoArguments, query_as
 use crate::date_time::DateTime;
 use crate::problem::Problem;
 use crate::storage::{StorageError, on_engine};
+#[cfg(feature = "mysql")]
+pub(crate) use erase::new_database;
+#[cfg(feature = "postgres")]
+pub(crate) use erase::new_schema;
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 use server::{beside, lazy, ping};
 #[cfg(feature = "sqlite")]

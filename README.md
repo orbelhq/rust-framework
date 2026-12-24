@@ -92,11 +92,11 @@ someone changed the resource in between, so that no client overwrites a change i
 
 ```rust
 pub fn api(config: Config) -> App {
-    app(config).version(1, users::routes).seeds(seeds::users)
+    app(config).version(1, users::routes)
 }
 ```
 
-`app`, in `src/bootstrap/app.rs`, holds what every version shares, such as the `Throttle` and the migrations.
+`app`, in `src/bootstrap/app.rs`, holds what every version shares, such as the `Throttle`, the migrations and the seeds.
 
 `api(config).run()` serves it, and `Console::new(api).run()` is the `orbel` command of the project.
 
@@ -120,7 +120,7 @@ pub fn api(config: Config) -> App {
 | Versions | `.deprecate(1, "2026-12-20", Some("2027-07-01"))` announces the end of one: headers `Deprecation` and `Sunset` |
 | Cache | JSON values in `storage/cache`, shared by every process of the API: `get`, `set`, `remember` |
 | Sessions | `Sessions` starts, rotates and ends them, one or all those of an account, stored as hashes; `.require_session()` after a route, whose handler takes `Session<T>`; a cookie with a CSRF token for browsers (`SESSION_COOKIE=true`); several servers share them with `App::session_store`: `DatabaseSessions` in SQLite, PostgreSQL or MySQL, or any store of [tower-sessions](https://docs.rs/tower-sessions), such as Redis |
-| Database | Migrations in SQL files, embedded in the binary and applied by `orbel migrate`, one run at a time; your own queries with sqlx; seeds with plausible values |
+| Database | Migrations in SQL files, embedded in the binary and applied by `orbel migrate`, one run at a time; your own queries with sqlx; seeds with plausible values; `orbel db reset` to start again while you develop |
 | Log | `tracing::info!(id, "user created")` in your code: every line of a request carries its id, method and path; an error of 500 or more is logged with its causes, each request at `ACCESS_LOG_LEVEL`, `debug` by default |
 | Server | HTTP/1.1 on Tokio and Hyper, timeouts that `.env` can change (`READ_HEADER_TIMEOUT`, `READ_TIMEOUT`, `WRITE_TIMEOUT`, `SHUTDOWN_TIMEOUT`, in seconds), a graceful stop on `SIGTERM`, `GET /health`, and `GET /ready`, which answers `503` while the database, or what `App::checks` asks, does not, or while the table of the idempotent routes is missing |
 | Commands | The crate `orbel-console` gives a project its `orbel` command: `serve`, `check`, `up`, `down`, `logs`, `about`, `routes`, `openapi`, `migrate`, `migrate status`, `db seed`, `cache clear`, `cache prune`, `make migration`, `make resource`, `make api`, `version new`, `version deprecate`, `ai install` and `mcp`, each with `--json` |

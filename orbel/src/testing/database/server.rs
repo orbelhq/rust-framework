@@ -1,12 +1,17 @@
 use sqlx::{AssertSqlSafe, Connection, Database, Encode, Executor, FromRow, IntoArguments, Type, query_as, raw_sql};
 
+#[cfg(feature = "mysql")]
+use crate::database::new_database;
+#[cfg(feature = "postgres")]
+use crate::database::new_schema;
+
 /// How a server gives its database to one client at a time.
 pub(super) struct Server {
     /// How long a client waits for the one before it, in this process or in another one.
     wait: &'static str,
     /// Takes the lock of the database of this name, and asks for what holds its tables: in `MySQL`, itself.
     hold: &'static str,
-    /// Erases that place, in one script that the server ends even when the tests are stopped in the middle.
+    /// The script that erases that place.
     renew: fn(place: &str) -> String,
 }
 
@@ -14,7 +19,7 @@ pub(super) struct Server {
 pub(super) const POSTGRES: Server = Server {
     wait: "SET lock_timeout = '60s'",
     hold: "SELECT current_schema()::text, pg_advisory_lock(hashtext($1)) IS NOT NULL",
-    renew: |place| format!(r#"DROP SCHEMA "{place}" CASCADE; CREATE SCHEMA "{place}""#),
+    renew: new_schema,
 };
 
 #[cfg(feature = "mysql")]
@@ -22,7 +27,7 @@ pub(super) const MYSQL: Server = Server {
     wait: "SET lock_wait_timeout = 60",
     hold: "SELECT name, GET_LOCK(CONCAT('orbel.tests.', LEFT(SHA2(name, 256), 40)), 60)
         FROM (SELECT ? AS name) AS tests",
-    renew: |place| format!("DROP DATABASE `{place}`; CREATE DATABASE `{place}`"),
+    renew: new_database,
 };
 
 /// The connection, which holds the lock of its database, emptied.

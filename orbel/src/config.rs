@@ -17,8 +17,8 @@ use crate::middleware::Host;
 
 pub use variables::Variables;
 
-/// The environments where `APP_DEBUG` counts.
-const DEBUG_ENVIRONMENTS: [&str; 3] = ["local", "development", "testing"];
+/// The environments of a developer: any other one, even misspelled, is a server.
+const DEVELOPMENTS: [&str; 3] = ["local", "development", "testing"];
 
 /// The variable of the most connections.
 const MOST: &str = "DATABASE_MAX_CONNECTIONS";
@@ -234,6 +234,16 @@ impl Config {
             ..defaults
         })
     }
+
+    /// Tells whether `APP_ENV` is `local`, `development` or `testing`: there alone `APP_DEBUG` counts, and
+    /// `orbel db reset` may erase the database.
+    ///
+    /// # Errors
+    ///
+    /// When `APP_ENV` cannot be read.
+    pub fn is_development(&self) -> Result<bool, ConfigError> {
+        is_development(&self.variables)
+    }
 }
 
 /// The address of the database, whose refusal says when a feature is missing.
@@ -245,10 +255,15 @@ pub(crate) fn database_url(variables: &Variables) -> Result<Option<DatabaseUrl>,
 
 /// Tells whether `APP_DEBUG` asks for debug, in an environment where it counts.
 fn debug(variables: &Variables) -> Result<bool, ConfigError> {
-    let environment = variables.get::<String>("APP_ENV")?.unwrap_or_default();
     let is_asked = variables.get("APP_DEBUG")?.unwrap_or(false);
 
-    Ok(is_asked && DEBUG_ENVIRONMENTS.contains(&environment.as_str()))
+    Ok(is_asked && is_development(variables)?)
+}
+
+fn is_development(variables: &Variables) -> Result<bool, ConfigError> {
+    let environment = variables.get::<String>("APP_ENV")?.unwrap_or_default();
+
+    Ok(DEVELOPMENTS.contains(&environment.as_str()))
 }
 
 /// Where the API listens, by `HOST`, an address or a name such as `localhost`, and `PORT`.

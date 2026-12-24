@@ -117,6 +117,7 @@ async fn store(app: App, change: Stored) -> Result<Output, Failure> {
     match change {
         Stored::Cache(CacheChange::Clear) => clear(&app).await,
         Stored::Cache(CacheChange::Prune) => prune(&app.build()?).await,
+        Stored::Db(Db::Reset) => migration::reset(&app).await,
         Stored::Db(Db::Seed) => seed(&app.build()?).await,
         Stored::Migrate { instead } => migration::run(&app, instead).await,
     }
@@ -144,7 +145,7 @@ async fn seed(api: &Api) -> Result<Output, Failure> {
     let counts: Vec<String> = seeded.iter().map(|(name, count)| format!("{name}: {count} rows")).collect();
     let text = format!("Seeded {}", counts.join(", "));
     let counted: Map<_, _> = seeded.into_iter().map(|(name, count)| (name, count.into())).collect();
-    let nothing = "Nothing to seed: add a seed with `.seeds(...)` in src/bootstrap/routes.rs.";
+    let nothing = "Nothing to seed: add a seed with `.seeds(...)` in src/bootstrap/app.rs.";
 
     Ok(Output::new(json!({ "seeded": counted }), if counts.is_empty() { nothing } else { &text }))
 }

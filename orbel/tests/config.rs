@@ -128,6 +128,8 @@ fn debugs_only_while_developing() -> Test {
 
     assert_eq!(environments.into_iter().filter(debugs_in).collect::<Vec<_>>(), ["local", "development", "testing"]);
     assert!(!config(&[("APP_DEBUG", "true")])?.debug);
+    assert!(config(&[("APP_ENV", "local")])?.is_development()?);
+    assert!(!config(&[])?.is_development()?);
     Ok(())
 }
 

@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `orbel db reset` erases the whole database, on SQLite, PostgreSQL and MySQL, then applies the migrations again:
+  `orbel db seed` fills it afresh. It runs with `APP_ENV=local`, `development` or `testing` only, and `production` is the
+  default. `Pool::erase` does it in code, and `Config::is_development` tells whether `APP_ENV` is one of the three.
+
+### Changed
+
+- The seeds are declared in `src/bootstrap/app.rs`, with the migrations, rather than among the routes. A project that
+  calls `.seeds(...)` in `src/bootstrap/routes.rs` still works.
+
 ## [1.0.0] - 2026-12-23
 
 The first stable version: no version 1.x breaks its public API. [RELEASES.md](RELEASES.md) says what the API holds and how

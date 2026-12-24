@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::{fs, iter};
 
-use orbel::{Api, App, Endpoint, Pool};
+use orbel::{Api, App, Config, ConfigError, Endpoint, Pool};
 use serde_json::{Value, json};
 
 use crate::command::Inspect;
@@ -23,7 +23,7 @@ fn about(api: &Api) -> Result<Output, Failure> {
     let known = json!({
         "orbel": env!("CARGO_PKG_VERSION"),
         "rust": env!("CARGO_PKG_RUST_VERSION"),
-        "environment": config.variables.get::<String>("APP_ENV")?.unwrap_or_else(|| String::from("production")),
+        "environment": environment(config)?,
         "debug": config.debug,
         "database": driver(api.storage().pool()?),
         "routes": api.endpoints().len(),
@@ -33,6 +33,11 @@ fn about(api: &Api) -> Result<Output, Failure> {
     let text = aligned(&rows);
 
     Ok(Output::new(known, text))
+}
+
+/// Where the API runs, by `APP_ENV`.
+pub(crate) fn environment(config: &Config) -> Result<String, ConfigError> {
+    Ok(config.variables.get("APP_ENV")?.unwrap_or_else(|| String::from("production")))
 }
 
 const fn driver(pool: &Pool) -> &'static str {
