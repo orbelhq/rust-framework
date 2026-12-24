@@ -6,13 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-24
+
 ### Added
 
 - `orbel db reset` erases the whole database, on SQLite, PostgreSQL and MySQL, then applies the migrations again:
   `orbel db seed` fills it afresh. It runs with `APP_ENV=local`, `development` or `testing` only, and `production` is the
   default. `Pool::erase` does it in code, and `Config::is_development` tells whether `APP_ENV` is one of the three.
-- `orbel make seed orders` writes `src/database/seeds/orders.rs`, declares its module in `src/lib.rs` and adds `.seeds(seeds::orders)` in
-  `src/bootstrap/app.rs`.
+- `orbel make seed orders` writes `src/database/seeds/orders.rs`, declares its module in `src/lib.rs` and adds
+  `.seeds(seeds::orders)` in `src/bootstrap/app.rs`.
 
 ### Changed
 
