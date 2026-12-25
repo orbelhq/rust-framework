@@ -1,5 +1,9 @@
+#[cfg(feature = "postgres")]
+mod concurrent;
 mod erase;
 mod limits;
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+mod migrations;
 mod patience;
 mod replica;
 #[cfg(any(feature = "postgres", feature = "mysql"))]
@@ -209,8 +213,8 @@ impl Pool {
     /// Applies the migrations that are not applied yet, such as those of `sqlx::migrate!("src/database/migrations")`.
     /// `DATABASE_TIMEOUT` does not limit them, but the queries of a table wait behind the migration that waits for it.
     /// In `PostgreSQL`, one that waits for 5 seconds for a table that a transaction holds fails: run it again later, or
-    /// start it with `SET LOCAL lock_timeout = 0`. It waits in `MySQL`, and when one of the migrations is
-    /// `-- no-transaction`, such as `CREATE INDEX CONCURRENTLY`: migrate while no long transaction runs.
+    /// start it with `SET LOCAL lock_timeout = 0`. Only `CREATE INDEX CONCURRENTLY`, `DROP` and `REINDEX` alike,
+    /// waits for as long as it takes, beside the queries. In `MySQL`, every one waits: let no long transaction run.
     ///
     /// `MySQL` keeps what a failed migration already changed, and refuses the next ones as partially applied: undo it,
     /// then `DELETE FROM _sqlx_migrations WHERE success = 0`. Write one statement for each file to undo nothing.
@@ -223,9 +227,9 @@ impl Pool {
             #[cfg(feature = "sqlite")]
             Self::Sqlite(pool) => migrations.run(pool).await,
             #[cfg(feature = "postgres")]
-            Self::Postgres(pool) => server::migrate_postgres(pool, migrations).await,
+            Self::Postgres(pool) => migrations::migrate_postgres(pool, migrations).await,
             #[cfg(feature = "mysql")]
-            Self::MySql(pool) => server::migrate_mysql(pool, migrations).await,
+            Self::MySql(pool) => migrations::migrate_mysql(pool, migrations).await,
         };
 
         Ok(migrated.map_err(sqlx::Error::from)?)

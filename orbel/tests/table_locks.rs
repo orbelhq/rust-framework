@@ -93,6 +93,33 @@ async fn migrates_again(storage: &Storage) -> Outcome<()> {
     Ok(())
 }
 
+/// The index, then a change of the table that has no transaction either.
+fn index_then_alteration() -> Migrator {
+    let sql = AssertSqlSafe("-- after CONCURRENTLY\nALTER TABLE busy ADD COLUMN name INT").into_sql_str();
+    let mut migrations = index("busy");
+    migrations.migrations.to_mut().push(Migration::new(2, "two".into(), MigrationType::Simple, sql, true));
+
+    migrations
+}
+
+#[tokio::test]
+async fn gives_up_without_a_transaction_too() -> Outcome<()> {
+    for url in servers().into_iter().filter(|url| url.starts_with("postgres")) {
+        let storage = storage(&url)?;
+        run(&storage, "DROP TABLE IF EXISTS busy, busy_migrations; CREATE TABLE busy (id INT)").await?;
+        storage.pool()?.migrate(&index("busy")).await?;
+        let holding = hold(&storage, "busy", &sleep_of(&url, 9));
+        sleep(Duration::from_millis(500)).await;
+
+        assert!(storage.pool()?.migrate(&index_then_alteration()).await.is_err());
+        assert!(!holding.is_finished());
+        holding.await??;
+        storage.pool()?.migrate(&index_then_alteration()).await?;
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn gives_up_on_a_table_that_a_transaction_holds() -> Outcome<()> {
     // MySQL would refuse the next migrations: there, it waits.
