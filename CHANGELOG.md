@@ -8,6 +8,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- `Model::COLUMNS` names the columns that a model reads, and `orbel make resource` writes it. A migration can then add a
+  column, or remove one that the model does not name, while the API runs. Without it, a model reads every column as
+  before, and such a migration makes the queries already prepared fail once for each open connection: a `500` on a change
+  in PostgreSQL, a `404` for a row that exists in SQLite.
 - `GET /ready` adds `"database":"read_only"` to its answer while the database refuses the writes. The log has a line when
   that begins and ends.
 

@@ -19,6 +19,9 @@ impl Model for {{ names.model }} {
     type Id = i64;
 
     const TABLE: &'static str = "{{ names.module }}";
+    const COLUMNS: &'static [&'static str] = &[
+{%- for field in fields %}{{ ", " if not loop.first }}"{{ field.name }}"{% endfor -%}
+    ];
 
     fn id(&self) -> &i64 {
         &self.id

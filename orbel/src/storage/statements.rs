@@ -15,7 +15,7 @@ pub(super) const ID: &str = "id";
 pub(super) fn select<T: Model>(query: &Query) -> SelectStatement {
     let mut statement = filtered::<T>(query);
     let order = if query.sort.descending { Order::Desc } else { Order::Asc };
-    statement.column(Asterisk).order_by((T::TABLE, query.sort.column.clone()), order);
+    read(&mut statement, T::COLUMNS).order_by((T::TABLE, query.sort.column.clone()), order);
 
     // The id orders equal models, so that no page repeats one or skips it.
     if query.sort.column != ID {
@@ -23,6 +23,15 @@ pub(super) fn select<T: Model>(query: &Query) -> SelectStatement {
     }
 
     statement
+}
+
+/// The statement, that reads the id and these columns, or every column when there is none.
+fn read<'a>(statement: &'a mut SelectStatement, columns: &[&'static str]) -> &'a mut SelectStatement {
+    if columns.is_empty() {
+        return statement.column(Asterisk);
+    }
+
+    statement.column(ID).columns(columns.iter().copied())
 }
 
 /// The number of models of the query.
@@ -54,7 +63,7 @@ pub(super) fn select_to_change<T: Model>(id: &T::Id) -> SelectStatement {
 
 pub(super) fn select_one<T: Model>(id: Expr) -> SelectStatement {
     let mut statement = Sql::select();
-    statement.column(Asterisk).from(T::TABLE).and_where(is(id));
+    read(&mut statement, T::COLUMNS).from(T::TABLE).and_where(is(id));
 
     statement
 }
@@ -62,7 +71,9 @@ pub(super) fn select_one<T: Model>(id: Expr) -> SelectStatement {
 /// The models of the ids that exist.
 pub(super) fn select_many<T: Model>(ids: Vec<T::Id>) -> SelectStatement {
     let mut statement = Sql::select();
-    statement.column(Asterisk).from(T::TABLE).and_where(Expr::col(ID).is_in(ids.into_iter().map(Into::<Value>::into)));
+    read(&mut statement, T::COLUMNS)
+        .from(T::TABLE)
+        .and_where(Expr::col(ID).is_in(ids.into_iter().map(Into::<Value>::into)));
 
     statement
 }

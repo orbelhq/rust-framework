@@ -7,6 +7,12 @@ The three crates move together: write the new version after the `=` of
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
+## From 1.4.0 to 1.5.0
+
+Name the columns of each model, but the id, under its `TABLE`, so that a migration can add one while the API runs:
+`const COLUMNS: &'static [&'static str] = &["email", "active"];`.
+Nothing else changes in the code.
+
 ## From 1.1.0 to 1.2.0
 
 A handler that reads a body of more than 128 KiB from the `Request` gives its size to its route, `.max_body(20 << 20)`:

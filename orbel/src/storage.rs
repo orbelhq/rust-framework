@@ -64,6 +64,7 @@ pub type Values = Vec<(&'static str, Value)>;
 ///     type Id = i64;
 ///
 ///     const TABLE: &'static str = "users";
+///     const COLUMNS: &'static [&'static str] = &["email", "active"];
 ///
 ///     fn id(&self) -> &i64 {
 ///         &self.id
@@ -83,6 +84,10 @@ pub trait Model: Clone + Send + Sync + FromAnyRow + 'static {
 
     /// The name of its table, such as `users`, that a migration creates with a key `id`.
     const TABLE: &'static str;
+
+    /// The columns that it reads, but the id. Name them: without them it reads every column, and a migration that adds
+    /// one while the API runs makes the queries that are ready in the open connections fail once each.
+    const COLUMNS: &'static [&'static str] = &[];
 
     /// Its id. The one that the database increments is only known once the row is stored: give 0 before.
     fn id(&self) -> &Self::Id;
