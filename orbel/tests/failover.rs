@@ -17,16 +17,32 @@ type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
 /// More than a connection stays with a server that only reads.
 const RENEWED: Duration = Duration::from_millis(1100);
 
-/// How a server stops writing, then writes again.
+/// How a server stops the writes of the account `failover`, then takes them again.
+/// An administrator says so: `read_only` never stops the one of `MySQL`.
 struct Switch {
+    account: &'static str,
     stop: &'static str,
-    /// What a new connection reaches, once the name of the database is that of another server.
-    start: Option<&'static str>,
+    /// What the connections that are already open need, for the server to stop them too.
+    follow: Option<&'static str>,
+    start: &'static str,
 }
 
-/// The connection alone stops: a new one writes.
-const POSTGRES: Switch = Switch { stop: "SET default_transaction_read_only = on", start: None };
-const MYSQL: Switch = Switch { stop: "SET GLOBAL read_only = ON", start: Some("SET GLOBAL read_only = OFF") };
+const POSTGRES: Switch = Switch {
+    account: "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'failover') THEN
+                  CREATE ROLE failover LOGIN PASSWORD 'failover';
+              END IF; END $$;
+              DROP TABLE IF EXISTS failovers; CREATE TABLE failovers (id INT); GRANT ALL ON failovers TO failover",
+    stop: "ALTER ROLE failover SET default_transaction_read_only = on",
+    follow: Some("SET default_transaction_read_only = on"),
+    start: "ALTER ROLE failover RESET default_transaction_read_only",
+};
+const MYSQL: Switch = Switch {
+    account: "CREATE USER IF NOT EXISTS failover@'%' IDENTIFIED BY 'failover'; GRANT ALL ON orbel.* TO failover@'%';
+              DROP TABLE IF EXISTS failovers; CREATE TABLE failovers (id INT)",
+    stop: "SET GLOBAL read_only = ON",
+    follow: None,
+    start: "SET GLOBAL read_only = OFF",
+};
 
 /// The servers that `TEST_DATABASES` names, as in `databases.rs`. Without it, a test checks nothing.
 fn servers() -> Vec<String> {
@@ -61,17 +77,12 @@ async fn connection(storage: &Storage) -> Outcome<i64> {
     })
 }
 
-/// The API of an account that `read_only` stops in `MySQL`, which it never does for an administrator.
-async fn of_a_project(url: &str, admin: &Storage) -> Outcome<App> {
-    if url.starts_with("postgres") {
-        return open(url);
-    }
-
-    run(admin, "CREATE USER IF NOT EXISTS failover@'%' IDENTIFIED BY 'failover'").await?;
-    run(admin, "GRANT ALL ON orbel.* TO failover@'%'").await?;
+/// The API of the account that the server stops.
+fn of_the_account(url: &str) -> Outcome<App> {
+    let (scheme, _) = url.split_once("://").ok_or("an address without a scheme")?;
     let (_, server) = url.split_once('@').ok_or("an address without a user")?;
 
-    open(&format!("mysql://failover:failover@{server}"))
+    open(&format!("{scheme}://failover:failover@{server}"))
 }
 
 /// A statement that another option than `read_only` refuses, with the same number in `MySQL`: only the code can end it.
@@ -109,47 +120,59 @@ struct Failover {
 
 impl Failover {
     async fn new(url: &str) -> Outcome<Self> {
-        let admin = open(url)?.storage().clone();
-        let app = of_a_project(url, &admin).await?;
-        let storage = app.storage().clone();
         let switch = if url.starts_with("postgres") { &POSTGRES } else { &MYSQL };
-        let failover = Self { client: Client::of(app.build()?), storage, admin, switch };
+        let admin = open(url)?.storage().clone();
+        run(&admin, switch.account).await?;
         // A test that failed may have left the server stopped.
-        failover.lets_write().await?;
-        run(&failover.storage, "CREATE TABLE IF NOT EXISTS failovers (id INT)").await?;
+        run(&admin, switch.start).await?;
+        let app = of_the_account(url)?;
+        let storage = app.storage().clone();
 
-        Ok(failover)
-    }
-
-    /// The name of the database is that of a server that writes.
-    async fn lets_write(&self) -> Result<(), StorageError> {
-        match self.switch.start {
-            Some(start) => run(&self.admin, start).await,
-            None => Ok(()),
-        }
+        Ok(Self { client: Client::of(app.build()?), storage, admin, switch })
     }
 
     /// The API stays ready for its reads, and refuses its writes for a moment.
     async fn stops(&self) -> Outcome<()> {
         is_ready_with(&self.client, &json!({ "status": "ok" })).await?;
-        run(if self.switch.start.is_some() { &self.admin } else { &self.storage }, self.switch.stop).await?;
-        let refused = run(&self.storage, "INSERT INTO failovers VALUES (1)").await.err().ok_or("it writes")?;
+        run(&self.admin, self.switch.stop).await?;
 
+        if let Some(follow) = self.switch.follow {
+            run(&self.storage, follow).await?;
+        }
+
+        let refused = run(&self.storage, "INSERT INTO failovers VALUES (1)").await.err().ok_or("it writes")?;
         assert_eq!(answer(refused), (StatusCode::SERVICE_UNAVAILABLE, true));
         is_ready_with(&self.client, &json!({ "status": "ok", "database": "read_only" })).await?;
         is_ready_with(&self.client, &json!({ "status": "ok", "database": "read_only" })).await
     }
 
-    /// The next use of the connection closes it, and the API writes through a new one.
-    async fn starts(&self) -> Outcome<()> {
+    /// The next use of the connection closes it, before the only place of the pool is free again.
+    async fn leaves(&self) -> Outcome<()> {
         sleep(RENEWED).await;
         let left = connection(&self.storage).await?;
-        self.lets_write().await?;
 
         assert_ne!(connection(&self.storage).await?, left);
+        Ok(())
+    }
+
+    /// The API writes again, once it has left the last connection that only reads.
+    async fn starts(&self) -> Outcome<()> {
+        run(&self.admin, self.switch.start).await?;
+        sleep(RENEWED).await;
+        connection(&self.storage).await?;
+
         run(&self.storage, "INSERT INTO failovers VALUES (2)").await?;
         is_ready_with(&self.client, &json!({ "status": "ok" })).await
     }
+}
+
+async fn fails_over(url: &str) -> Outcome<()> {
+    let failover = Failover::new(url).await?;
+    failover.stops().await?;
+    failover.leaves().await?;
+    failover.starts().await?;
+
+    refuses_for_another_reason(&failover.admin).await
 }
 
 #[tokio::test]
@@ -159,10 +182,7 @@ async fn leaves_a_server_that_stopped_writing() -> Outcome<()> {
     let _guard = tracing::subscriber::set_default(subscriber.finish());
 
     for url in servers() {
-        let failover = Failover::new(&url).await?;
-        failover.stops().await?;
-        failover.starts().await?;
-        refuses_for_another_reason(&failover.admin).await?;
+        fails_over(&url).await?;
     }
 
     // Four calls of `/ready` for each server, and a line for each of its two changes.
