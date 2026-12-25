@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-25
+
 ### Fixed
 
 - When PostgreSQL or MySQL froze, or when the network lost it, a request that had begun a statement waited for its answer

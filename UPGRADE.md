@@ -7,7 +7,7 @@ The three crates move together: write the new version after the `=` of
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
-## From 1.5.0 to the next version
+## From 1.5.0 to 1.5.1
 
 On MySQL, whose server limits a `SELECT` alone, a write of a table that runs for 5 seconds more than `DATABASE_TIMEOUT` now
 answers `503` too, in a request or out of one: raise `DATABASE_TIMEOUT` if one needs it. Nothing changes in the code.
