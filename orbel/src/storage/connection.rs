@@ -11,8 +11,8 @@ use sqlx::pool::PoolConnection;
 use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard, OwnedMutexGuard};
 
 use super::engine::{Engine, on_engine};
-use super::{StorageError, records};
-use crate::database::Pool;
+use super::{Lazy, StorageError, records};
+use crate::database::{Patience, Pool};
 
 /// The way from the tables to their database.
 pub(super) enum Link {
@@ -25,8 +25,8 @@ pub(super) enum Link {
 }
 
 impl Link {
-    pub(super) fn to(pool: &Pool) -> Self {
-        on_engine!(Pool => Self, pool, |pool| Source::Pool(pool.clone()))
+    pub(super) fn to(database: &Lazy) -> Self {
+        on_engine!(Pool => Self, database.pool(), |pool| Source::Pool(pool.clone(), database.patience()))
     }
 }
 
@@ -48,18 +48,28 @@ impl From<Place> for Link {
 }
 
 /// The place of a transaction that several tables share, empty once it has ended.
-pub(super) type Slot<E> = Mutex<Option<Transaction<'static, E>>>;
+pub(super) struct Slot<E: Engine> {
+    transaction: Arc<Mutex<Option<Transaction<'static, E>>>>,
+    patience: Patience,
+}
 
 /// Where a table finds its connection.
 pub(super) enum Source<E: Engine> {
     /// In the pool, for each call.
-    Pool(sqlx::Pool<E>),
+    Pool(sqlx::Pool<E>, Patience),
     /// In a transaction.
     Transaction(Weak<Slot<E>>),
 }
 
 /// The connection of one call.
-pub(super) enum Connected<E: Engine> {
+pub(super) struct Connected<E: Engine> {
+    taken: Taken<E>,
+    /// How long each of its statements waits for its answer.
+    pub(super) patience: Patience,
+}
+
+/// Where the connection of a call comes from.
+enum Taken<E: Engine> {
     /// Without a transaction, to read.
     Alone(PoolConnection<E>),
     /// With a transaction of its own.
@@ -72,14 +82,20 @@ pub(super) enum Connected<E: Engine> {
 impl<E: Engine> Source<E> {
     pub(super) async fn to_read(&self) -> Result<Connected<E>, StorageError> {
         match self {
-            Self::Pool(pool) => Ok(Connected::Alone(pool.acquire().await?)),
+            Self::Pool(pool, patience) => {
+                Ok(Connected { taken: Taken::Alone(pool.acquire().await?), patience: *patience })
+            }
             Self::Transaction(slot) => shared(slot).await,
         }
     }
 
     pub(super) async fn to_write(&self) -> Result<Connected<E>, StorageError> {
         match self {
-            Self::Pool(pool) => Ok(Connected::Begun(pool.begin_with(E::BEGIN).await?)),
+            Self::Pool(pool, patience) => {
+                let begun = patience.wait(pool.begin_with(E::BEGIN)).await?;
+
+                Ok(Connected { taken: Taken::Begun(begun), patience: *patience })
+            }
             Self::Transaction(slot) => shared(slot).await,
         }
     }
@@ -87,17 +103,18 @@ impl<E: Engine> Source<E> {
 
 /// Waits for the other calls to the tables of the transaction, then takes it out of its place.
 async fn shared<E: Engine>(slot: &Weak<Slot<E>>) -> Result<Connected<E>, StorageError> {
-    let mut place = slot.upgrade().ok_or(StorageError::Finished)?.lock_owned().await;
+    let slot = slot.upgrade().ok_or(StorageError::Finished)?;
+    let mut place = Arc::clone(&slot.transaction).lock_owned().await;
     let transaction = place.take().ok_or(StorageError::Finished)?;
 
-    Ok(Connected::Shared(place, transaction))
+    Ok(Connected { taken: Taken::Shared(place, transaction), patience: slot.patience })
 }
 
 impl<E: Engine> Connected<E> {
     pub(super) fn connection(&mut self) -> &mut E::Connection {
-        match self {
-            Self::Alone(connection) => connection,
-            Self::Begun(transaction) | Self::Shared(_, transaction) => transaction,
+        match &mut self.taken {
+            Taken::Alone(connection) => connection,
+            Taken::Begun(transaction) | Taken::Shared(_, transaction) => transaction,
         }
     }
 
@@ -109,10 +126,10 @@ impl<E: Engine> Connected<E> {
     }
 
     pub(super) async fn end(self) -> Result<(), StorageError> {
-        match self {
-            Self::Alone(_) => {}
-            Self::Begun(transaction) => transaction.commit().await?,
-            Self::Shared(mut place, transaction) => *place = Some(transaction),
+        match self.taken {
+            Taken::Alone(_) => {}
+            Taken::Begun(transaction) => self.patience.wait(transaction.commit()).await?,
+            Taken::Shared(mut place, transaction) => *place = Some(transaction),
         }
 
         Ok(())
@@ -123,7 +140,7 @@ impl<E: Engine> Connected<E> {
 pub(super) type Held<'transaction, E> = MappedMutexGuard<'transaction, Transaction<'static, E>>;
 
 pub(super) async fn held<E: Engine>(slot: &Slot<E>) -> Result<Held<'_, E>, StorageError> {
-    MutexGuard::try_map(slot.lock().await, Option::as_mut).map_err(|_empty| StorageError::Finished)
+    MutexGuard::try_map(slot.transaction.lock().await, Option::as_mut).map_err(|_empty| StorageError::Finished)
 }
 
 /// Refuses a transaction that has ended.
@@ -132,12 +149,14 @@ pub(super) async fn check<E: Engine>(slot: &Slot<E>) -> Result<(), StorageError>
 }
 
 /// Starts the transaction that several tables share.
-pub(super) async fn begin<E: Engine>(pool: &sqlx::Pool<E>) -> Result<Arc<Slot<E>>, StorageError> {
-    Ok(Arc::new(Mutex::new(Some(pool.begin_with(E::BEGIN).await?))))
+pub(super) async fn begin<E: Engine>(pool: &sqlx::Pool<E>, patience: Patience) -> Result<Arc<Slot<E>>, StorageError> {
+    let begun = patience.wait(pool.begin_with(E::BEGIN)).await?;
+
+    Ok(Arc::new(Slot { transaction: Arc::new(Mutex::new(Some(begun))), patience }))
 }
 
 pub(super) async fn commit<E: Engine>(slot: &Slot<E>) -> Result<(), StorageError> {
-    let transaction = slot.lock().await.take().ok_or(StorageError::Finished)?;
+    let transaction = slot.transaction.lock().await.take().ok_or(StorageError::Finished)?;
 
-    Ok(transaction.commit().await?)
+    Ok(slot.patience.wait(transaction.commit()).await?)
 }

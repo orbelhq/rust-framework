@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- When PostgreSQL or MySQL froze, or when the network lost it, a request that had begun a statement waited for its answer
+  until `WRITE_TIMEOUT`, 60 seconds, and held its connection. The API now gives up 5 seconds after `DATABASE_TIMEOUT`,
+  which only the server applied until now, and answers `503`. This covers the tables, the transactions, the sessions and
+  the idempotent routes, not a query of `Storage::pool` or `Transaction::connection`, nor a server whose address has a
+  `statement_timeout` of its own.
+
 ## [1.5.0] - 2026-12-25
 
 ### Added

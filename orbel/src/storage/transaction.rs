@@ -123,8 +123,8 @@ enum Parts {
 }
 
 impl Parts {
-    async fn begin(pool: &Pool) -> Result<Self, StorageError> {
-        Ok(on_engine!(Pool => Self, pool, |pool| begin(pool).await?))
+    async fn begin(database: &Lazy) -> Result<Self, StorageError> {
+        Ok(on_engine!(Pool => Self, database.pool(), |pool| begin(pool, database.patience()).await?))
     }
 
     /// The transaction in its place, unless it has ended.
@@ -148,7 +148,7 @@ impl Parts {
 
 impl Transaction {
     pub(super) async fn begin(database: &Arc<Lazy>) -> Result<Self, StorageError> {
-        let parts = Parts::begin(database.pool()).await?;
+        let parts = Parts::begin(database).await?;
         let storage = Storage::within(parts.place());
 
         Ok(Self { parts, storage, undone: Undone::default(), part: None, database: Arc::clone(database) })
@@ -177,7 +177,8 @@ impl Transaction {
     }
 
     /// The connection of the transaction, for a query that a [`Table`](crate::Table) cannot write. The tables wait
-    /// until it is dropped. It has a case for each database whose feature is enabled, here the three.
+    /// until it is dropped. It has a case for each database whose feature is enabled, here the three. As with
+    /// [`Storage::pool`], only the `WRITE_TIMEOUT` of the request ends a query that a frozen server never answers.
     ///
     /// ```
     /// use orbel::{Connection, StoreError, StorageError, Transaction};
