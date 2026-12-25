@@ -32,7 +32,7 @@ fn app() -> Outcome<App> {
 async fn is_ready_while_what_it_checks_answers() -> Outcome<()> {
     let ready = Client::of(app()?.build()?).get("/ready").await?;
 
-    assert_eq!((ready.status(), ready.at("/data/status")?), (StatusCode::OK, json!("ok")));
+    assert_eq!((ready.status(), ready.at("/data")?), (StatusCode::OK, json!({ "status": "ok" })));
     Ok(())
 }
 

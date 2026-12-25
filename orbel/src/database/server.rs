@@ -5,7 +5,7 @@ use std::time::Duration;
 use sqlx::migrate::{Migrate, MigrateError, Migrator};
 #[cfg(feature = "mysql")]
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlPool};
-use sqlx::pool::PoolOptions;
+use sqlx::pool::{PoolConnectionMetadata, PoolOptions};
 #[cfg(feature = "postgres")]
 use sqlx::postgres::{PgConnectOptions, PgPool};
 #[cfg(feature = "mysql")]
@@ -14,6 +14,7 @@ use sqlx::{Connection, Database, Pool, raw_sql};
 use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout};
 
+use super::replica::Server;
 use super::{Address, DatabaseUrl, Limits, pool};
 
 /// The options of the connections of a database.
@@ -26,6 +27,9 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const MARGIN: Duration = Duration::from_secs(5);
 /// The longest wait for a statement that has no limit.
 const LONGEST: Duration = Duration::from_secs(30);
+/// How long a connection stays with a server that only reads. A new one may reach the server that writes since a
+/// failover; while there is none, the pool renews its connections no more often than that.
+const RENEWAL: Duration = Duration::from_secs(1);
 
 /// What `PostgreSQL` runs a migration with: no limit of its time, but one of the wait for a table that a transaction
 /// holds, as every query of this table would wait behind the migration.
@@ -97,11 +101,20 @@ fn settings(limits: Limits) -> String {
     access.into_iter().chain(limit).collect::<Vec<_>>().join("; ")
 }
 
-/// The options of a pool that waits for the end of a statement only as [`Abandoned`] says.
-fn returning<D: Database>(limits: Limits) -> PoolOptions<D> {
+/// The options of a pool that waits for the end of a statement only as [`Abandoned`] says, and that leaves a server
+/// that stopped writing, but for a replica.
+fn returning<D: Database>(limits: Limits) -> PoolOptions<D>
+where
+    D::Connection: Server,
+{
     let abandoned = Abandoned::new(limits);
+    let stays = move |known: PoolConnectionMetadata| limits.is_read_only || known.age < RENEWAL;
 
-    pool(limits.most).after_release(move |connection, _| Box::pin(abandoned.clone().leave(connection)))
+    pool(limits.most).after_release(move |connection, known| {
+        let leaving = abandoned.clone().leave(connection);
+
+        Box::pin(async move { Ok(leaving.await? || stays(known)) })
+    })
 }
 
 /// The statements whose request left before their answer, which the server goes on with.
@@ -124,12 +137,12 @@ impl Abandoned {
         Self { places: Arc::new(Semaphore::new(limits.most as usize)), limit }
     }
 
-    /// Lets the connection back in the pool once it answers, or fails, which closes it.
-    async fn leave<C: Connection>(self, connection: &mut C) -> sqlx::Result<bool> {
-        let mut answer = pin!(connection.ping());
+    /// Tells whether the server of the connection writes, once it answers, or fails, which closes the connection.
+    async fn leave<C: Server>(self, connection: &mut C) -> sqlx::Result<bool> {
+        let mut answer = pin!(connection.writes());
 
         if let Ok(answered) = timeout(PATIENCE, &mut answer).await {
-            return answered.map(|()| true);
+            return answered;
         }
 
         if let Ok(place) = self.places.try_acquire_owned() {
@@ -141,7 +154,7 @@ impl Abandoned {
             return Err(sqlx::Error::PoolTimedOut);
         }
 
-        timeout(self.limit + MARGIN, answer).await.map_err(|_| sqlx::Error::PoolTimedOut)?.map(|()| true)
+        timeout(self.limit + MARGIN, answer).await.map_err(|_| sqlx::Error::PoolTimedOut)?
     }
 }
 

@@ -104,9 +104,9 @@ impl Engine for Postgres {
 
     const BEGIN: &'static str = "BEGIN";
 
-    /// It ended the transaction because of another one (`40001`, `40P01`) or of a lock (`55P03`), or the statement
-    /// ran for too long (`57014`).
-    const BUSY: &'static [&'static str] = &["40001", "40P01", "55P03", "57014"];
+    /// It ended the transaction because of another one (`40001`, `40P01`) or of a lock (`55P03`), the statement ran for
+    /// too long (`57014`), or the server only reads (`25006`), as one that a failover replaced.
+    const BUSY: &'static [&'static str] = &["40001", "40P01", "55P03", "57014", "25006"];
 
     fn last_id(table: &str) -> Expr {
         Expr::cust_with_values("(SELECT currval(pg_get_serial_sequence(quote_ident($1), 'id')))", [table])
@@ -122,12 +122,15 @@ impl Engine for MySql {
     /// It ended the transaction because of another one.
     const BUSY: &'static [&'static str] = &["40001"];
 
-    /// Only their number tells the other refusals: it has no connection left, waited too long for a lock, or the
-    /// statement ran for too long, in `MySQL` then in `MariaDB`.
+    /// Only their number tells the other refusals: it has no connection left, waited too long for a lock, the
+    /// statement ran for too long, in `MySQL` then in `MariaDB`, or the server only reads, as one that a failover
+    /// replaced. The number of this last one is that of any option: its message names it.
     fn is_busy(refusal: &dyn DatabaseError) -> bool {
         let number = refusal.try_downcast_ref::<MySqlDatabaseError>().map(MySqlDatabaseError::number);
 
-        has_code(refusal, Self::BUSY) || number.is_some_and(|number| [1040, 1205, 3024, 1969].contains(&number))
+        has_code(refusal, Self::BUSY)
+            || number.is_some_and(|number| [1040, 1205, 3024, 1969, 1836].contains(&number))
+            || (number == Some(1290) && refusal.message().contains("read-only"))
     }
 
     fn last_id(_table: &str) -> Expr {
