@@ -15,7 +15,7 @@ authors.workspace = true
 default = ["sqlite"]
 # The databases that `DATABASE_URL` may name: at least one.
 sqlite = ["sqlx/sqlite", "sea-query/backend-sqlite", "sea-query-sqlx/sqlx-sqlite"]
-postgres = ["sqlx/postgres", "sqlx/tls-rustls", "sea-query/backend-postgres", "sea-query-sqlx/sqlx-postgres"]
+postgres = ["dep:crc", "sqlx/postgres", "sqlx/tls-rustls", "sea-query/backend-postgres", "sea-query-sqlx/sqlx-postgres"]
 mysql = ["sqlx/mysql", "sqlx/tls-rustls", "sea-query/backend-mysql", "sea-query-sqlx/sqlx-mysql"]
 # The routes as tools of AI agents, at `POST /mcp`.
 mcp = []
@@ -27,6 +27,8 @@ async-trait.workspace = true
 axum.workspace = true
 axum-server.workspace = true
 base64.workspace = true
+# The lock of the migrations of PostgreSQL.
+crc = { workspace = true, optional = true }
 dotenvy.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
