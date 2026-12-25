@@ -14,7 +14,7 @@ use crate::field::Field;
 use crate::migration;
 use crate::names::Names;
 use crate::output::{Failure, Output};
-use crate::project::{Source, format, read, write};
+use crate::project::{self, Source, format, read, write};
 use crate::version::{API, last, served};
 
 /// The files of a domain and their templates: `*` stands for its module, `?` for its model.
@@ -74,11 +74,12 @@ fn present(resource: &Resource, folder: &Path) -> Option<String> {
 /// Nothing is written when a file of the domain exists, or when the project is not laid out as the skeleton is.
 pub(crate) fn create(resource: &Resource, (folder, config): Project<'_>) -> Result<Vec<Source>, Failure> {
     check(resource, folder)?;
-    let files = [domain(resource, folder)?, vec![table(resource, (folder, config))?], registered(resource, folder)?];
-    let files = files.concat();
-    files.iter().try_for_each(|file| write(folder, file))?;
+    let new = [domain(resource, folder)?, vec![table(resource, (folder, config))?]].concat();
+    let changed = registered(resource, folder)?;
+    new.iter().try_for_each(|file| project::create(folder, file))?;
+    changed.iter().try_for_each(|file| write(folder, file))?;
 
-    Ok(files)
+    Ok([new, changed].concat())
 }
 
 fn check(resource: &Resource, folder: &Path) -> Result<(), Failure> {

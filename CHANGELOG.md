@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- Two `cargo orbel make` commands at once, such as `make migration`, that choose the same new file no longer overwrite each
+  other: one writes it, and the other fails.
+
 ## [1.5.2] - 2026-12-25
 
 ### Fixed

@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::slice;
 
 use minijinja::value::Serde;
 use orbel::Api;
@@ -8,7 +9,7 @@ use syn::Ident;
 
 use crate::edit::{end_of, imported, inserted, seeded};
 use crate::output::{Failure, Output};
-use crate::project::{Source, format, read, write};
+use crate::project::{Source, create, format, read, write};
 use crate::resource::filled;
 
 /// The file of the project that sets what every domain shares, and the seeds.
@@ -31,22 +32,30 @@ pub(crate) async fn run(api: &Api) -> Result<Output, Failure> {
 /// Creates a seed, declares its module and adds it after the other seeds of the API.
 pub(crate) fn make(name: &str, folder: &Path) -> Result<Output, Failure> {
     let path = format!("src/database/seeds/{name}.rs");
+    check(name, &path, folder)?;
+    let words = Serde(json!({ "name": name })).into();
+    let seed = (path, filled(include_str!("../templates/seed.rs.jinja"), &words)?);
+    let changed = [declared(name, folder)?, run_by_the_api(name, folder)?];
+    create(folder, &seed)?;
+    changed.iter().try_for_each(|file| write(folder, file))?;
+    format(folder)?;
 
+    Ok(Output::written(
+        &[slice::from_ref(&seed), &changed].concat(),
+        "Write its rows, then add them: cargo orbel db seed",
+    ))
+}
+
+fn check(name: &str, path: &str, folder: &Path) -> Result<(), Failure> {
     if !is_name(name) {
         return Err(Failure::new(format!("{name:?} is not a name of rows such as orders.")));
     }
 
-    if folder.join(&path).exists() {
+    if folder.join(path).exists() {
         return Err(Failure::new(format!("{path} already exists.")));
     }
 
-    let words = Serde(json!({ "name": name })).into();
-    let seed = (path, filled(include_str!("../templates/seed.rs.jinja"), &words)?);
-    let files = [seed, declared(name, folder)?, run_by_the_api(name, folder)?];
-    files.iter().try_for_each(|file| write(folder, file))?;
-    format(folder)?;
-
-    Ok(Output::written(&files, "Write its rows, then add them: cargo orbel db seed"))
+    Ok(())
 }
 
 fn is_name(name: &str) -> bool {
