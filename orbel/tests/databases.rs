@@ -27,6 +27,7 @@ impl Model for Book {
     type Id = i64;
 
     const TABLE: &'static str = "books";
+    const COLUMNS: &'static [&'static str] = &["title", "isbn", "pages", "lent", "added"];
 
     fn id(&self) -> &i64 {
         &self.id

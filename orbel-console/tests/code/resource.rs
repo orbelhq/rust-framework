@@ -47,6 +47,8 @@ CREATE TABLE orders (
 ";
 
     assert_eq!(read(&project, "src/database/migrations/0001_create_orders.sql")?, expected);
+    let model = read(&project, "src/orders/order.rs")?;
+    assert!(model.contains(r#"= &["name", "at", "day", "page", "total"];"#), "{model}");
     Ok(())
 }
 
