@@ -129,3 +129,21 @@ async fn refuses_the_requests_that_it_cannot_count() -> Outcome<()> {
 
     Ok(())
 }
+
+/// The API is not ready while the counter of one of its routes is down.
+#[tokio::test]
+async fn is_ready_while_its_counter_counts() -> Outcome<()> {
+    let store: Arc<Store> = Arc::default();
+    let counters: [(Arc<dyn RateCounter>, StatusCode); 2] =
+        [(store, StatusCode::OK), (Arc::new(Down), StatusCode::SERVICE_UNAVAILABLE)];
+
+    for (counter, status) in counters {
+        let limit = Throttle::new(9, WINDOW).shared("login", counter);
+        let app = App::new(Config { database_url: "sqlite::memory:".parse()?, ..Config::default() });
+        let client = Client::of(app.checks(move || limit.clone().check()).build()?);
+
+        assert_eq!(client.get("/ready").await?.status(), status);
+    }
+
+    Ok(())
+}

@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file. The format foll
   in PostgreSQL, a `404` for a row that exists in SQLite.
 - `GET /ready` adds `"database":"read_only"` to its answer while the database refuses the writes. The log has a line when
   that begins and ends.
+- `Throttle::check`, for `App::checks`, tells whether a shared counter counts: `GET /ready` answers `503` while it does
+  not, even for the limit of one route.
 
 ### Fixed
 

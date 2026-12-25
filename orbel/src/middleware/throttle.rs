@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -63,10 +63,30 @@ impl Throttle {
     /// Counts in a counter that several servers share, under a name that no other limit has there, such as `login`.
     ///
     /// When the counter fails, gives no answer in 5 seconds, or gives 0, the request gets a `503`: a limit that stops
-    /// an attack is never lifted in silence.
+    /// an attack is never lifted in silence. `GET /ready` sees it once [`Throttle::check`] is one of the checks.
     #[must_use]
     pub fn shared(self, name: &str, counter: Arc<dyn RateCounter>) -> Self {
         Self { limit: Arc::new(Limit { name: name.to_owned(), counter }), ..self }
+    }
+
+    /// Tells whether the counter still counts, by a request of no client, `0.0.0.0`: give it to
+    /// [`App::checks`](crate::App::checks), so that `GET /ready` answers `503` while a shared counter is down.
+    ///
+    /// ```
+    /// use orbel::{App, Throttle};
+    ///
+    /// fn guarded(app: App, login: &Throttle) -> App {
+    ///     let login = login.clone();
+    ///
+    ///     app.checks(move || login.clone().check())
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// When the counter fails, gives no answer in 5 seconds, or gives 0.
+    pub async fn check(self) -> std::result::Result<(), Box<dyn Error + Send + Sync>> {
+        self.counted(Ipv4Addr::UNSPECIFIED.into(), unix_time()).await.map(drop)
     }
 
     async fn count(self, ClientIp(client): ClientIp, request: Request, next: Next) -> Result<Response> {
@@ -83,15 +103,20 @@ impl Throttle {
 
     /// Counts a request of the client.
     async fn hit(&self, client: IpAddr) -> Result<Usage> {
-        let Limit { name, counter } = &*self.limit;
         let now = unix_time();
-        let reset = self.reset(now);
-        let counted = counter.hit(name, network(client, CLIENT_HOST_BITS), now + reset);
-        let count = timeout(PATIENCE, counted).await.map_err(uncounted)?.map_err(uncounted)?;
-        // The request itself counts: a counter at 0 has lost it, and would never reach the limit.
-        let count = NonZeroU32::new(count).ok_or_else(|| uncounted("the counter gives 0"))?.get();
+        let count = self.counted(client, now).await.map_err(uncounted)?;
 
-        Ok(Usage { limit: self.requests, seconds: self.seconds, count, reset })
+        Ok(Usage { limit: self.requests, seconds: self.seconds, count, reset: self.reset(now) })
+    }
+
+    /// The requests of the client in the window of `now`, with this one.
+    async fn counted(&self, client: IpAddr, now: u64) -> std::result::Result<u32, Box<dyn Error + Send + Sync>> {
+        let Limit { name, counter } = &*self.limit;
+        let hit = counter.hit(name, network(client, CLIENT_HOST_BITS), now + self.reset(now));
+        // The request itself counts: a counter at 0 has lost it, and would never reach the limit.
+        let count = NonZeroU32::new(timeout(PATIENCE, hit).await??).ok_or("the counter gives 0")?;
+
+        Ok(count.get())
     }
 
     /// The seconds until the next window at `now`, in seconds since the Unix epoch.

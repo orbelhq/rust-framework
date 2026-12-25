@@ -11,7 +11,9 @@ then `cargo xtask check`, which names most of the lines to change.
 
 Name the columns of each model, but the id, under its `TABLE`, so that a migration can add one while the API runs:
 `const COLUMNS: &'static [&'static str] = &["email", "active"];`.
-Nothing else changes in the code.
+
+When a counter is shared, add its limit to the checks of `GET /ready`, `app.checks(move || login.clone().check())`: an
+API does not start while one of its checks fails. Nothing else changes in the code.
 
 ## From 1.1.0 to 1.2.0
 
