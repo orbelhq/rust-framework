@@ -26,7 +26,7 @@ use std::sync::{Arc, OnceLock};
 use sea_query::Value;
 
 use crate::config::Config;
-use crate::database::{DatabaseUrl, Limits, Pool};
+use crate::database::{DatabaseUrl, Limits, Patience, Pool};
 use connection::{Link, Place};
 use current::Current;
 use row::FromAnyRow;
@@ -140,6 +140,11 @@ impl Lazy {
         Arc::new(Self { url, limits, pool: OnceLock::new() })
     }
 
+    /// How long to wait for the answers of the database.
+    fn patience(&self) -> Patience {
+        self.url.patience(self.limits)
+    }
+
     fn pool(&self) -> &Pool {
         self.pool.get_or_init(|| Pool::new(&self.url, self.limits))
     }
@@ -184,6 +189,9 @@ impl Storage {
 
     /// The connections to the database, for a query that a [`Table`] cannot write.
     ///
+    /// The server stops it at `DATABASE_TIMEOUT`. One that froze stops nothing: the query then waits until the
+    /// `WRITE_TIMEOUT` of the request, or less with a `tokio::time::timeout` around it.
+    ///
     /// # Errors
     ///
     /// [`StorageError::InTransaction`] in the tables of a [`Transaction`], which has one connection of its own: a query
@@ -225,8 +233,9 @@ impl Storage {
 
     fn link(&self) -> Link {
         match &self.source {
-            Source::Database(database) => Current::of(database)
-                .map_or_else(|| Link::to(self.reached(database).pool()), |current| current.place.into()),
+            Source::Database(database) => {
+                Current::of(database).map_or_else(|| Link::to(self.reached(database)), |current| current.place.into())
+            }
             Source::Transaction(place) => place.clone().into(),
         }
     }

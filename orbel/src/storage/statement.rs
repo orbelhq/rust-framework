@@ -58,7 +58,7 @@ where
     for<'connection> &'connection mut E::Connection: Executor<'connection, Database = E>,
 {
     let mut connected = source.to_write().await?;
-    write(connected.connection(), statement).await?;
+    write(&mut connected, statement).await?;
 
     connected.end().await
 }
@@ -73,7 +73,8 @@ where
 {
     let mut connected = source.to_read().await?;
     let (sql, values) = build::<E>(statement);
-    let found = query_as_with(AssertSqlSafe(sql), values).fetch_all(connected.connection()).await?;
+    let selected = query_as_with(AssertSqlSafe(sql), values);
+    let found = connected.patience.wait(selected.fetch_all(connected.connection())).await?;
 
     connected.end().await.map(|()| found)
 }

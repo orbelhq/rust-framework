@@ -18,6 +18,7 @@ use sqlx::{PgConnection, query_scalar};
 use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout};
 
+use super::limits::MARGIN;
 use super::replica::Server;
 use super::{Address, DatabaseUrl, Limits, pool};
 
@@ -27,8 +28,6 @@ type Options<D> = <<D as Database>::Connection as Connection>::Options;
 /// How long the connection of a request that left may take to come back: its statement still runs, or the network lost
 /// it.
 const PATIENCE: Duration = Duration::from_secs(2);
-/// How long a server may take to stop a statement at its limit.
-const MARGIN: Duration = Duration::from_secs(5);
 /// The longest wait for a statement that has no limit.
 const LONGEST: Duration = Duration::from_secs(30);
 /// How long a connection stays with a server that only reads. A new one may reach the server that writes since a
@@ -65,13 +64,17 @@ pub(super) fn postgres(options: PgConnectOptions, limits: Limits) -> PgPool {
 /// The options with the limit. Without one, they stay as they are: `PgBouncer` refuses even empty parameters.
 #[cfg(feature = "postgres")]
 fn limited(options: PgConnectOptions, limit: Duration) -> PgConnectOptions {
-    let is_limited = options.get_options().is_some_and(|given| given.contains("statement_timeout"));
-
-    if limit.is_zero() || is_limited {
+    if limit.is_zero() || is_limited(&options) {
         return options;
     }
 
     options.options([("statement_timeout", limit.as_millis())])
+}
+
+/// Tells whether the address has a limit of its own.
+#[cfg(feature = "postgres")]
+pub(super) fn is_limited(options: &PgConnectOptions) -> bool {
+    options.get_options().is_some_and(|given| given.contains("statement_timeout"))
 }
 
 /// A pool whose connections start with the settings of the limits.

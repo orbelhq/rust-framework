@@ -1,5 +1,6 @@
 mod erase;
 mod limits;
+mod patience;
 mod replica;
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 mod server;
@@ -23,6 +24,7 @@ pub(crate) use erase::new_database;
 #[cfg(feature = "postgres")]
 pub(crate) use erase::new_schema;
 pub(crate) use limits::{DATABASE_TIMEOUT, Limits};
+pub(crate) use patience::Patience;
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 use server::{beside, ping};
 #[cfg(feature = "sqlite")]
