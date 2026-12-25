@@ -186,7 +186,8 @@ impl App {
     /// QueueError>`, or a closure that returns such a future.
     ///
     /// The API does not [`run`](Self::run) while one fails, and `GET /ready` answers `503` for as long as it does, or
-    /// when they take more than 5 seconds together.
+    /// when they take more than 5 seconds together. A [`Throttle`](crate::Throttle) with a shared counter is one of
+    /// them: see [`Throttle::check`](crate::Throttle::check).
     #[must_use]
     pub fn checks<E: Into<Fault> + 'static, Asked>(mut self, check: impl Fn() -> Asked + Send + Sync + 'static) -> Self
     where
