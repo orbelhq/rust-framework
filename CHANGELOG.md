@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- When the program that read both outputs of the API ended, such as `collector` in `app 2>&1 | collector`, a request that
+  writes in the log got no answer, and the API no longer stopped on a `SIGTERM`. The lines are now lost, and the API goes
+  on.
+
 ## [1.5.1] - 2026-12-25
 
 ### Fixed

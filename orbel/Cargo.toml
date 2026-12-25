@@ -67,6 +67,10 @@ sqlx = { workspace = true, features = ["macros"] }
 tower-http = { workspace = true, features = ["fs"] }
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
 
+[[test]]
+name = "log_collector"
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 

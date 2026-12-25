@@ -129,9 +129,11 @@ fn stop_signal() -> io::Result<impl Future<Output = ()> + Send> {
     Ok(async move { drop(interrupt.recv().await) })
 }
 
-/// Writes the log for a person on a terminal, and without colours to a file or a collector.
+/// Writes the log for a person on a terminal, and without colours to a file or a collector. A line that cannot be
+/// written is lost: `tracing` would say it on the error output, and panic when the same collector, gone, read both.
 pub(crate) fn log(level: Level) {
-    let subscriber = tracing_subscriber::fmt().with_max_level(level).with_ansi(stdout().is_terminal());
+    let lines = tracing_subscriber::fmt().with_max_level(level).with_ansi(stdout().is_terminal());
+    let subscriber = lines.log_internal_errors(false);
 
     // The project may have set its own.
     subscriber.try_init().unwrap_or_default();
