@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-25
+
 ### Added
 
 - `Model::COLUMNS` names the columns that a model reads, and `orbel make resource` writes it. A migration can then add a
