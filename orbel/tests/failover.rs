@@ -31,6 +31,7 @@ const POSTGRES: Switch = Switch {
     account: "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'failover') THEN
                   CREATE ROLE failover LOGIN PASSWORD 'failover';
               END IF; END $$;
+              GRANT USAGE ON SCHEMA public TO failover;
               DROP TABLE IF EXISTS failovers; CREATE TABLE failovers (id INT); GRANT ALL ON failovers TO failover",
     stop: "ALTER ROLE failover SET default_transaction_read_only = on",
     follow: Some("SET default_transaction_read_only = on"),
