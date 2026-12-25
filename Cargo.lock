@@ -1460,7 +1460,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "orbel"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -1503,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "orbel-check"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "proc-macro2",
  "syn 3.0.10",
@@ -1512,7 +1512,7 @@ dependencies = [
 
 [[package]]
 name = "orbel-console"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "clap",
  "heck",
@@ -3172,7 +3172,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "orbel",
  "orbel-check",
