@@ -23,6 +23,8 @@ All notable changes to this project are documented in this file. The format foll
   `500` to every write. A connection to a server that only reads is now closed after its use, once it is a second old, and
   a write that such a server refuses gets a `503` with `Retry-After`. In MySQL, `read_only` tells it,
   whatever the account may do.
+- On PostgreSQL, servers that migrated at once stopped a `CREATE INDEX CONCURRENTLY` with a `deadlock detected`, which
+  left an invalid index. They now wait for their turn without a statement.
 
 ## [1.4.0] - 2026-12-24
 

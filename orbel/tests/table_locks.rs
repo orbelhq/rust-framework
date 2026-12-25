@@ -3,9 +3,10 @@
 use std::error::Error;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use orbel::{Config, Pool, Storage};
-use sqlx::migrate::{Migration, MigrationType, Migrator};
-use sqlx::{AssertSqlSafe, SqlSafeStr, raw_sql};
+use sqlx::migrate::{Migrate, Migration, MigrationType, Migrator};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, SqlSafeStr, raw_sql};
 use tokio::time::{Instant, sleep};
 
 type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -41,11 +42,11 @@ async fn count(storage: &Storage, statement: &'static str) -> Outcome<i64> {
 }
 
 /// One migration, whose record is in a table of its own.
-fn migration(table: &'static str, statement: String) -> Migrator {
+fn migration(table: &str, statement: String) -> Migrator {
     let sql = AssertSqlSafe(statement).into_sql_str();
     let mut migrations = Migrator::DEFAULT;
     migrations.migrations = vec![Migration::new(1, "one".into(), MigrationType::Simple, sql, false)].into();
-    migrations.table_name = table.into();
+    migrations.table_name = table.to_owned().into();
 
     migrations
 }
@@ -104,11 +105,13 @@ async fn gives_up_on_a_table_that_a_transaction_holds() -> Outcome<()> {
     Ok(())
 }
 
+const VALID: &str = "SELECT COUNT(*) FROM pg_index WHERE indexrelid = 'shared_id'::regclass AND indisvalid";
+
 /// An index built without a transaction, which would stay invalid if it gave up.
-fn index() -> Migrator {
-    let statement = "CREATE INDEX CONCURRENTLY kept_id ON kept (id)";
+fn index(table: &str) -> Migrator {
+    let statement = format!("CREATE INDEX CONCURRENTLY {table}_id ON {table} (id)");
     let sql = AssertSqlSafe(statement).into_sql_str();
-    let mut migrations = migration("kept_migrations", String::new());
+    let mut migrations = migration(&format!("{table}_migrations"), String::new());
     migrations.migrations = vec![Migration::new(1, "one".into(), MigrationType::Simple, sql, true)].into();
     migrations.locking = false;
 
@@ -123,9 +126,52 @@ async fn waits_for_a_table_without_a_transaction() -> Outcome<()> {
         let holding = hold(&storage, "kept", &sleep_of(&url, 7));
         sleep(Duration::from_millis(500)).await;
 
-        storage.pool()?.migrate(&index()).await?;
+        storage.pool()?.migrate(&index("kept")).await?;
         assert_eq!(count(&storage, "SELECT COUNT(*) FROM pg_index WHERE NOT indisvalid").await?, 0);
         holding.await??;
+    }
+
+    Ok(())
+}
+
+/// A server that waits for its turn never stops the index of the one that migrates, which waits for every statement.
+#[tokio::test]
+async fn builds_an_index_while_other_servers_wait() -> Outcome<()> {
+    let mut migrations = index("shared");
+    migrations.locking = true;
+
+    for url in servers().into_iter().filter(|url| url.starts_with("postgres")) {
+        let storages = [storage(&url)?, storage(&url)?, storage(&url)?];
+        run(&storages[0], "DROP TABLE IF EXISTS shared, shared_migrations; CREATE TABLE shared (id INT)").await?;
+        let migrated = join_all(storages.iter().map(async |storage| storage.pool()?.migrate(&migrations).await)).await;
+
+        assert!(migrated.iter().all(Result::is_ok), "{migrated:?}");
+        assert_eq!(count(&storages[0], VALID).await?, 1);
+    }
+
+    Ok(())
+}
+
+/// The lock is that of `sqlx`, which its command and the earlier versions take: a server waits for them the same way.
+async fn waits_for_the_command(url: &str) -> Outcome<()> {
+    let (api, mut command) = (storage(url)?, PgConnection::connect(url).await?);
+    run(&api, "DROP TABLE IF EXISTS after, after_migrations").await?;
+    command.lock().await?;
+    let pool = api.pool()?.clone();
+    let migrations = migration("after_migrations", "CREATE TABLE after (id INT)".into());
+    let migrating = tokio::spawn(async move { pool.migrate(&migrations).await });
+    sleep(Duration::from_secs(1)).await;
+
+    assert_eq!(count(&api, "SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted").await?, 0);
+    assert!(!migrating.is_finished());
+    command.unlock().await?;
+    Ok(migrating.await??)
+}
+
+#[tokio::test]
+async fn waits_without_a_statement_for_what_migrates_with_sqlx() -> Outcome<()> {
+    for url in servers().into_iter().filter(|url| url.starts_with("postgres")) {
+        waits_for_the_command(&url).await?;
     }
 
     Ok(())

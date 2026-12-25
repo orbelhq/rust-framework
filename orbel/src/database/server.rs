@@ -2,6 +2,8 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "postgres")]
+use crc::{CRC_32_ISO_HDLC, Crc};
 use sqlx::migrate::{Migrate, MigrateError, Migrator};
 #[cfg(feature = "mysql")]
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlPool};
@@ -11,6 +13,8 @@ use sqlx::postgres::{PgConnectOptions, PgPool};
 #[cfg(feature = "mysql")]
 use sqlx::{AssertSqlSafe, Executor};
 use sqlx::{Connection, Database, Pool, raw_sql};
+#[cfg(feature = "postgres")]
+use sqlx::{PgConnection, query_scalar};
 use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout};
 
@@ -37,6 +41,9 @@ const RENEWAL: Duration = Duration::from_secs(1);
 const UNLIMITED: &str = "SET statement_timeout = 0";
 #[cfg(feature = "postgres")]
 const IMPATIENT: &str = "SET lock_timeout = '5s'";
+/// How often a server asks whether the migrations of another one have ended.
+#[cfg(feature = "postgres")]
+const TURN: Duration = Duration::from_millis(200);
 /// What makes `PostgreSQL` refuse the writes of a connection to a replica.
 #[cfg(feature = "postgres")]
 const READ_ONLY: (&str, &str) = ("default_transaction_read_only", "on");
@@ -159,8 +166,8 @@ impl Abandoned {
 }
 
 /// Runs the migrations on a connection of their own. It first takes the lock that `sqlx` takes again, once more, before
-/// it migrates: the wait for the migrations of another server has no limit. Nor has that for a table when a migration
-/// runs without a transaction: `CREATE INDEX CONCURRENTLY` that gives up leaves an invalid index.
+/// it migrates: the wait for the migrations of another server, in [`turn`], has no limit. Nor has that for a table when
+/// a migration runs without a transaction: `CREATE INDEX CONCURRENTLY` that gives up leaves an invalid index.
 #[cfg(feature = "postgres")]
 pub(super) async fn migrate_postgres(shared: &PgPool, migrations: &Migrator) -> Result<(), MigrateError> {
     let own = alone(shared);
@@ -168,7 +175,7 @@ pub(super) async fn migrate_postgres(shared: &PgPool, migrations: &Migrator) -> 
     raw_sql(UNLIMITED).execute(&mut *connection).await?;
 
     if migrations.locking {
-        connection.lock().await?;
+        turn(&mut connection).await?;
     }
 
     if migrations.iter().all(|migration| !migration.no_tx) {
@@ -177,6 +184,25 @@ pub(super) async fn migrate_postgres(shared: &PgPool, migrations: &Migrator) -> 
 
     drop(connection);
     finish(own, migrations).await
+}
+
+/// Waits for the lock of the migrations between two statements, never inside one: `CREATE INDEX CONCURRENTLY` waits for
+/// the statements of every other connection, and `PostgreSQL` stops it when one of them waits for its lock.
+#[cfg(feature = "postgres")]
+async fn turn(connection: &mut PgConnection) -> sqlx::Result<()> {
+    let name: String = query_scalar("SELECT current_database()").fetch_one(&mut *connection).await?;
+
+    while !query_scalar("SELECT pg_try_advisory_lock($1)").bind(lock_of(&name)).fetch_one(&mut *connection).await? {
+        sleep(TURN).await;
+    }
+
+    Ok(())
+}
+
+/// The lock that `sqlx`, which does not share it, takes to migrate the database of this name.
+#[cfg(feature = "postgres")]
+fn lock_of(database: &str) -> i64 {
+    0x3d32_ad9e * i64::from(Crc::<u32>::new(&CRC_32_ISO_HDLC).checksum(database.as_bytes()))
 }
 
 /// Runs the migrations on a connection of their own. One that gave up on a table would leave the mark of a partial
