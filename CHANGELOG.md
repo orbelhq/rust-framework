@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `GET /ready` adds `"database":"read_only"` to its answer while the database refuses the writes. The log has a line when
+  that begins and ends.
+
+### Fixed
+
+- After a failover that leaves the connections of the old server open, the API kept them for 30 minutes and answered
+  `500` to every write. A connection to a server that only reads is now closed after its use, once it is a second old, and
+  a write that such a server refuses gets a `503` with `Retry-After`. In MySQL, `read_only` tells it,
+  whatever the account may do.
+
 ## [1.4.0] - 2026-12-24
 
 ### Added

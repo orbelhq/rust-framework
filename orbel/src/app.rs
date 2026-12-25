@@ -45,8 +45,10 @@ pub(crate) type Around = Box<dyn Fn(axum::Router) -> axum::Router + Send + Sync>
 /// Every API answers `GET /health`, and `GET /ready`: `503` when its database, or what it [checks](Self::checks), does
 /// not answer, or when the table of its [`idempotent`](Route::idempotent) routes is missing. A load balancer sends
 /// requests to the instance only while it is ready. `GET /health` never looks at the database: an orchestrator that
-/// restarts the API on a failure would restart it in vain. No middleware runs around them: let the proxy keep these
-/// paths for the probes. In debug, `GET /docs` shows the routes and `GET /openapi.json` their document.
+/// restarts the API on a failure would restart it in vain. A database that only reads, as during a failover, leaves the
+/// API ready for its reads: `GET /ready` then says `"database":"read_only"`, and the writes get `503`. No middleware
+/// runs around them: let the proxy keep these paths for the probes. In debug, `GET /docs` shows the routes and
+/// `GET /openapi.json` their document.
 pub struct App {
     pub(crate) config: Config,
     pub(crate) storage: Storage,
