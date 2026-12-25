@@ -13,6 +13,9 @@ All notable changes to this project are documented in this file. The format foll
   which only the server applied until now, and answers `503`. This covers the tables, the transactions, the sessions and
   the idempotent routes, not a query of `Storage::pool` or `Transaction::connection`, nor a server whose address has a
   `statement_timeout` of its own.
+- On PostgreSQL, one `-- no-transaction` migration, even applied long ago, removed the limit of 5 seconds from the wait of
+  every migration for its table, and the queries of this table waited behind it. Only `CREATE INDEX CONCURRENTLY`, `DROP` and
+  `REINDEX` alike, now waits without a limit.
 
 ## [1.5.0] - 2026-12-25
 

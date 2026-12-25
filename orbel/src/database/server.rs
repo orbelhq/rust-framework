@@ -2,28 +2,20 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(feature = "postgres")]
-use crc::{CRC_32_ISO_HDLC, Crc};
-use sqlx::migrate::{Migrate, MigrateError, Migrator};
 #[cfg(feature = "mysql")]
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlPool};
 use sqlx::pool::{PoolConnectionMetadata, PoolOptions};
 #[cfg(feature = "postgres")]
 use sqlx::postgres::{PgConnectOptions, PgPool};
 #[cfg(feature = "mysql")]
-use sqlx::{AssertSqlSafe, Executor};
-use sqlx::{Connection, Database, Pool, raw_sql};
-#[cfg(feature = "postgres")]
-use sqlx::{PgConnection, query_scalar};
+use sqlx::{AssertSqlSafe, Executor, raw_sql};
+use sqlx::{Connection, Database, Pool};
 use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout};
 
 use super::limits::MARGIN;
 use super::replica::Server;
 use super::{Address, DatabaseUrl, Limits, pool};
-
-/// The options of the connections of a database.
-type Options<D> = <<D as Database>::Connection as Connection>::Options;
 
 /// How long the connection of a request that left may take to come back: its statement still runs, or the network lost
 /// it.
@@ -34,23 +26,9 @@ const LONGEST: Duration = Duration::from_secs(30);
 /// failover; while there is none, the pool renews its connections no more often than that.
 const RENEWAL: Duration = Duration::from_secs(1);
 
-/// What `PostgreSQL` runs a migration with: no limit of its time, but one of the wait for a table that a transaction
-/// holds, as every query of this table would wait behind the migration.
-#[cfg(feature = "postgres")]
-const UNLIMITED: &str = "SET statement_timeout = 0";
-#[cfg(feature = "postgres")]
-const IMPATIENT: &str = "SET lock_timeout = '5s'";
-/// How often a server asks whether the migrations of another one have ended.
-#[cfg(feature = "postgres")]
-const TURN: Duration = Duration::from_millis(200);
 /// What makes `PostgreSQL` refuse the writes of a connection to a replica.
 #[cfg(feature = "postgres")]
 const READ_ONLY: (&str, &str) = ("default_transaction_read_only", "on");
-/// No limit of the time either for `MySQL`, whose comment `MariaDB` skips, and for `MariaDB`, whose comment `MySQL`
-/// skips.
-#[cfg(feature = "mysql")]
-const MIGRATING: &str = "SET /*!50708 SESSION max_execution_time = 0, */ /*M! SESSION max_statement_time = 0, */ \
-                         SESSION innodb_lock_wait_timeout = DEFAULT";
 
 /// A pool whose server stops a statement that runs for too long. A limit in the address, such as
 /// `?options=-c statement_timeout=5000`, wins.
@@ -166,81 +144,6 @@ impl Abandoned {
 
         timeout(self.limit + MARGIN, answer).await.map_err(|_| sqlx::Error::PoolTimedOut)?
     }
-}
-
-/// Runs the migrations on a connection of their own. It first takes the lock that `sqlx` takes again, once more, before
-/// it migrates: the wait for the migrations of another server, in [`turn`], has no limit. Nor has that for a table when
-/// a migration runs without a transaction: `CREATE INDEX CONCURRENTLY` that gives up leaves an invalid index.
-#[cfg(feature = "postgres")]
-pub(super) async fn migrate_postgres(shared: &PgPool, migrations: &Migrator) -> Result<(), MigrateError> {
-    let own = alone(shared);
-    let mut connection = own.acquire().await?;
-    raw_sql(UNLIMITED).execute(&mut *connection).await?;
-
-    if migrations.locking {
-        turn(&mut connection).await?;
-    }
-
-    if migrations.iter().all(|migration| !migration.no_tx) {
-        raw_sql(IMPATIENT).execute(&mut *connection).await?;
-    }
-
-    drop(connection);
-    finish(own, migrations).await
-}
-
-/// Waits for the lock of the migrations between two statements, never inside one: `CREATE INDEX CONCURRENTLY` waits for
-/// the statements of every other connection, and `PostgreSQL` stops it when one of them waits for its lock.
-#[cfg(feature = "postgres")]
-async fn turn(connection: &mut PgConnection) -> sqlx::Result<()> {
-    let name: String = query_scalar("SELECT current_database()").fetch_one(&mut *connection).await?;
-
-    while !query_scalar("SELECT pg_try_advisory_lock($1)").bind(lock_of(&name)).fetch_one(&mut *connection).await? {
-        sleep(TURN).await;
-    }
-
-    Ok(())
-}
-
-/// The lock that `sqlx`, which does not share it, takes to migrate the database of this name.
-#[cfg(feature = "postgres")]
-fn lock_of(database: &str) -> i64 {
-    0x3d32_ad9e * i64::from(Crc::<u32>::new(&CRC_32_ISO_HDLC).checksum(database.as_bytes()))
-}
-
-/// Runs the migrations on a connection of their own. One that gave up on a table would leave the mark of a partial
-/// migration, which stops the next ones: it waits. The lock that `sqlx` takes has a wait of its own, without a limit.
-#[cfg(feature = "mysql")]
-pub(super) async fn migrate_mysql(shared: &MySqlPool, migrations: &Migrator) -> Result<(), MigrateError> {
-    let own = alone(shared);
-    raw_sql(MIGRATING).execute(&mut *own.acquire().await?).await?;
-
-    finish(own, migrations).await
-}
-
-/// A pool like this one, of a single connection that lasts: it keeps its settings and its lock.
-fn alone<D: Database>(shared: &Pool<D>) -> Pool<D> {
-    let options = Options::<D>::clone(&shared.connect_options());
-
-    shared
-        .options()
-        .clone()
-        .min_connections(0)
-        .max_connections(1)
-        .max_lifetime(None)
-        .idle_timeout(None)
-        .connect_lazy_with(options)
-}
-
-/// Runs the migrations, then closes the pool, which gives up its locks.
-async fn finish<D: Database>(own: Pool<D>, migrations: &Migrator) -> Result<(), MigrateError>
-where
-    D::Connection: Migrate,
-{
-    let migrated = migrations.run(&own).await;
-    own.close().await;
-
-    migrated
 }
 
 pub(super) async fn ping<D: Database>(pool: &Pool<D>) -> sqlx::Result<()> {
