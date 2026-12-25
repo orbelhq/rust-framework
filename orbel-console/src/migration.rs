@@ -10,7 +10,7 @@ use crate::console;
 use crate::dialect::Dialect;
 use crate::inspect::environment;
 use crate::output::{Failure, Output, aligned};
-use crate::project::{Source, write};
+use crate::project::{Source, create};
 use crate::resource::{NEXT, Project};
 
 const FOLDER: &str = "src/database/migrations";
@@ -94,7 +94,7 @@ pub(crate) fn make(name: &str, (folder, settings): console::Project<'_>) -> Resu
     }
 
     let created = next(folder, name, "")?;
-    write(folder, &created)?;
+    create(folder, &created)?;
 
     Ok(Output::written(&[created], "Write its SQL, then apply it: cargo orbel migrate"))
 }
@@ -110,7 +110,7 @@ fn make_keys((folder, config): Project<'_>) -> Result<Output, Failure> {
     }
 
     let created = next(folder, KEYS, &Dialect::of(Storage::new(config).pool()?).keys())?;
-    write(folder, &created)?;
+    create(folder, &created)?;
 
     Ok(Output::written(&[created], NEXT))
 }

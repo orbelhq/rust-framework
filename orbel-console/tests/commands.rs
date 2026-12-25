@@ -2,7 +2,7 @@
 
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use orbel::{App, Config, NoContent, Routes, delete, get};
@@ -160,6 +160,34 @@ async fn creates_the_next_migration() -> Test {
     assert_eq!(make("create_orders").await?.code, 0);
     assert_eq!(make("../orders").await?.code, 1);
     assert!(fs::read_to_string(second)?.starts_with("-- create_orders: applied once by `orbel migrate`"));
+    Ok(())
+}
+
+/// Makes one migration eight times at once: how many commands succeed, and what the others say.
+async fn made_at_once(folder: &Path) -> Result<(usize, Vec<String>), Box<dyn Error + Send + Sync>> {
+    let make = |folder: PathBuf| async move { orbel(&folder, &["make", "migration", "create_users"]).await };
+    let started: Vec<_> = (0..8).map(|_| tokio::spawn(make(folder.to_owned()))).collect();
+    let mut refusals = Vec::new();
+
+    for command in started {
+        refusals.push(command.await??.errors);
+    }
+
+    refusals.retain(|refusal| !refusal.is_empty());
+    Ok((8 - refusals.len(), refusals))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn never_writes_two_migrations_in_one_file() -> Test {
+    for _ in 0..20 {
+        let folder = tempfile::tempdir()?;
+        let (made, refusals) = made_at_once(folder.path()).await?;
+        let files = fs::read_dir(folder.path().join("src/database/migrations"))?.count();
+
+        assert_eq!(made, files, "{refusals:?}");
+        assert!(refusals.iter().all(|refusal| refusal.contains("_create_users.sql: File exists")), "{refusals:?}");
+    }
+
     Ok(())
 }
 
