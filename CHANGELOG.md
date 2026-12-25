@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-25
+
 ### Fixed
 
 - When the program that read both outputs of the API ended, such as `collector` in `app 2>&1 | collector`, a request that
