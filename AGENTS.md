@@ -52,7 +52,7 @@ On a pull request, the CI also refuses:
 | Lines between the braces of a function, but for one that only lists routes | 20 | strict rules |
 | Nesting of blocks, closures included | 2 | strict rules |
 | Parameters of a function or a constructor, beside `self` and the extractors of a handler | 3 | strict rules |
-| Uses of a file of a domain against its role: a table outside its service, HTTP in its service, the handlers of another domain | 0 | strict rules |
+| Uses of a file of a domain or of `src/bootstrap/` against its role: a table outside its service, by any name or by what leads to it, HTTP in its service, the handlers of another domain | 0 | strict rules |
 | Vague names (`data`, `item(s)`, `temp`, `tmp`, `helper(s)`, `manager(s)`, `util(s)`, `foo`, `bar`, `baz`), as a whole name or a word of one, `data2` too | 0 | strict rules, clippy `disallowed_names` |
 | Lines of a file / characters of a line | 300 / 120 | strict rules, rustfmt |
 | `#[allow]`, `#[expect]`, `#[warn]`, `#[ignore]`, `#[path]`, `#[rustfmt::skip]`, `#[coverage]`, also inside `cfg_attr` or written `r#allow`; an example marked `ignore` | 0 | strict rules |
@@ -110,7 +110,8 @@ Known blind spots of the tools, left to review: what a macro call holds that is 
 limits in doctests, a tuple under the name of a type or inside another type, a type of the project that has the name of
 an extractor, branches inside combinators (`map_or`, `and_then`), a branch on the line of another one, which the
 coverage counts as covered, a test that asserts nothing, a `let _outcome` that drops an error, an index of a map,
-another name for a thing that a role never uses, the code of a git submodule, and a condition that no platform meets.
+a query in the seeds or in a file of `src/` that no domain holds, a crate of the workspace that wraps the storage, the
+code of a git submodule, and a condition that no platform meets.
 
 ## Parity
 
@@ -135,11 +136,13 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) before your first change, and keep it tr
   parent.
 - A domain of an application is one flat folder with a file for each role, `routes`, `handlers`, `params`, `response`,
   `service` and the model, and `src/users.rs` exports what the others use. `orbel-check` holds each file to its role:
-  only `routes` and `handlers` know HTTP, only the service and the files beside it open a table, and a domain uses
-  another one through its service, the params that it takes and its model.
+  only `routes` and `handlers` know HTTP, only the service and the files that it adds open a table, `routes` and `jobs`
+  give it the storage and do nothing else with it, the service gives no table, and a domain uses another one through its
+  service, the params that it takes and its model.
 - A domain may have layers instead: `domain`, which is pure (the standard library without its input, its output and its
   clocks, and `thiserror`, which only derives), `application`, which reaches the system by the ports of the domain,
-  `infrastructure`, which queries the tables, `http`, and `module.rs`, which binds them.
+  `infrastructure`, which queries the tables, `http`, which calls the use cases and never a port, and `module.rs`, which
+  binds them.
   `src/bootstrap/routes.rs` lists the domains, and the rest of `src/bootstrap/` names none. The same check holds them.
 - Files use `name.rs` next to `name/`, never `mod.rs` (clippy `mod_module_files`).
 - Dependencies are explicit: a function receives what it uses. No global mutable state.

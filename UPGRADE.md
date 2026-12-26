@@ -7,6 +7,18 @@ The three crates move together: write the new version after the `=` of
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
+## From 1.5.2 to 1.6.0
+
+`cargo xtask check` names each line that reaches the storage from a layer that has none. Move the code, not the name:
+
+- A query in a handler, a job, a route or `src/bootstrap/` goes to a method of the service, `UserService::new(app.storage())`
+  in `routes` and `jobs`. In a domain with layers, it goes to the adapter, and `module.rs` gives it the storage.
+- A query beside its model goes to a file of its own, such as `src/users/rows.rs`, which the service uses.
+- A service that gives its `Table` or its pool answers the model in its place, by a method for each need.
+- A handler of the layer `http` that calls a port calls a use case of `application` instead.
+- A middleware reads no table: a counter on one, such as that of `Throttle::shared`, has a file of its own in `src/`, and
+  `src/bootstrap/app.rs` builds it with the storage.
+
 ## From 1.5.0 to 1.5.1
 
 On MySQL, whose server limits a `SELECT` alone, a write of a table that runs for 5 seconds more than `DATABASE_TIMEOUT` now

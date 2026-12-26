@@ -2,7 +2,7 @@ use std::path::Path;
 
 use proc_macro2::{Ident, TokenTree};
 use syn::ext::IdentExt;
-use syn::{Meta, UseTree};
+use syn::{ExprMethodCall, Meta, UseTree};
 
 /// Files that start a crate inside `src/`, with the files of `src/bin/`.
 const ROOT_FILES: [&str; 2] = ["src/lib.rs", "src/main.rs"];
@@ -49,6 +49,41 @@ pub(crate) fn use_paths(tree: &UseTree) -> Vec<Vec<String>> {
         UseTree::Group(group) => group.items.iter().flat_map(use_paths).collect(),
         leaf => vec![vec![leaf_name(leaf)]],
     }
+}
+
+/// What an import brings: the name in the file, `*` for all of them, and the path.
+pub(crate) fn imports(tree: &UseTree) -> Vec<(String, Vec<String>)> {
+    renamed(tree).into_iter().map(|(name, path)| brought(name, path)).collect()
+}
+
+/// `use std::time::{self}` brings `time`, as `use std::time` does, and `use std::time::*` what this module has.
+fn brought(name: String, path: Vec<String>) -> (String, Vec<String>) {
+    match path.split_last() {
+        Some((last, module)) if !module.is_empty() && (last == "self" || last == "*") => {
+            let own = module.last().filter(|_| name == "self").cloned();
+
+            (own.unwrap_or(name), module.to_vec())
+        }
+        _ => (name, path),
+    }
+}
+
+/// The name after `as`, or the last one, of each path.
+fn renamed(tree: &UseTree) -> Vec<(String, Vec<String>)> {
+    match tree {
+        UseTree::Path(path) => renamed(&path.tree)
+            .into_iter()
+            .map(|(name, rest)| (name, [vec![plain(&path.ident)], rest].concat()))
+            .collect(),
+        UseTree::Group(group) => group.items.iter().flat_map(renamed).collect(),
+        UseTree::Rename(rename) => vec![(plain(&rename.rename), vec![plain(&rename.ident)])],
+        leaf => vec![(leaf_name(leaf), vec![leaf_name(leaf)])],
+    }
+}
+
+/// Tells whether the call asks the application, a seeder or a transaction for its storage.
+pub(crate) fn is_storage_call(call: &ExprMethodCall) -> bool {
+    call.method == "storage" && call.args.is_empty()
 }
 
 fn prefixed(first: &str, paths: Vec<Vec<String>>) -> Vec<Vec<String>> {

@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::files;
 use crate::pins;
+use crate::project::Project;
 use crate::source;
 use crate::violation::Violation;
 
@@ -26,9 +27,13 @@ fn lines(found: &[Violation]) -> String {
 
 fn violations(root: &Path) -> io::Result<Vec<Violation>> {
     let files = files::checked_files(root)?;
+    let project = Project::of(root, &files);
     let code = files.iter().filter(|path| files::is_code(path));
 
-    Ok(pins::violations(root, &files).into_iter().chain(code.flat_map(|path| source::violations(root, path))).collect())
+    Ok(pins::violations(root, &files)
+        .into_iter()
+        .chain(code.flat_map(|path| source::violations(root, &project, path)))
+        .collect())
 }
 
 #[cfg(test)]

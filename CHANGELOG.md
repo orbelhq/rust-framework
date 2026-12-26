@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- The strict rules follow what a name is in the end, through an import, a renamed crate, a glob, another export or a
+  macro, and refuse the storage wherever a layer has none. They now refuse:
+  - `app.storage()` outside `routes`, `jobs`, `module` and `src/bootstrap/`, and there any other use than to give it to
+    what opens the tables, such as `app.storage().pool()`;
+  - every crate that is a database driver, or that depends on one, in place of `sqlx` alone;
+  - what leads to the tables, such as a class of queries, in the files that call the service, and in another domain;
+  - a service that gives its table or its pool, by a visible field, an answer, a function that it takes, or a `Deref`;
+  - a method of a port, such as `orders.find(id)`, in the layer `http`, which calls a use case;
+  - the storage in the file of a model, and a domain in `src/bootstrap/`, but its errors, outside the list of the domains.
+
+  [UPGRADE.md](UPGRADE.md) says what to move.
+
 ### Fixed
 
 - Two `cargo orbel make` commands at once, such as `make migration`, that choose the same new file no longer overwrite each

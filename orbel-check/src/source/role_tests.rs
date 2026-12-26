@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 use std::{fs, io};
 
-use super::tests::report_at;
+use super::tests::{report_at, write};
 use crate::place::Place;
+use crate::project::Project;
 use crate::scratch;
 
 const MANIFEST: &str = "[dependencies]\norbel = \"0.1\"\nserde-json = \"1\"\naxum = \"0.8\"\nsqlx = \"0.9\"\n\
@@ -26,7 +27,10 @@ fn project(name: &str) -> io::Result<PathBuf> {
 fn report_in(file: &str, text: &str) -> io::Result<String> {
     let root = project(&file.replace('/', "-"))?;
 
-    Ok(report_at(file, Place::of(&root, file), text))
+    write(&root.join(file), text)?;
+    let project = Project::of(&root, &[file.to_owned()]);
+
+    Ok(report_at(file, Place::of(&project, file), text))
 }
 
 #[test]
@@ -36,7 +40,7 @@ fn keeps_each_file_of_a_domain_to_its_role() -> io::Result<()> {
     assert_eq!(report_in("src/users/handlers.rs", uses)?, include_str!("../../fixtures/roles-handlers.expected"));
     assert_eq!(report_in("src/users/service.rs", uses)?, include_str!("../../fixtures/roles-service.expected"));
     assert_eq!(report_in("src/users/user.rs", uses)?, include_str!("../../fixtures/roles-model.expected"));
-    assert_eq!(report_in("src/reports/service.rs", uses)?, "");
+    assert_eq!(report_in("src/reports/totals.rs", uses)?, "");
     assert_eq!(report_in("tests/users/service.rs", uses)?, "");
     Ok(())
 }
@@ -88,11 +92,11 @@ fn keeps_the_start_of_the_api_out_of_the_domains() -> io::Result<()> {
     let middleware = include_str!("../../fixtures/bootstrap-middleware.expected");
 
     assert_eq!(report_in("src/bootstrap/routes.rs", uses)?, include_str!("../../fixtures/bootstrap-routes.expected"));
-    assert_eq!(report_in("src/bootstrap/app.rs", uses)?, started);
+    assert_eq!(report_in("src/bootstrap/app.rs", uses)?, include_str!("../../fixtures/bootstrap-settings.expected"));
     assert_eq!(report_in("src/database/seeds/users.rs", uses)?, started);
     assert_eq!(report_in("src/bootstrap/middleware/audit.rs", uses)?, middleware);
-    assert_eq!(report_in("src/bootstrap.rs", uses)?, "");
-    assert_eq!(report_in("src/main.rs", uses)?, "");
+    assert_eq!(report_in("src/bootstrap.rs", uses)?, started);
+    assert_eq!(report_in("src/main.rs", uses)?, started);
     Ok(())
 }
 
