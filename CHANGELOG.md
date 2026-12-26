@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-26
+
 ### Changed
 
 - The strict rules follow what a name is in the end, through an import, a renamed crate, a glob, another export or a
