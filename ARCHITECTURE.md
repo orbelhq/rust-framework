@@ -87,6 +87,17 @@ An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the tabl
 | `WRITE_TIMEOUT` | 60 | A handler, dropped with its transaction: `503`; then the connection of a client that takes nothing of its answer |
 | `SHUTDOWN_TIMEOUT` | 10 | The requests in flight once the API stops |
 
+## The writes of SQLite
+
+A file of SQLite takes one write at a time, and its lock keeps no order: each write that waits asks again now and then,
+so one could wait for seconds behind those that came later, then answer `503`. The writes of a `Storage` wait in the
+order in which they came (`storage/turns.rs`), a change alone as a `Transaction` does. Each takes its turn, then its
+connection: the reads find one while writes wait. After 5 seconds, a write answers `503` with `Retry-After`. The turn
+passes on with the end of the transaction, whatever ends it.
+
+Another process, and a change made on `storage.pool()`, are not in this order: they meet at the lock of the file, that
+SQLite waits for. PostgreSQL and MySQL lock rows, and have no turns.
+
 ## Modules of `orbel`
 
 | File of `orbel/src/` | Holds |

@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- With SQLite, the writes wait in the order in which they came, and no longer hold a connection meanwhile. Under many
+  writes at once, one could wait for seconds behind those that came later, then answer `503`, and the reads waited with
+  them.
+
 ## [1.6.0] - 2026-12-26
 
 ### Changed
