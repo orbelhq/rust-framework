@@ -8,7 +8,7 @@ use sqlx::Postgres;
 #[cfg(feature = "sqlite")]
 use sqlx::Sqlite;
 
-use super::connection::{Held, Place, Slot, begin, check, commit, held};
+use super::connection::{Database, Held, Place, Slot, begin, check, commit, held};
 use super::current::{Current, Part, Undone};
 use super::engine::on_engine;
 use super::{Lazy, Storage, StorageError};
@@ -124,7 +124,7 @@ enum Parts {
 
 impl Parts {
     async fn begin(database: &Lazy) -> Result<Self, StorageError> {
-        Ok(on_engine!(Pool => Self, database.pool(), |pool| begin(pool, database.patience()).await?))
+        Ok(on_engine!(Pool => Self, database.pool(), |pool| begin(&Database::new(pool, database)).await?))
     }
 
     /// The transaction in its place, unless it has ended.

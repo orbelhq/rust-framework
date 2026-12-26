@@ -55,6 +55,9 @@ pub(crate) trait Engine: sqlx::Database {
     /// Starts a transaction that writes.
     const BEGIN: &'static str;
 
+    /// Whether it takes one write at a time, whatever the rows.
+    const HAS_ONE_WRITER: bool = false;
+
     /// The codes of a refusal that changed nothing and that passes.
     const BUSY: &'static [&'static str];
 
@@ -84,6 +87,8 @@ impl Engine for Sqlite {
 
     /// It has no lock on a row: the transaction waits here for the other writers, rather than fail on its first write.
     const BEGIN: &'static str = "BEGIN IMMEDIATE";
+
+    const HAS_ONE_WRITER: bool = true;
 
     /// It waited too long for another writer.
     const BUSY: &'static [&'static str] = &["5", "261", "517"];

@@ -18,6 +18,7 @@ mod statement;
 mod statements;
 mod table;
 mod transaction;
+mod turns;
 
 use std::any::type_name;
 use std::fmt;
@@ -30,6 +31,7 @@ use crate::database::{DatabaseUrl, Limits, Patience, Pool};
 use connection::{Link, Place};
 use current::Current;
 use row::FromAnyRow;
+use turns::Turns;
 
 pub use check::Check;
 #[cfg(feature = "sqlite")]
@@ -133,11 +135,12 @@ pub(crate) struct Lazy {
     url: DatabaseUrl,
     limits: Limits,
     pool: OnceLock<Pool>,
+    turns: Turns,
 }
 
 impl Lazy {
     fn new(url: DatabaseUrl, limits: Limits) -> Arc<Self> {
-        Arc::new(Self { url, limits, pool: OnceLock::new() })
+        Arc::new(Self { url, limits, pool: OnceLock::new(), turns: Turns::new() })
     }
 
     /// How long to wait for the answers of the database.
@@ -191,6 +194,9 @@ impl Storage {
     ///
     /// The server stops it at `DATABASE_TIMEOUT`. One that froze stops nothing: the query then waits until the
     /// `WRITE_TIMEOUT` of the request, or less with a `tokio::time::timeout` around it.
+    ///
+    /// In `SQLite`, a change made here does not wait in the order of those of the tables, and others can go before it:
+    /// make it with [`Transaction::connection`].
     ///
     /// # Errors
     ///
