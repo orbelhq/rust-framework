@@ -1,18 +1,27 @@
 use std::path::Path;
+use std::{fs, io};
 
 use super::{check, violations};
 use crate::place::Place;
+use crate::project::Project;
 
 /// The violations of a fixture read from `path`, one `line: message` per line.
 fn report(path: &str, text: &str) -> String {
     report_at(path, None, text)
 }
 
-pub(super) fn report_at(path: &str, place: Option<Place>, text: &str) -> String {
+pub(super) fn report_at(path: &str, place: Option<Place<'_>>, text: &str) -> String {
     check(path, place, text)
         .iter()
         .flat_map(|violation| [violation.line.to_string(), format!(": {}\n", violation.message)])
         .collect()
+}
+
+/// Writes a file of a project, and its folder.
+pub(super) fn write(file: &Path, text: &str) -> io::Result<()> {
+    file.parent().map_or(Ok(()), fs::create_dir_all)?;
+
+    fs::write(file, text)
 }
 
 #[test]
@@ -90,7 +99,7 @@ fn reports_a_file_that_does_not_parse() {
 
 #[test]
 fn reports_a_file_that_cannot_be_read() {
-    let found = violations(Path::new("."), "missing.rs");
+    let found = violations(Path::new("."), &Project::default(), "missing.rs");
     assert_eq!(found.len(), 1);
     assert!(found.iter().all(|violation| violation.message.starts_with("cannot be read: ")));
 }

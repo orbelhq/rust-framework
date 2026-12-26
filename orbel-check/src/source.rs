@@ -9,32 +9,34 @@ use proc_macro2::LineColumn;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, ConstParam, Field, ImplItemConst, ImplItemFn, ImplItemType, ItemConst, ItemEnum, ItemFn, ItemImpl,
-    ItemMacro, ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemType, ItemUnion, ItemUse, Macro, PatIdent,
+    Attribute, ConstParam, ExprMethodCall, Field, ImplItemConst, ImplItemFn, ImplItemType, ItemConst, ItemEnum, ItemFn,
+    ItemImpl, ItemMacro, ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemType, ItemUnion, ItemUse, Macro, PatIdent,
     TraitItemConst, TraitItemFn, TypeParam, UseGlob, UseName, UseRename, Variant, Visibility,
 };
 
 use crate::expansion::{attributes, expressions};
+use crate::outline::paths_of;
 use crate::place::Place;
-use crate::syntax::{is_crate_root, last_name, names, plain, use_paths};
+use crate::project::Project;
+use crate::syntax::{is_crate_root, is_storage_call, last_name, names, plain, use_paths};
 use crate::violation::Violation;
 
 /// The violations of the Rust file at `path`, relative to `root`.
-pub(crate) fn violations(root: &Path, path: &str) -> Vec<Violation> {
+pub(crate) fn violations(root: &Path, project: &Project, path: &str) -> Vec<Violation> {
     match fs::read_to_string(root.join(path)) {
-        Ok(text) => check(path, Place::of(root, path), &text),
+        Ok(text) => check(path, Place::of(project, path), &text),
         Err(error) => vec![Violation { path: path.to_owned(), line: 1, message: format!("cannot be read: {error}") }],
     }
 }
 
 /// The violations of the Rust source `text`, read from `path`, at its place in the project.
-fn check(path: &str, place: Option<Place>, text: &str) -> Vec<Violation> {
+fn check(path: &str, place: Option<Place<'_>>, text: &str) -> Vec<Violation> {
     let mut checker = Checker::new(path, place);
     checker.layout(text);
     checker.target();
 
     match syn::parse_file(text) {
-        Ok(file) => checker.visit_file(&file),
+        Ok(file) => checker.file(&file),
         Err(error) => checker.flag(error.span().start().line, format!("does not parse: {error}")),
     }
 
@@ -43,35 +45,32 @@ fn check(path: &str, place: Option<Place>, text: &str) -> Vec<Violation> {
 
 /// Walks a file and collects its violations.
 #[derive(Debug)]
-struct Checker<'path> {
+struct Checker<'path, 'project> {
     path: &'path str,
     is_crate_root: bool,
-    place: Option<Place>,
+    place: Option<Place<'project>>,
     trait_impl: bool,
     public_use: bool,
-    /// The modules written in the file around this place.
-    depth: usize,
     /// Where the attributes already read start: an expression of a macro call holds some of those of the call.
     attributes: BTreeSet<LineColumn>,
     found: Vec<Violation>,
 }
 
-impl<'path> Checker<'path> {
-    fn new(path: &'path str, place: Option<Place>) -> Self {
+impl<'path, 'project> Checker<'path, 'project> {
+    fn new(path: &'path str, place: Option<Place<'project>>) -> Self {
         Self {
             path,
             is_crate_root: is_crate_root(Path::new(path)),
             place,
             trait_impl: false,
             public_use: false,
-            depth: 0,
             attributes: BTreeSet::new(),
             found: Vec::new(),
         }
     }
 }
 
-impl<'ast> Visit<'ast> for Checker<'_> {
+impl<'ast> Visit<'ast> for Checker<'_, '_> {
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         self.function(&node.sig, &node.block);
         self.parameters(&node.sig);
@@ -100,7 +99,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         let outer = self.trait_impl;
         self.trait_impl = node.trait_.is_some();
         self.twin(&node.attrs, node.items.is_empty());
-        visit::visit_item_impl(self, node);
+        self.of_type(&paths_of(&node.self_ty), |checker| visit::visit_item_impl(checker, node));
         self.trait_impl = outer;
     }
 
@@ -133,9 +132,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         }
 
         self.name(&node.ident);
-        self.depth += 1;
-        visit::visit_item_mod(self, node);
-        self.depth -= 1;
+        self.within(&node.ident, |checker| visit::visit_item_mod(checker, node));
     }
 
     fn visit_item_use(&mut self, node: &'ast ItemUse) {
@@ -165,10 +162,21 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         self.name(&node.rename);
     }
 
+    fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
+        // `<App>::storage`.
+        if node.qself.is_some() && last_name(&node.path) == "storage" {
+            self.named_storage(node.span().start().line);
+        }
+
+        visit::visit_expr_path(self, node);
+    }
+
     fn visit_path(&mut self, node: &'ast syn::Path) {
         // A name alone is one of the file, such as a variable.
         if node.segments.len() > 1 {
             self.used(&names(node), node.span().start().line);
+        } else {
+            self.used_name(&names(node), node.span().start().line);
         }
 
         visit::visit_path(self, node);
@@ -186,6 +194,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         self.visit_path(&node.path);
 
         self.opaque(&last_name(&node.path), node.bang_token.span.start().line);
+        self.expanded(&last_name(&node.path), node.bang_token.span.start().line);
 
         for attribute in attributes(node.tokens.clone()) {
             self.visit_attribute(&attribute);
@@ -203,6 +212,14 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         for rule in &rules {
             self.visit_block(&rule.body);
         }
+    }
+
+    fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
+        if is_storage_call(node) {
+            self.asked(node.method.span().start().line);
+        }
+
+        visit::visit_expr_method_call(self, node);
     }
 
     fn visit_pat_ident(&mut self, node: &'ast PatIdent) {
@@ -235,7 +252,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
     fn visit_item_struct(&mut self, node: &'ast ItemStruct) {
         self.declared(&node.ident);
-        visit::visit_item_struct(self, node);
+        self.of_type(&[vec![plain(&node.ident)]], |checker| visit::visit_item_struct(checker, node));
     }
 
     fn visit_item_enum(&mut self, node: &'ast ItemEnum) {
@@ -274,5 +291,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
 #[cfg(test)]
 mod role_tests;
+#[cfg(test)]
+mod shop_tests;
 #[cfg(test)]
 mod tests;

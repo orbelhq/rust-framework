@@ -1,3 +1,6 @@
+use crate::crates::Crates;
+use crate::storage::{is_given, is_storage, opens};
+
 /// What a file of a project never uses, by its name or by its layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Role {
@@ -5,8 +8,45 @@ pub(crate) struct Role {
     /// The other files and layers of its domain that it never uses.
     pub(crate) never: &'static [&'static str],
     knows_http: bool,
-    knows_storage: bool,
+    pub(crate) tables: Tables,
     reach: Reach,
+}
+
+/// What a file does with the tables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tables {
+    /// It has none, whatever stands between.
+    Closed,
+    /// It reads a row and writes the values of one, and has no table.
+    Mapped,
+    /// It only gives the storage to what opens the tables, and names nothing of it.
+    Hands,
+    /// It also names what it gives.
+    Binds,
+    /// It opens them, and gives none.
+    Opens,
+    /// It opens them for the service.
+    Free,
+    /// It opens them behind a port.
+    Adapter,
+    /// It fills them.
+    Seeds,
+}
+
+impl Tables {
+    /// Tells whether what this file declares leads to the tables once it opens one.
+    pub(crate) const fn is_led(self) -> bool {
+        matches!(self, Self::Free | Self::Adapter)
+    }
+
+    /// Tells whether the file only gives the storage.
+    pub(crate) const fn is_given(self) -> bool {
+        matches!(self, Self::Hands | Self::Binds)
+    }
+
+    pub(crate) const fn is_opened(self) -> bool {
+        matches!(self, Self::Opens | Self::Free | Self::Adapter | Self::Seeds)
+    }
 }
 
 /// How far from the domain a file goes.
@@ -21,21 +61,22 @@ enum Reach {
 }
 
 /// A role that knows neither HTTP nor the storage.
-const PLAIN: Role = Role { name: "", never: &[], knows_http: false, knows_storage: false, reach: Reach::System };
+const PLAIN: Role = Role { name: "", never: &[], knows_http: false, tables: Tables::Closed, reach: Reach::System };
 
 /// The files of a flat domain.
-const FILES: [Role; 5] = [
-    Role { name: "routes", knows_http: true, ..PLAIN },
+const FILES: [Role; 6] = [
+    Role { name: "routes", knows_http: true, tables: Tables::Hands, ..PLAIN },
+    Role { name: "jobs", never: &["routes", "handlers", "response"], tables: Tables::Hands, ..PLAIN },
     Role { name: "handlers", never: &["routes"], knows_http: true, ..PLAIN },
     Role { name: "params", never: &["routes", "handlers", "response", "service"], ..PLAIN },
     Role { name: "response", never: &["routes", "handlers", "service"], ..PLAIN },
-    Role { name: "service", never: &["routes", "handlers", "response"], knows_storage: true, ..PLAIN },
+    Role { name: "service", never: &["routes", "handlers", "response"], tables: Tables::Opens, ..PLAIN },
 ];
 /// The model, and the files that a service adds, such as a query or the client of another API.
 const MODEL: Role = Role {
     name: "model",
     never: &["routes", "handlers", "params", "response", "service"],
-    knows_storage: true,
+    tables: Tables::Free,
     ..PLAIN
 };
 /// The layers of a domain, and the module that binds them.
@@ -47,9 +88,9 @@ const LAYERS: [Role; 5] = [
         ..PLAIN
     },
     Role { name: "application", never: &["infrastructure", "http", "module"], reach: Reach::Ports, ..PLAIN },
-    Role { name: "infrastructure", never: &["http", "module"], knows_http: true, knows_storage: true, ..PLAIN },
+    Role { name: "infrastructure", never: &["http", "module"], knows_http: true, tables: Tables::Adapter, ..PLAIN },
     Role { name: "http", never: &["infrastructure", "module"], knows_http: true, ..PLAIN },
-    Role { name: "module", knows_http: true, knows_storage: true, ..PLAIN },
+    Role { name: "module", knows_http: true, tables: Tables::Binds, ..PLAIN },
 ];
 /// The file that declares the domain, and exports what the others use.
 pub(crate) const EXPORTS: Role =
@@ -58,8 +99,12 @@ pub(crate) const EXPORTS: Role =
 pub(crate) const LIST: Role = Role { name: "list", knows_http: true, ..PLAIN };
 /// A middleware of `src/bootstrap/middleware/`, which holds for every domain.
 pub(crate) const MIDDLEWARE: Role = Role { name: "middleware", knows_http: true, ..PLAIN };
-/// What starts the API, and the seeds: they use a domain as another one does.
-pub(crate) const START: Role = Role { name: "start", knows_http: true, knows_storage: true, ..PLAIN };
+/// What sets the API in `src/bootstrap/`: the core, the seeds and the migrations, without the domains.
+pub(crate) const SETTINGS: Role = Role { name: "settings", knows_http: true, tables: Tables::Binds, ..PLAIN };
+/// What starts the program: it uses a domain as another one does.
+pub(crate) const START: Role = Role { name: "start", ..SETTINGS };
+/// A seed, which uses a domain as another one does.
+pub(crate) const SEEDS: Role = Role { name: "seeds", tables: Tables::Seeds, ..START };
 
 /// The names of the standard library, of which `core` and `alloc` are parts.
 const STANDARD: [&str; 3] = ["std", "core", "alloc"];
@@ -114,9 +159,6 @@ const HTTP: [&str; 37] = [
     "openapi",
     "testing",
 ];
-/// The names of `orbel` that open a table.
-const STORAGE: [&str; 5] = ["DatabaseSessions", "Pool", "Storage", "Table", "Transaction"];
-
 impl Role {
     /// The role of a file in its domain: that of its layer, or that of its name.
     pub(crate) fn of(module: &[String]) -> Self {
@@ -135,19 +177,19 @@ impl Role {
         }
     }
 
-    /// Why the role does not use this path of a crate: `dependencies` are those of the project.
-    pub(crate) fn concern(self, path: &[String], dependencies: &[String]) -> Option<String> {
+    /// Why the role does not use this path, from its crate.
+    pub(crate) fn concern(self, path: &[String], crates: &Crates) -> Option<String> {
         let (first, second) = (path.first()?, path.get(1).map(String::as_str).unwrap_or_default());
         let named = if first == "orbel" { second } else { first };
 
         if self.is_pure() {
-            return outside(path, dependencies).map(|reached| impure(&reached));
+            return outside(path, crates).map(|reached| impure(&reached));
         }
 
         let http = (!self.knows_http && is_http(first, second))
             .then(|| format!("`{named}` is of HTTP, which is not for {}", self.who()));
 
-        http.or_else(|| self.refused_storage(first, second).then(|| storage_message(named)))
+        http.or_else(|| self.refuses_storage(path, crates).then(|| storage_message(named)))
             .or_else(|| self.refused_system(first, second))
     }
 
@@ -163,12 +205,18 @@ impl Role {
         Some(format!("`{reached}` is not for {}: the infrastructure reaches the system", self.who()))
     }
 
-    fn refused_storage(self, first: &str, second: &str) -> bool {
-        !self.knows_storage && is_storage(first, second)
+    /// Tells whether the role does not name this part of the storage.
+    fn refuses_storage(self, path: &[String], crates: &Crates) -> bool {
+        match self.tables {
+            Tables::Opens | Tables::Free | Tables::Adapter | Tables::Seeds => false,
+            Tables::Binds => is_storage(path, crates) && !is_given(path),
+            Tables::Mapped => opens(path, crates),
+            Tables::Closed | Tables::Hands => is_storage(path, crates),
+        }
     }
 }
 
-fn storage_message(name: &str) -> String {
+pub(crate) fn storage_message(name: &str) -> String {
     format!("`{name}` is storage, which only the service or the infrastructure of a domain uses")
 }
 
@@ -178,14 +226,14 @@ pub(crate) fn impure(name: &str) -> String {
 }
 
 /// What a path of a pure domain leaves it for: a dependency, or what the standard library does outside.
-fn outside(path: &[String], dependencies: &[String]) -> Option<String> {
+fn outside(path: &[String], crates: &Crates) -> Option<String> {
     let (first, inner) = path.split_first()?;
 
     if STANDARD.contains(&first.as_str()) {
         return reached(inner).map(|module| format!("{first}::{module}"));
     }
 
-    dependencies.iter().find(|name| *name == first && *name != DERIVES).cloned()
+    (crates.is_listed(first) && first != DERIVES).then(|| first.clone())
 }
 
 /// What a path of the standard library reaches beside computing, after `std`. `std::time` alone gives its clocks too.
@@ -218,9 +266,4 @@ fn system(first: &str, second: &str) -> Option<String> {
 
 fn is_http(first: &str, second: &str) -> bool {
     HTTP_CRATES.contains(&first) || (first == "orbel" && HTTP.contains(&second))
-}
-
-/// A model still derives `sqlx::FromRow`.
-fn is_storage(first: &str, second: &str) -> bool {
-    (first == "orbel" && STORAGE.contains(&second)) || (first == "sqlx" && second != "FromRow")
 }

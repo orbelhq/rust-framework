@@ -122,6 +122,8 @@ An answer sent again says `Idempotent-Replayed: true`. `App::run` reads the tabl
 | `source.rs`, `source/`, `condition.rs` | The walk through the syntax tree of a Rust file: `rules.rs` says what is refused, `attributes.rs` which attributes, `condition.rs` which `cfg` |
 | `meter.rs`, `signature.rs`, `expansion.rs`, `macros.rs`, `syntax.rs` | The complexity, the statements, the lines and the nesting of a function; its parameters, without the extractors of a handler, and whether it lists routes; the code that a macro call or a `macro_rules!` holds; what a path is |
 | `names.rs`, `place.rs`, `role.rs` | The vague names; the place of a file in its project; the role of each file of a domain, flat or in layers, and of `src/bootstrap/`, and what it may name |
+| `project.rs`, `outline.rs`, `outline/`, `scope.rs`, `crates.rs` | The code of `src/` as a whole: the items of each file and what they name; what a name is in the end, through the imports; the crates, and those that reach a database |
+| `storage.rs`, `leads.rs`, `held.rs`, `held/`, `exposed.rs` | What is storage; what leads to the tables, and the ports on them; what a file does with a value that reaches them; what a service gives of its own |
 | `pins.rs`, `manifest.rs`, `versions.rs` | The files that must equal their copy in `orbel-check/config/`; what a `Cargo.toml` loosens; the versions of the `orbel` crates |
 
 ## Modules of `orbel-console`

@@ -8,19 +8,27 @@
 
 mod command;
 mod condition;
+mod crates;
 mod expansion;
+mod exposed;
 mod files;
+mod held;
+mod leads;
 mod macros;
 mod manifest;
 mod meter;
 mod names;
+mod outline;
 mod pins;
 mod place;
+mod project;
 mod role;
+mod scope;
 #[cfg(test)]
 mod scratch;
 mod signature;
 mod source;
+mod storage;
 mod strict;
 mod syntax;
 mod task;

@@ -1,0 +1,242 @@
+//@ src/lib.rs
+mod bootstrap;
+mod kernel;
+mod orders;
+mod parcels;
+mod users;
+
+pub use bootstrap::api;
+
+fn opened(app: &orbel::App) -> bool {
+    app.storage().pool().is_ok() // want: only given here
+}
+//@ src/main.rs
+fn main() {
+    app::kernel::rows();
+    let rows = app::users::rows::UserRows::new(); // want: `UserRows` leads to the tables
+}
+//@ src/bootstrap.rs
+mod app;
+mod jobs;
+mod middleware;
+mod routes;
+
+pub use routes::api;
+//@ src/kernel.rs
+//! What belongs to no domain, with other names for what the crates give.
+
+use orbel as core;
+use sqlx::PgPool;
+
+pub(crate) use core::Table as Shelf;
+pub(crate) use orbel::Json as Body;
+pub(crate) use orbel::StoreError;
+
+extern crate sqlx as driver;
+
+pub(crate) const POOLS: Option<driver::PgPool> = None;
+
+pub(crate) struct Hits {
+    pool: PgPool,
+    most: u32,
+}
+
+impl Hits {
+    pub(crate) fn new(storage: &orbel::Storage) -> Self {
+        connected(storage)
+    }
+
+    pub(crate) fn with_limit(self, most: u32) -> Self {
+        Self { most, ..self }
+    }
+
+    pub(crate) async fn count(&self) -> i64 {
+        0
+    }
+}
+
+pub(crate) struct Audit;
+
+impl orbel::Model for Audit {}
+
+impl Audit {
+    pub(crate) fn all(app: &orbel::App) {
+        orbel::Table::<Self>::new(app.storage());
+    }
+}
+
+mod driver_of {
+    use sqlx;
+
+    pub(crate) fn deep() {
+        sqlx::query("SELECT 1");
+    }
+}
+
+pub(crate) use driver_of::deep;
+
+pub(crate) struct Clock;
+
+impl Clock {
+    pub(crate) fn storage_of(&self) -> u8 {
+        0
+    }
+}
+
+pub(crate) fn storage_of(app: &orbel::App) -> &orbel::Storage {
+    app.storage()
+}
+
+pub(crate) fn rows() {}
+
+pub(crate) fn counted() -> u8 {
+    let storage_of = 1;
+    storage_of
+}
+
+pub(crate) fn printed(app: &orbel::App) {
+    println!("{:?}", app.storage());
+}
+
+macro_rules! table {
+    ($app:expr) => {
+        orbel::Table::new($app.storage())
+    };
+}
+
+pub(crate) use table;
+
+pub(crate) fn with<T, U>(value: T, read: impl FnOnce(T) -> U) -> U {
+    read(value)
+}
+
+pub(crate) struct Keep<T>(pub(crate) T);
+
+pub(crate) trait Opened {
+    fn opened(&self) -> u8;
+}
+
+impl Opened for orbel::App {
+    fn opened(&self) -> u8 {
+        self.storage().pool()
+    }
+}
+
+pub(crate) trait Clocked {}
+
+pub(crate) union Shared {
+    storage: &'static orbel::Storage,
+}
+
+pub(crate) enum Either {
+    Pool(PgPool),
+}
+
+pub(crate) static SHARED: std::sync::OnceLock<PgPool> = std::sync::OnceLock::new();
+
+//@ src/prelude.rs
+pub(crate) use crate::kernel::Clocked as _;
+pub(crate) use crate::kernel::Opened as _;
+//@ src/bootstrap/app.rs
+use orbel::{App, Config, DatabaseSessions, Throttle};
+
+use crate::database::seeds;
+use crate::kernel::{Clock, Hits, storage_of};
+use crate::users;
+use crate::users::UserService; // want: `users` is not for the settings
+use crate::users::UserError;
+
+pub(super) fn app(config: Config) -> App {
+    let app = App::new(config).migrations(sqlx::migrate!("src/database/migrations")).seeds(seeds::users);
+    let sessions = DatabaseSessions::new(app.storage());
+    let storage = app.storage().clone();
+    let hits = Hits::new(&storage).with_limit(3);
+    let shared = std::sync::Arc::new(hits);
+
+    app.session_store(sessions).layer(Throttle::shared(shared)).problems(UserError::problem)
+}
+
+async fn opened(app: &App) {
+    let storage = app.storage();
+    storage.begin().await; // want: only given here
+    let pool = app.storage().replica().pool(); // want: only given here
+    Hits::new(app.storage()).count().await; // want: only given here
+    let hits = Hits::new(storage);
+    hits.with_limit(1).count().await; // want: only given here
+    let held = Some(hits);
+    held.map(|hits| hits.count()); // want: only given here
+    Some(app.storage()).map(|storage| storage.pool()); // want: only given here
+    let open = || app.storage(); // want: only given here
+    match app.storage() {
+        storage => storage.pool(), // want: only given here
+    };
+}
+
+fn passed(app: &App) {
+    let storage = app.storage();
+    if let Ok(found) = storage_of(app).pool() {} // want: only given here
+    orbel::Storage::pool(storage); // want: `Storage` is storage
+    App::storage(app); // want: `App` is storage
+    <App>::storage(app).pool(); // want: storage
+    storage_of(app).pool(); // want: only given here
+    app.keep(app.storage()); // want: only given here
+}
+
+fn apart(app: &App) {
+    let storage = app.storage();
+    let pair = (app.storage(), 1);
+    pair.0.pool(); // want: only given here
+    println!("{:?}", app.storage().pool()); // want: only given here
+    let shelf = crate::kernel::Shelf::new(storage); // want: `Table` is storage
+    sqlx::query("DELETE FROM users"); // want: `sqlx` is storage
+    users::routes(app); // want: `users` is not for the settings
+    Clock.storage_of();
+}
+
+fn given(storage: &orbel::Storage) -> Hits {
+    storage.pool(); // want: only given here
+    Hits::new(storage)
+}
+//@ src/bootstrap/jobs.rs
+use orbel::Pool; // want: `Pool` is storage
+
+fn read(pool: &Pool) {}
+//@ src/bootstrap/middleware/audit.rs
+use orbel::App;
+
+use crate::kernel::Hits; // want: `Hits` leads to the tables
+
+fn audit(app: &App) {
+    app.storage(); // want: `storage()` is storage
+}
+//@ src/bootstrap/routes.rs
+use orbel::{App, Config};
+
+use super::app::app;
+use crate::orders;
+use crate::users::{self, jobs};
+
+pub fn api(config: Config) -> App {
+    app(config).version(1, users::routes).version(1, orders::routes).jobs(jobs)
+}
+
+fn opened(app: App) -> App {
+    app.version(1, |app| app.storage().pool()) // want: `storage()` is storage
+}
+//@ src/bin/import.rs
+use orbel::App;
+
+async fn import(app: &App) {
+    app::users::UserService::new(app.storage()).find(1).await;
+    app.storage().pool(); // want: only given here
+}
+//@ src/database/seeds/users.rs
+use orbel::{Seeder, StoreError, Table};
+
+use crate::users::UserService;
+use crate::users::rows::UserRows; // want: `UserRows` leads to the tables
+
+pub(crate) async fn users(seeder: &mut Seeder) -> Result<(), StoreError> {
+    UserService::new(seeder.storage()).create().await;
+    Table::new(seeder.storage()).create().await
+}

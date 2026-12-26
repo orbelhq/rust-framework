@@ -1,8 +1,6 @@
 2: `std::env` is not for the layer domain, which uses only itself and what computes
 2: `std::fs` is not for the layer domain, which uses only itself and what computes
 4: `orbel` is not for the layer domain, which uses only itself and what computes
-4: `orbel` is not for the layer domain, which uses only itself and what computes
-4: `orbel` is not for the layer domain, which uses only itself and what computes
 5: `sqlx` is not for the layer domain, which uses only itself and what computes
 7: `application` is not for the layer domain
 8: `infrastructure` is not for the layer domain
