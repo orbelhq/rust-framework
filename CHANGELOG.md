@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-26
+
 ### Fixed
 
 - With SQLite, the writes wait in the order in which they came, and no longer hold a connection meanwhile. Under many
