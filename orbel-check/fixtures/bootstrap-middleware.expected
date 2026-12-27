@@ -6,3 +6,5 @@
 10: `users` is not for a middleware of the API: it uses HTTP and the core
 10: `orders` is not for a middleware of the API: it uses HTTP and the core
 10: `users` is not for a middleware of the API: it uses HTTP and the core
+11: `users` is not for a middleware of the API: it uses HTTP and the core
+11: `orders` is not for a middleware of the API: it uses HTTP and the core

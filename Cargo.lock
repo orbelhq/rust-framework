@@ -1480,6 +1480,7 @@ dependencies = [
  "jsonschema",
  "matchit",
  "mime",
+ "orbel-macros",
  "percent-encoding",
  "schemars",
  "sea-query",
@@ -1531,6 +1532,17 @@ dependencies = [
  "tokio",
  "toml",
  "walkdir",
+]
+
+[[package]]
+name = "orbel-macros"
+version = "1.7.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_json",
+ "syn 3.0.10",
+ "tempfile",
 ]
 
 [[package]]

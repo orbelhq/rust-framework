@@ -2,14 +2,14 @@ use std::fs;
 use std::path::{Component, Path};
 
 use crate::project::Project;
-use crate::role::{EXPORTS, LIST, MIDDLEWARE, Role, SEEDS, SETTINGS, START, Tables, impure, storage_message};
+use crate::role::{EXPORTS, MIDDLEWARE, Role, SEEDS, SETTINGS, START, Tables, impure, storage_message};
 
 /// The files that make a module of `src/` a domain: flat, or in layers.
 const ENTRIES: [&str; 3] = ["routes.rs", "service.rs", "module.rs"];
 /// What a domain keeps for itself: another one calls its service or its use cases.
 const PRIVATE: [&str; 7] = ["routes", "jobs", "handlers", "response", "module", "infrastructure", "http"];
-/// What the list of the domains takes of each one.
-const LISTED: [&str; 2] = ["routes", "jobs"];
+/// What the settings of the API take of a domain: its routes out of every version, which only the project can place.
+const WEBHOOKS: &str = "webhooks";
 /// Where a file of a project sits: `src/users/service.rs`, `src/orders/http/handlers.rs` or `src/bootstrap/app.rs`.
 #[derive(Debug, Clone)]
 pub(crate) struct Place<'project> {
@@ -145,10 +145,6 @@ impl<'project> Place<'project> {
 
         let (name, rest) = inner.split_first()?;
 
-        if self.role == LIST {
-            return self.unlisted(domain, name, rest);
-        }
-
         if [MIDDLEWARE, SETTINGS].contains(&self.role) {
             return self.shared(domain, inner);
         }
@@ -157,21 +153,19 @@ impl<'project> Place<'project> {
             .then(|| format!("`{domain}::{name}` is the entry of another domain: call its service instead"))
     }
 
-    /// Refuses a domain to what holds for all of them, but for the errors that the start of the API answers.
+    /// Refuses a domain to what holds for all of them, but for its webhooks and the errors that the start of the API
+    /// answers.
     fn shared(&self, domain: &str, inner: &[String]) -> Option<String> {
         let is_domain = self.project.domains.iter().any(|known| known == domain);
-        let is_error = self.role == SETTINGS && inner.iter().any(|name| name.ends_with("Error"));
-        let whose = if self.role == SETTINGS { "the settings" } else { "a middleware" };
+        let is_given = inner.iter().any(|name| name.ends_with("Error")) || inner == [WEBHOOKS];
+        let is_taken = self.role == SETTINGS && is_given;
+        let whose = if self.role == SETTINGS {
+            "the settings of the API, which use the errors of a domain and its `webhooks` alone"
+        } else {
+            "a middleware of the API: it uses HTTP and the core"
+        };
 
-        (is_domain && !is_error).then(|| format!("`{domain}` is not for {whose} of the API: it uses HTTP and the core"))
-    }
-
-    /// Refuses what the list of the domains does not need.
-    fn unlisted(&self, domain: &str, name: &str, rest: &[String]) -> Option<String> {
-        let is_domain = self.project.domains.iter().any(|known| known == domain);
-
-        (is_domain && !(LISTED.contains(&name) && rest.is_empty()))
-            .then(|| format!("`{domain}::{name}` is not for the list of the domains: it takes `{domain}::routes`"))
+        (is_domain && !is_taken).then(|| format!("`{domain}` is not for {whose}"))
     }
 }
 
@@ -198,7 +192,6 @@ pub(crate) fn role(module: &[String], domains: &[String]) -> Option<Role> {
 fn bootstrap(inner: &[&str]) -> Role {
     match inner {
         [] => START,
-        ["routes"] => LIST,
         ["middleware", ..] => MIDDLEWARE,
         _ => SETTINGS,
     }

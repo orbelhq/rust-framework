@@ -3,71 +3,70 @@ use std::path::Path;
 use time::{Date, UtcDateTime};
 
 use crate::command::VersionChange;
-use crate::edit::{Call, calls, end_of, inserted};
+use crate::edit::{calls, end_of, inserted};
 use crate::output::{Failure, Output};
 use crate::project::{format, read, write};
 
-/// The file of the project that declares the domains of each version.
-pub(crate) const API: &str = "src/bootstrap/routes.rs";
+/// The file of the project that says what it adds to Orbel, in its function `configure`.
+pub(crate) const APP: &str = "src/bootstrap/app.rs";
 
 pub(crate) fn change(folder: &Path, change: VersionChange) -> Result<Output, Failure> {
-    let code = read(folder, API)?;
+    let code = read(folder, APP)?;
     let (code, next) = match change {
         VersionChange::New => started(&code)?,
         VersionChange::Deprecate { version, sunset } => deprecated(&code, version, sunset)?,
     };
-    let changed = [(API.to_owned(), code)];
+    let changed = [(APP.to_owned(), code)];
     changed.iter().try_for_each(|file| write(folder, file))?;
     format(folder)?;
 
     Ok(Output::written(&changed, &next))
 }
 
-/// The number of the last version of the API, 0 when it has none.
+/// The number of the last version that the API opens: 1 when the project says nothing.
 pub(crate) fn last(code: &str) -> Result<u32, Failure> {
-    Ok(calls(code, "version")?.iter().map(|call| call.version).max().unwrap_or_default())
+    Ok(calls(code, "versions")?.first().map_or(1, |call| call.version))
 }
 
-/// The code with the routes of one more domain, after the others of the version.
-pub(crate) fn served(code: &str, version: u32, routes: &str) -> Result<String, Failure> {
-    let calls = calls(code, "version")?;
-    let after = calls.iter().rfind(|call| call.version == version).or_else(|| calls.last());
-    let missing = || Failure::new(format!("{API} declares no API: its function `api` returns the `App`."));
-    let place = after.map_or_else(|| end_of("api", code), |call| Ok(Some(call.place.end)))?.ok_or_else(missing)?;
+/// The code that opens the versions up to this one, before the line that ends one of them.
+pub(crate) fn opened(code: &str, version: u32) -> Result<String, Failure> {
+    let opening = format!("\n.versions({version})");
+    let mut code = code.to_owned();
 
-    Ok(inserted(code, place, &format!("\n.version({version}, {routes})")))
+    if let Some(call) = calls(&code, "versions")?.first() {
+        code.replace_range(call.place.clone(), &opening);
+
+        return Ok(code);
+    }
+
+    let ended = calls(&code, "deprecate")?.first().map(|call| call.place.start);
+
+    Ok(inserted(&code, ended.map_or_else(|| end(&code), Ok)?, &opening))
 }
 
-/// The code with the next version, which serves the domains of the last one.
+/// Where the API that the project configures ends.
+pub(crate) fn end(code: &str) -> Result<usize, Failure> {
+    end_of("configure", code)?
+        .ok_or_else(|| Failure::new(format!("{APP} declares no API: its function `configure` returns the `App`.")))
+}
+
+/// The code with the next version, where each domain answers as in the last one.
 fn started(code: &str) -> Result<(String, String), Failure> {
-    let calls = calls(code, "version")?;
-    let end = calls.last().map(|call| call.place.end);
-    let end = end.ok_or_else(|| Failure::new(format!("{API} has no `.version(1, ...)` to start from.")))?;
     let last = last(code)?;
-    let copied = calls.iter().filter(|call| call.version == last).map(|call| next(code, call));
-    let copied: String = copied.collect();
+    let next = last + 1;
 
     Ok((
-        inserted(code, end, &copied),
-        format!("Change in v{} only what breaks clients; v{last} keeps working.", last + 1),
+        opened(code, next)?,
+        format!(
+            "v{next} answers as v{last}: export `routes_v{next}` from a domain that changes. v{last} keeps working."
+        ),
     ))
-}
-
-/// The same call for the version that follows its own.
-fn next(code: &str, call: &Call) -> String {
-    let arguments: Vec<&str> = call.arguments.iter().filter_map(|argument| code.get(argument.clone())).collect();
-
-    format!("\n.version({}, {})", call.version + 1, arguments.join(", "))
 }
 
 /// The code that announces the end of a version, from today unless it was announced before.
 fn deprecated(code: &str, version: u32, sunset: Option<Date>) -> Result<(String, String), Failure> {
     let today = UtcDateTime::now().date();
-
-    if sunset.is_some_and(|sunset| sunset <= today) {
-        return Err(Failure::new("The version must stop answering after today."));
-    }
-
+    check(last(code)?, version, sunset.is_none_or(|sunset| sunset > today))?;
     let earlier = calls(code, "deprecate")?.into_iter().find(|call| call.version == version);
     let since = earlier.as_ref().and_then(|call| code.get(call.arguments.first()?.clone()));
     let since = since.map_or_else(|| format!("\"{today}\""), str::to_owned);
@@ -76,15 +75,16 @@ fn deprecated(code: &str, version: u32, sunset: Option<Date>) -> Result<(String,
     kept.replace_range(earlier.map_or(0..0, |call| call.place), "");
     let announcement = format!("\n.deprecate({version}, {since}, {stop})");
 
-    Ok((inserted(&kept, end_of_version(&kept, version)?, &announcement), told(version, sunset)))
+    Ok((inserted(&kept, end(&kept)?, &announcement), told(version, sunset)))
 }
 
-/// Where the last domain of a version ends.
-fn end_of_version(code: &str, version: u32) -> Result<usize, Failure> {
-    let last = calls(code, "version")?.into_iter().rfind(|call| call.version == version);
-    let missing = || Failure::new(format!("{API} has no `.version({version}, ...)`: give a version of the API."));
+/// Refuses to end a version that the API does not open, or before tomorrow.
+fn check(last: u32, version: u32, ends_later: bool) -> Result<(), Failure> {
+    if !(1..=last).contains(&version) {
+        return Err(Failure::new(format!("The last version is {last}: give a version of the API.")));
+    }
 
-    last.map(|call| call.place.end).ok_or_else(missing)
+    if ends_later { Ok(()) } else { Err(Failure::new("The version must stop answering after today.")) }
 }
 
 fn told(version: u32, sunset: Option<Date>) -> String {

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use orbel::{App, Config, NoContent, Routes, delete, get};
+use orbel::{App, Config, Domain, NoContent, Routes, delete, get};
 use orbel_console::{Console, Outcome};
 use serde_json::{Value, json};
 
@@ -21,6 +21,7 @@ fn api(config: Config) -> App {
     App::new(config)
         .version(1, users)
         .routes(|_| Routes::new([get("/webhook", nothing)]))
+        .domains([Domain::new("orders").entry(2, |_| Routes::new([]))])
         .migrations(sqlx::migrate!("tests/migrations"))
 }
 
@@ -124,13 +125,17 @@ async fn lists_the_routes() -> Test {
         "tool": false, "input": { "type": "object", "properties": {}, "required": [] },
     });
 
-    assert_eq!(answer(&["routes"]).await?.pointer("/routes/2"), Some(&webhook));
+    let routes = answer(&["routes"]).await?;
+
+    assert_eq!(routes.pointer("/routes/2"), Some(&webhook));
+    assert_eq!(routes.get("pending"), Some(&json!(["orders::routes_v2"])));
     assert_eq!(
         shown(&["routes"]).await?,
         "METHOD  PATH       VERSION  HANDLER  SUMMARY\n\
          GET     /v1/users  1        nothing  List the users\n\
          DELETE  /v1/users  1        nothing\n\
-         GET     /webhook            nothing\n"
+         GET     /webhook            nothing\n\
+         Not served, as its version is not open: orders::routes_v2\n"
     );
     Ok(())
 }

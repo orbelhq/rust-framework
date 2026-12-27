@@ -88,15 +88,19 @@ wrong field, and an unknown id `404`, all as RFC 9457 problem details. A `GET` a
 `If-Match` on a `PATCH` or a `DELETE` whose handler gives its `Precondition` to the service, it answers `412` when
 someone changed the resource in between, so that no client overwrites a change it has not seen.
 
-`src/bootstrap/routes.rs` lists the domains of each version:
+Nothing lists the domains: Orbel finds them in `src/`, and serves the `routes` that each one exports under `/v1`.
+`src/lib.rs` declares their modules, then calls the macro that writes the function `api`:
 
 ```rust
-pub fn api(config: Config) -> App {
-    app(config).version(1, users::routes)
-}
+mod bootstrap;
+mod users;
+
+orbel::project!();
 ```
 
-`app`, in `src/bootstrap/app.rs`, holds what every version shares, such as the `Throttle`, the migrations and the seeds.
+`configure`, in `src/bootstrap/app.rs`, holds what the project adds to Orbel, such as the `Throttle`, the migrations and
+the seeds. `app.versions(2)` opens `/v2` there: a domain that changes exports `routes_v2`, and any other answers in it as
+in version 1.
 
 `api(config).run()` serves it, and `Console::new(api).run()` is the `orbel` command of the project.
 

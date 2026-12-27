@@ -5,7 +5,7 @@ mod orders;
 mod parcels;
 mod users;
 
-pub use bootstrap::api;
+orbel::project!();
 
 fn opened(app: &orbel::App) -> bool {
     app.storage().pool().is_ok() // want: only given here
@@ -19,9 +19,8 @@ fn main() {
 mod app;
 mod jobs;
 mod middleware;
-mod routes;
 
-pub use routes::api;
+pub use app::configure;
 //@ src/kernel.rs
 //! What belongs to no domain, with other names for what the crates give.
 
@@ -138,7 +137,7 @@ pub(crate) static SHARED: std::sync::OnceLock<PgPool> = std::sync::OnceLock::new
 pub(crate) use crate::kernel::Clocked as _;
 pub(crate) use crate::kernel::Opened as _;
 //@ src/bootstrap/app.rs
-use orbel::{App, Config, DatabaseSessions, Throttle};
+use orbel::{App, DatabaseSessions, Throttle};
 
 use crate::database::seeds;
 use crate::kernel::{Clock, Hits, storage_of};
@@ -146,14 +145,14 @@ use crate::users;
 use crate::users::UserService; // want: `users` is not for the settings
 use crate::users::UserError;
 
-pub(super) fn app(config: Config) -> App {
-    let app = App::new(config).migrations(sqlx::migrate!("src/database/migrations")).seeds(seeds::users);
+pub(crate) fn configure(app: App) -> App {
+    let app = app.migrations(sqlx::migrate!("src/database/migrations")).seeds(seeds::users);
     let sessions = DatabaseSessions::new(app.storage());
     let storage = app.storage().clone();
     let hits = Hits::new(&storage).with_limit(3);
     let shared = std::sync::Arc::new(hits);
 
-    app.session_store(sessions).layer(Throttle::shared(shared)).problems(UserError::problem)
+    app.session_store(sessions).layer(Throttle::shared(shared)).problems(UserError::problem).routes(users::webhooks)
 }
 
 async fn opened(app: &App) {
@@ -208,20 +207,6 @@ use crate::kernel::Hits; // want: `Hits` leads to the tables
 
 fn audit(app: &App) {
     app.storage(); // want: `storage()` is storage
-}
-//@ src/bootstrap/routes.rs
-use orbel::{App, Config};
-
-use super::app::app;
-use crate::orders;
-use crate::users::{self, jobs};
-
-pub fn api(config: Config) -> App {
-    app(config).version(1, users::routes).version(1, orders::routes).jobs(jobs)
-}
-
-fn opened(app: App) -> App {
-    app.version(1, |app| app.storage().pool()) // want: `storage()` is storage
 }
 //@ src/bin/import.rs
 use orbel::App;

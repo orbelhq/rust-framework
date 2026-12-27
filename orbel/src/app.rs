@@ -9,6 +9,7 @@ use tower_sessions_core::SessionStore;
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::deprecation::{Deprecation, Deprecations};
+use crate::domains::{Versions, under};
 use crate::health::{Checks, Fault};
 use crate::router::{Middleware, Route, Routes};
 use crate::server::log;
@@ -57,6 +58,7 @@ pub struct App {
     pub(crate) session_table: Option<DatabaseSessions>,
     pub(crate) layers: Vec<Around>,
     pub(crate) routes: Vec<Route>,
+    pub(crate) versions: Versions,
     pub(crate) deprecations: Deprecations,
     migrations: Option<Migrator>,
     pub(crate) seeds: Seeds,
@@ -74,6 +76,7 @@ impl App {
             session_table: None,
             layers: Vec::new(),
             routes: Vec::new(),
+            versions: Versions::default(),
             deprecations: Deprecations::default(),
             migrations: None,
             seeds: Vec::new(),
@@ -130,13 +133,13 @@ impl App {
         self
     }
 
-    /// Serves the routes of a domain under `/v{number}`: `version(1, users::routes)`, with a line for each domain.
-    /// A path without a version takes that of the `Accept-Version` header.
+    /// Serves routes under `/v{number}`, for an API whose domains have no folder: [`project!`](crate::project) serves
+    /// those of a project. A path without a version takes that of the `Accept-Version` header.
     #[must_use]
     pub fn version(mut self, number: u32, routes: impl FnOnce(&Self) -> Routes) -> Self {
-        let prefix = format!("/v{number}");
-        let declared: Vec<_> = routes(&self).guarded().map(|route| route.under(&prefix)).collect();
-        self.routes.extend(declared);
+        let declared = routes(&self);
+        self.routes.extend(under(number, declared));
+        self.versions.name(number);
         self
     }
 

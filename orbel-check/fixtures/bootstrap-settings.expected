@@ -1,7 +1,8 @@
-3: `users` is not for the settings of the API: it uses HTTP and the core
-4: `users` is not for the settings of the API: it uses HTTP and the core
-5: `users` is not for the settings of the API: it uses HTTP and the core
-6: `orders` is not for the settings of the API: it uses HTTP and the core
-10: `users` is not for the settings of the API: it uses HTTP and the core
-10: `orders` is not for the settings of the API: it uses HTTP and the core
-10: `users` is not for the settings of the API: it uses HTTP and the core
+3: `users` is not for the settings of the API, which use the errors of a domain and its `webhooks` alone
+4: `users` is not for the settings of the API, which use the errors of a domain and its `webhooks` alone
+5: `users` is not for the settings of the API, which use the errors of a domain and its `webhooks` alone
+6: `orders` is not for the settings of the API, which use the errors of a domain and its `webhooks` alone
+10: `users` is not for the settings of the API, which use the errors of a domain and its `webhooks` alone
+10: `orders` is not for the settings of the API, which use the errors of a domain and its `webhooks` alone
+10: `users` is not for the settings of the API, which use the errors of a domain and its `webhooks` alone
+11: `orders` is not for the settings of the API, which use the errors of a domain and its `webhooks` alone

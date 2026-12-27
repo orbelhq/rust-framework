@@ -3,11 +3,12 @@
 This page says how the core is organised: what a request goes through, what each module holds and where to extend it.
 The rules that a change follows are in [AGENTS.md](AGENTS.md).
 
-The workspace has three published crates, and `xtask`, which only calls the second one:
+The workspace has four published crates, and `xtask`, which only calls `orbel-check`:
 
 | Crate | Holds | Used by |
 | --- | --- | --- |
 | `orbel` | The framework: the routes, the inputs, the answers, the storage, the sessions | The API of a project |
+| `orbel-macros` | `project!`, the macro that finds the domains of a project | `orbel`, which gives it to a project |
 | `orbel-check` | The strict rules and the tasks of `cargo xtask` | This repository and each project |
 | `orbel-console` | The `orbel` command of a project | The binary `orbel` of a project |
 
@@ -103,6 +104,7 @@ SQLite waits for. PostgreSQL and MySQL lock rows, and have no turns.
 | File of `orbel/src/` | Holds |
 | --- | --- |
 | `app.rs`, `api.rs` | `App`, which declares the versions, the middlewares, the migrations and the seeds; `Api`, the whole as one service of tower |
+| `domains.rs` | `App::versions`, which opens the versions, and `App::domains`, which serves each `Domain` in them |
 | `server.rs`, `health.rs` | `Api::run` and `Api::serve`: `axum-server` with the timeouts that `axum::serve` cannot set, a graceful stop, and the log on the standard output; `/health` and `/ready` |
 | `router.rs`, `router/`, `version.rs` | `Routes<S>`, a list of `Route<S>` that `get`, `post`... write, and its groups; the check of their paths, whose types are those of the handler; `Accept-Version` |
 | `handler.rs`, `extract.rs` | `RouteHandler`, a handler of Axum of up to five extractors that Orbel describes, with what the compiler says of any other function; `Path`, `Query`, `Json`, `Form`, `Paging`, whose rejections are a `Problem` |
@@ -123,6 +125,13 @@ SQLite waits for. PostgreSQL and MySQL lock rows, and have no turns.
 | `cache.rs` | `Cache`: one file for each key, written apart then renamed |
 | `session.rs`, `token.rs` | `Sessions` in the cache, or in a `SessionStore` of tower-sessions that several servers share, such as `DatabaseSessions`, `Session<T>` as an argument of a handler, the guard of `require_session`; the application keeps its own users and passwords |
 | `testing.rs` | `Client`: requests without a server, to an API whose SQLite database, cache and uploads last as long as the test |
+
+## Modules of `orbel-macros`
+
+| File of `orbel-macros/src/` | Holds |
+| --- | --- |
+| `project.rs` | The function `api` that `project!` writes, for the domains that `src/` holds |
+| `domain.rs` | The entries that a domain exports, by version, and what it refuses |
 
 ## Modules of `orbel-check`
 
@@ -149,7 +158,7 @@ SQLite waits for. PostgreSQL and MySQL lock rows, and have no turns.
 | `api.rs`, `document.rs` | `make api`: a domain for each resource of an OpenAPI document |
 | `schema.rs`, `samples.rs`, `literal.rs` | The code of a field of the document, its examples, and a value written as Rust code |
 | `version.rs` | The start and the end of a version |
-| `project.rs`, `edit.rs` | The files of the project, read, written and laid out; the lines that declare a domain or a version |
+| `project.rs`, `edit.rs` | The files of the project, read, written and laid out; the lines that declare a domain or open a version |
 
 A template follows the skeleton: its code must pass `cargo xtask check` there.
 

@@ -35,6 +35,10 @@ pub(crate) fn resource(document: &Value, of: &Collection<'_>) -> Result<Resource
         return Err(String::from("its path is not the plural of a model, such as product-lines"));
     }
 
+    if of.version == 0 {
+        return Err(String::from("its version is not 1 or later"));
+    }
+
     let fields = fields(&body(document, of.post)?)?;
 
     Ok(Resource { names, fields, version: of.version })

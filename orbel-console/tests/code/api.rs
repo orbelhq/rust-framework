@@ -121,20 +121,28 @@ async fn leaves_a_domain_that_exists() -> Test {
 async fn adds_each_domain_to_its_version() -> Test {
     let project = project()?;
     made_in(&project, &json!({ "/v2/pigs": named(), "/v1/dogs": named(), "/v2/cats": named() })).await?;
-    let api: String = read(&project, "src/bootstrap/routes.rs")?.split_whitespace().collect();
+    let app = read(&project, "src/bootstrap/app.rs")?;
 
-    assert!(api.contains(".version(2,pigs::routes).version(2,cats::routes).version(1,dogs::routes)"), "{api}");
+    assert_eq!(app.matches(".versions(2)").count(), 1, "{app}");
+    assert!(read(&project, "src/pigs.rs")?.ends_with("pub(crate) use routes::routes_v2;\n"));
+    assert!(read(&project, "src/cats/routes.rs")?.contains("fn routes_v2(app: &App) -> Routes {"));
+    assert!(read(&project, "src/dogs.rs")?.ends_with("pub(crate) use routes::routes;\n"));
     Ok(())
 }
 
 #[tokio::test]
 async fn fails_when_it_refuses_a_domain_and_writes_the_others() -> Test {
     let project = project()?;
-    write(&project, "openapi.json", &json!({ "paths": { "/v1/dogs": named(), "/v1/cow": named() } }).to_string())?;
+    write(
+        &project,
+        "openapi.json",
+        &json!({ "paths": { "/v0/pigs": named(), "/v1/dogs": named(), "/v1/cow": named() } }).to_string(),
+    )?;
     let made = orbel(&project, &["make", "api"]).await;
 
     assert_eq!((made.code, made.output.as_str()), (1, ""));
     assert!(made.errors.contains("\nNot written: /v1/cow: its path is not the plural"), "{}", made.errors);
+    assert!(made.errors.contains("\nNot written: /v0/pigs: its version is not 1 or later"), "{}", made.errors);
     assert!(project.path().join("src/dogs.rs").exists());
     Ok(())
 }
@@ -144,8 +152,8 @@ async fn tells_that_there_is_nothing_to_write() -> Test {
     let project = project()?;
     write(&project, "openapi.json", &json!({ "paths": { "/v1/cow": named() } }).to_string())?;
     let refused = orbel(&project, &["make", "api"]).await;
-    write(&project, "src/bootstrap/routes.rs", "")?;
-    let broken = made_in(&project, &json!({ "/v1/dogs": named() })).await?;
+    write(&project, "src/bootstrap/app.rs", "fn app() { configure(1) }\nfn configure() { app(1); }\n")?;
+    let broken = made_in(&project, &json!({ "/v2/dogs": named() })).await?;
 
     assert!(refused.errors.starts_with("Not written: /v1/cow: "), "{refused:?}");
     assert!(broken.pointer("/refused/0/reason").is_some_and(|reason| reason.to_string().contains("declares no API")));

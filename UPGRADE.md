@@ -3,9 +3,50 @@
 Each version that requires a change in your code has a section here, newest first. The complete list of what changed is
 in [CHANGELOG.md](CHANGELOG.md).
 
-The three crates move together: write the new version after the `=` of
+The crates move together: write the new version after the `=` of
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
+
+## From 1.x to 2.0
+
+Orbel finds the domains itself: a module of `src/` that exports `routes` is served.
+
+1. Delete `src/bootstrap/routes.rs`.
+2. In `src/bootstrap/app.rs`, replace the function `app` by `configure`, which receives the `App` and adds to it.
+3. In `src/bootstrap.rs`, keep `mod app;` and write `pub(crate) use app::configure;`.
+4. In `src/lib.rs`, replace `pub use bootstrap::api;` by `orbel::project!();`, which writes the function `api`.
+5. In `build.rs`, watch the whole code, `cargo::rerun-if-changed=src`: Cargo then sees a domain that `src/lib.rs` does not
+   declare.
+
+```rust
+// 1.x, src/bootstrap/routes.rs
+pub fn api(config: Config) -> App {
+    app(config)
+        .version(1, users::routes)
+        .version(1, orders::routes)
+        .version(2, users::routes_v2)
+        .version(2, orders::routes)
+        .routes(payments::routes)
+}
+
+// 2.0, src/bootstrap/app.rs
+pub(crate) fn configure(app: App) -> App {
+    app.versions(2)
+        .layer(Throttle::new(60, Duration::from_mins(1)))
+        .migrations(sqlx::migrate!("src/database/migrations"))
+        .routes(payments::webhooks)
+}
+```
+
+- `.versions(2)` opens versions 1 and 2. A project with version 1 alone does not write it.
+- In version 2, a domain answers with the `routes_v2` that it exports, or else as in version 1. One that must leave version
+  2 has a `routes_v2` without a route.
+- A domain that 1.x listed in version 2 only renames its `routes` to `routes_v2`: it would answer under `/v1` too.
+- A second domain for version 2, such as `src/users_v2.rs`, moves to `src/users/`, whose `routes.rs` gains `routes_v2`: a
+  module that exports `routes` is served from version 1.
+- The domains answer in the alphabetical order of their names, which is that of the documentation.
+- Rename the function of the routes without a version to `webhooks`: `routes` is served under each version.
+- `App::version` stays, for an API whose domains have no folder, such as that of a test.
 
 ## From 1.6.1 to 1.7.0
 

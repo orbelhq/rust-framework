@@ -66,9 +66,11 @@ pub(crate) fn routes(api: &Api) -> Output {
     let columns = ["method", "path", "version", "handler", "summary"];
     let row = |route: &Value| columns.iter().filter_map(|column| route.get(*column)).map(plain).collect();
     let rows = iter::once(columns.map(str::to_uppercase).to_vec()).chain(listed.iter().map(row));
-    let text = aligned(&rows.collect::<Vec<_>>());
+    let table = aligned(&rows.collect::<Vec<_>>());
+    let pending = api.pending().iter().map(|entry| format!("\nNot served, as its version is not open: {entry}"));
+    let text = iter::once(table).chain(pending).collect::<String>();
 
-    Output::new(json!({ "routes": listed }), text)
+    Output::new(json!({ "routes": listed, "pending": api.pending() }), text)
 }
 
 fn described(endpoint: &Endpoint) -> Value {
