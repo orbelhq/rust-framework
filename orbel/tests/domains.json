@@ -1,0 +1,19 @@
+{
+  "about": "What the core serves for the domains of a project. An entry is written name:version, in the form that each language gives it, where version 1 has no suffix; a suffix that is no version is given as it is written, `routes:V02`. `opened` is app.versions(n), 1 when the project says nothing. `served` lists, for each version, the entry that answers for each domain, in order. `pending` lists the entries whose version is not open yet. `refused` says that the API does not start. `controller` and `model` are files of these roles, and `interfaces/controller` one in the layer.",
+  "cases": [
+    {"name": "an empty project serves an empty version 1", "opened": 1, "domains": {}, "served": {"1": []}, "pending": []},
+    {"name": "the domains are served in the order of their names", "opened": 1, "domains": {"users": ["routes:1"], "orders": ["module:1"]}, "served": {"1": ["orders module:1", "users routes:1"]}, "pending": []},
+    {"name": "the module of a domain answers in place of its routes", "opened": 1, "domains": {"orders": ["routes:1", "module:1"]}, "served": {"1": ["orders module:1"]}, "pending": []},
+    {"name": "a version that is not open is never public", "opened": 1, "domains": {"orders": ["module:1"], "users": ["routes:1", "routes:2"]}, "served": {"1": ["orders module:1", "users routes:1"]}, "pending": ["users routes:2"]},
+    {"name": "a domain that does not change is carried over", "opened": 2, "domains": {"orders": ["module:1"], "users": ["routes:1", "routes:2"]}, "served": {"1": ["orders module:1", "users routes:1"], "2": ["orders module:1", "users routes:2"]}, "pending": []},
+    {"name": "a domain may start in a later version", "opened": 3, "domains": {"users": ["routes:2"]}, "served": {"1": [], "2": ["users routes:2"], "3": ["users routes:2"]}, "pending": []},
+    {"name": "two entries of one version are refused", "opened": 1, "domains": {"users": ["routes:1", "routes:1"]}, "refused": true},
+    {"name": "a domain with a controller and no entry is refused", "opened": 1, "domains": {"users": ["controller"]}, "refused": true},
+    {"name": "a folder that answers no request needs no entry", "opened": 1, "domains": {"money": ["model"]}, "served": {"1": []}, "pending": []},
+    {"name": "an entry written V0 is refused", "opened": 1, "domains": {"users": ["routes:1", "routes:V0"]}, "refused": true},
+    {"name": "an entry written V1 is refused", "opened": 1, "domains": {"users": ["routes:1", "routes:V1"]}, "refused": true},
+    {"name": "an entry written V02 is refused", "opened": 1, "domains": {"users": ["routes:1", "routes:V02"]}, "refused": true},
+    {"name": "an entry replaces the one before, whatever its kind", "opened": 2, "domains": {"orders": ["module:1", "routes:2"]}, "served": {"1": ["orders module:1"], "2": ["orders routes:2"]}, "pending": []},
+    {"name": "layers without a module are refused", "opened": 1, "domains": {"orders": ["interfaces/controller"]}, "refused": true}
+  ]
+}

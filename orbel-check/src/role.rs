@@ -95,8 +95,6 @@ const LAYERS: [Role; 5] = [
 /// The file that declares the domain, and exports what the others use.
 pub(crate) const EXPORTS: Role =
     Role { name: "exports", never: &["handlers", "response", "infrastructure", "http"], ..PLAIN };
-/// `src/bootstrap/routes.rs`, the list of the domains.
-pub(crate) const LIST: Role = Role { name: "list", knows_http: true, ..PLAIN };
 /// A middleware of `src/bootstrap/middleware/`, which holds for every domain.
 pub(crate) const MIDDLEWARE: Role = Role { name: "middleware", knows_http: true, ..PLAIN };
 /// What sets the API in `src/bootstrap/`: the core, the seeds and the migrations, without the domains.

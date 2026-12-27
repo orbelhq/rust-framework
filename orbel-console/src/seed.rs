@@ -7,13 +7,11 @@ use orbel_check::vague_word;
 use serde_json::{Map, json};
 use syn::Ident;
 
-use crate::edit::{end_of, imported, inserted, seeded};
+use crate::edit::{imported, inserted, seeded};
 use crate::output::{Failure, Output};
 use crate::project::{Source, create, format, read, write};
 use crate::resource::filled;
-
-/// The file of the project that sets what every domain shares, and the seeds.
-const APP: &str = "src/bootstrap/app.rs";
+use crate::version::{APP, end};
 
 /// The file of the project that declares its modules: only the root of a crate may hold `pub(crate) mod seeds`.
 const LIBRARY: &str = "src/lib.rs";
@@ -75,9 +73,7 @@ fn declared(name: &str, folder: &Path) -> Result<Source, Failure> {
 /// The API with one more seed, after the others.
 fn run_by_the_api(name: &str, folder: &Path) -> Result<Source, Failure> {
     let code = read(folder, APP)?;
-    let missing = || Failure::new(format!("{APP} declares no API: its function `app` returns the `App`."));
-    let end = end_of("app", &code)?.ok_or_else(missing)?;
-    let code = inserted(&code, end, &format!("\n.seeds(seeds::{name})"));
+    let code = inserted(&code, end(&code)?, &format!("\n.seeds(seeds::{name})"));
     let import = "database::seeds";
 
     Ok((APP.to_owned(), if code.contains(import) { code } else { imported(&code, import)? }))

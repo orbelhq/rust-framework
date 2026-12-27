@@ -35,11 +35,35 @@ async fn runs_each_seed_after_the_others() -> Test {
 }
 
 #[tokio::test]
+async fn imports_the_seeds_after_what_the_project_imports() -> Test {
+    let configure = "pub(crate) fn configure(app: App) -> App {\n    app\n}\n";
+    let imports = [
+        ("use crate::kernel::Hits;\n\n", "use crate::database::seeds;\nuse crate::kernel::Hits;\n\npub"),
+        ("", "use crate::database::seeds;\n\npub"),
+    ];
+
+    for (written, expected) in imports {
+        let project = project()?;
+        write(&project, "src/bootstrap/app.rs", &format!("{written}{configure}"))?;
+        orbel(&project, &["make", "seed", "users"]).await;
+        let app = read(&project, "src/bootstrap/app.rs")?;
+
+        assert!(app.starts_with(expected), "{app}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn writes_nothing_that_it_cannot_finish() -> Test {
     let cases = [
         ("src/database/seeds/orders.rs", "", "src/database/seeds/orders.rs already exists."),
         ("src/lib.rs", "mod database {}\n", "src/lib.rs has a `mod database` without `mod seeds { ... }` in it."),
-        ("src/bootstrap/app.rs", "", "src/bootstrap/app.rs declares no API: its function `app` returns the `App`."),
+        (
+            "src/bootstrap/app.rs",
+            "",
+            "src/bootstrap/app.rs declares no API: its function `configure` returns the `App`.",
+        ),
     ];
 
     for (path, code, refusal) in cases {

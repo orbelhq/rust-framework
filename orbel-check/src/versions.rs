@@ -1,7 +1,7 @@
 use toml::{Table, Value};
 
 /// The crates that hold the rules, and that share one version.
-const CRATES: [&str; 3] = ["orbel", "orbel-check", "orbel-console"];
+const CRATES: [&str; 4] = ["orbel", "orbel-check", "orbel-console", "orbel-macros"];
 /// The version that they share, that of these rules.
 const VERSION: &str = concat!("=", env!("CARGO_PKG_VERSION"));
 /// What makes a dependency another crate than the one of its name on crates.io.

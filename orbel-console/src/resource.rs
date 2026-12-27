@@ -9,13 +9,13 @@ use toml::Table;
 
 use crate::command::Asking;
 use crate::dialect::Dialect;
-use crate::edit::{declared, imported};
+use crate::edit::declared;
 use crate::field::Field;
 use crate::migration;
 use crate::names::Names;
 use crate::output::{Failure, Output};
 use crate::project::{self, Source, format, read, write};
-use crate::version::{API, last, served};
+use crate::version::{APP, last, opened};
 
 /// The files of a domain and their templates: `*` stands for its module, `?` for its model.
 const TEMPLATES: [(&str, &str); 8] = [
@@ -43,17 +43,16 @@ pub(crate) const NEXT: &str = "Create its table: cargo orbel migrate";
 pub(crate) struct Resource {
     pub(crate) names: Names,
     pub(crate) fields: Vec<Field>,
-    /// The version that serves it.
+    /// The first version that serves it.
     pub(crate) version: u32,
 }
 
 /// The folder of the project, and its settings, which say what its database is.
 pub(crate) type Project<'a> = (&'a Path, &'a Config);
 
-/// Writes the domain that a line asks for, in the last version.
+/// Writes the domain that a line asks for, in version 1 and each later one.
 pub(crate) fn make(Asking { names, fields }: Asking, project: Project<'_>) -> Result<Output, Failure> {
-    let version = last(&read(project.0, API)?)?.max(1);
-    let written = create(&Resource { names, fields, version }, project)?;
+    let written = create(&Resource { names, fields, version: 1 }, project)?;
     format(project.0)?;
 
     Ok(Output::written(&written, NEXT))
@@ -68,7 +67,7 @@ fn present(resource: &Resource, folder: &Path) -> Option<String> {
     TEMPLATES.iter().map(|(path, _)| placed(path, &resource.names)).find(|path| folder.join(path).exists())
 }
 
-/// Writes a domain, its table and its test, and adds its routes to its version; the files that it writes, whose code is
+/// Writes a domain, its table and its test, and opens its version; the files that it writes, whose code is
 /// to format.
 ///
 /// Nothing is written when a file of the domain exists, or when the project is not laid out as the skeleton is.
@@ -119,11 +118,19 @@ pub(crate) fn filled(template: &str, words: &Value) -> Result<String, Failure> {
 
 /// What the templates read.
 fn words(Resource { names, fields, version }: &Resource, library: &str) -> Value {
+    let entry = if *version == 1 { String::from("routes") } else { format!("routes_v{version}") };
     // A test changes the first field that has two values.
     let changed = fields.iter().position(Field::has_two_samples).unwrap_or_default();
 
-    Serde(json!({ "names": names, "fields": fields, "version": version, "library": library, "changed": changed }))
-        .into()
+    Serde(json!({
+        "names": names,
+        "fields": fields,
+        "version": version,
+        "entry": entry,
+        "library": library,
+        "changed": changed,
+    }))
+    .into()
 }
 
 /// The name of the library of the project, as its tests import it.
@@ -141,14 +148,19 @@ fn table(Resource { names, fields, .. }: &Resource, (folder, config): Project<'_
     migration::next(folder, &format!("create_{}", names.module), &dialect.table(names, fields))
 }
 
-/// The files of the project that declare the domain, its routes and its test.
+/// The files of the project that declare the domain and its test, and the one that opens its version.
 fn registered(Resource { names, version, .. }: &Resource, folder: &Path) -> Result<Vec<Source>, Failure> {
     let module = &names.module;
     let library = declared(&read(folder, "src/lib.rs")?, module)?;
-    let api = served(&imported(&read(folder, API)?, module)?, *version, &format!("{module}::routes"))?;
     let tests = declared(&tests(folder)?, module)?;
+    let mut registered = vec![(String::from("src/lib.rs"), library), (TESTS.to_owned(), tests)];
+    let app = read(folder, APP)?;
 
-    Ok(vec![(String::from("src/lib.rs"), library), (API.to_owned(), api), (TESTS.to_owned(), tests)])
+    if *version > last(&app)? {
+        registered.push((APP.to_owned(), opened(&app, *version)?));
+    }
+
+    Ok(registered)
 }
 
 /// The code of the program of the tests, which the first domain starts.

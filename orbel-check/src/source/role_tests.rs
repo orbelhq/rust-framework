@@ -14,7 +14,7 @@ fn project(name: &str) -> io::Result<PathBuf> {
     let root = scratch::folder(name)?;
     fs::write(root.join("Cargo.toml"), MANIFEST)?;
 
-    for (module, file) in [("users", "routes.rs"), ("orders", "module.rs"), ("bootstrap", "routes.rs")] {
+    for (module, file) in [("users", "routes.rs"), ("orders", "module.rs"), ("bootstrap", "app.rs")] {
         let folder = root.join("src").join(module);
         fs::create_dir_all(&folder)?;
         fs::write(folder.join(file), "")?;
@@ -91,7 +91,6 @@ fn keeps_the_start_of_the_api_out_of_the_domains() -> io::Result<()> {
     let started = include_str!("../../fixtures/bootstrap-start.expected");
     let middleware = include_str!("../../fixtures/bootstrap-middleware.expected");
 
-    assert_eq!(report_in("src/bootstrap/routes.rs", uses)?, include_str!("../../fixtures/bootstrap-routes.expected"));
     assert_eq!(report_in("src/bootstrap/app.rs", uses)?, include_str!("../../fixtures/bootstrap-settings.expected"));
     assert_eq!(report_in("src/database/seeds/users.rs", uses)?, started);
     assert_eq!(report_in("src/bootstrap/middleware/audit.rs", uses)?, middleware);

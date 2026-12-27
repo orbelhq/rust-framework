@@ -3,8 +3,8 @@
 The single source of rules for every agent and every human. `CLAUDE.md`, `.github/copilot-instructions.md` and
 `.cursor/rules/project.mdc` only point here: never copy a rule into them.
 
-This is the core of the Orbel framework for Rust: the library crate `orbel`, the checker `orbel-check` and
-`orbel-console`, the command of a project.
+This is the core of the Orbel framework for Rust: the library crate `orbel`, its macro in `orbel-macros`, the
+checker `orbel-check` and `orbel-console`, the command of a project.
 Application code never lives here: it lives in a project started from the skeleton `orbelhq/rust`, whose
 `cargo xtask check` runs the same `orbel-check`.
 
@@ -143,7 +143,11 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) before your first change, and keep it tr
   clocks, and `thiserror`, which only derives), `application`, which reaches the system by the ports of the domain,
   `infrastructure`, which queries the tables, `http`, which calls the use cases and never a port, and `module.rs`, which
   binds them.
-  `src/bootstrap/routes.rs` lists the domains, and the rest of `src/bootstrap/` names none. The same check holds them.
+  `src/bootstrap/` names no domain, but for its `webhooks`, routes out of every version, and its errors. The same check
+  holds them.
+- `orbel::project!()` finds the domains of a project in `src/`, when its crate is compiled: one with handlers and no
+  entry, or an entry that names no version, stops the build. The cases of `orbel/tests/domains.json` are those of every
+  language ([contract](https://github.com/orbelhq/.github/blob/main/contract/domains.json)).
 - Files use `name.rs` next to `name/`, never `mod.rs` (clippy `mod_module_files`).
 - Dependencies are explicit: a function receives what it uses. No global mutable state.
 - HTTP belongs to Axum, tower and tower-http: use what they bring before you write a part of it, and never a trait of

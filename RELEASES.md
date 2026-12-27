@@ -1,7 +1,7 @@
 # Releases
 
-The crates `orbel`, `orbel-check` and `orbel-console` have one version, which the skeleton (`orbelhq/rust`) follows in its
-major and minor numbers. They follow [Semantic Versioning](https://semver.org).
+The crates `orbel`, `orbel-macros`, `orbel-check` and `orbel-console` have one version, which the skeleton
+(`orbelhq/rust`) follows in its major and minor numbers. They follow [Semantic Versioning](https://semver.org).
 
 ## Version numbers
 

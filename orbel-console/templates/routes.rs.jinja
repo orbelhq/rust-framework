@@ -3,11 +3,11 @@ use orbel::{App, Routes, delete, get, patch, post};
 use super::handlers;
 use super::service::{{ names.model }}Service;
 
-/// The routes of the {{ names.many }}: `src/bootstrap/routes.rs` lists them in a version.
+/// The routes of the {{ names.many }}, that Orbel serves as their module exports them.
 ///
 /// They are open to anyone: before you put the API online, protect those that change something with
 /// `.require_session()`.
-pub(crate) fn routes(app: &App) -> Routes {
+pub(crate) fn {{ entry }}(app: &App) -> Routes {
     Routes::new([
         get("/{{ names.path }}", handlers::list).summary("List the {{ names.many }}"),
         post("/{{ names.path }}", handlers::create).summary("Create {{ names.one }}"),

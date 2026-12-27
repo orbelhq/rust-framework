@@ -140,7 +140,7 @@ pub(crate) enum Make {
         /// What it adds, such as `orders`.
         name: String,
     },
-    /// Create a domain and its table, in the last version: `make resource Product name:string price:number`.
+    /// Create a domain and its table, from version 1: `make resource Product name:string price:number`.
     Resource(Asking),
     /// Create a domain for each `POST /v1/products` of an `OpenAPI` document, with the rules of its body.
     ///

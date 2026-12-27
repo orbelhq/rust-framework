@@ -7,5 +7,6 @@ use crate::orders::http::handlers;
 use crate::database::seeds;
 
 fn routes(app: App) -> App {
-    app.version(1, users::routes).version(1, crate::orders::routes).seeds(seeds::users).with(users::User::new())
+    app.version(1, users::routes).version(1, crate::orders::routes).seeds(seeds::users).with(users::User::new());
+    app.routes(users::webhooks).routes(crate::orders::http::webhooks)
 }

@@ -6,6 +6,25 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `app.versions(2)` opens the versions of the API, 1 alone without it. A domain answers in version 2 with the `routes_v2`
+  that it exports, or else as in version 1. `orbel routes` names the entries whose version is not open, `pending` in its
+  JSON.
+- The crate `orbel-macros`, which holds the macro `orbel::project!()`. A project names only `orbel`.
+
+### Changed
+
+- **Breaking:** Orbel finds the domains in `src/`: `src/bootstrap/routes.rs` is gone. `orbel::project!()`, in `src/lib.rs`,
+  writes the function `api`, and `src/bootstrap/app.rs` has a function `configure` for what the project adds. A domain with
+  handlers that exports no `routes`, or an entry that names no version, such as `routes_v1`, does not compile. See
+  [UPGRADE.md](UPGRADE.md#from-1x-to-20).
+- **Breaking:** `orbel version new` writes `.versions(2)` in `src/bootstrap/app.rs`, in place of a copy of the domains, and
+  `orbel make resource` serves its domain from version 1. `orbel make api` opens the version of each path that it reads,
+  where every other domain answers too, and refuses one under `/v0`.
+- **Breaking:** the strict rules refuse every domain in `src/bootstrap/`, but its errors and its `webhooks`: the routes of a
+  domain without a version are given by this function.
+
 ## [1.7.0] - 2026-12-27
 
 ### Changed

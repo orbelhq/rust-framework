@@ -154,7 +154,7 @@ jobs:
       - name: The core of this repository in the skeleton
         run: |
           printf '[patch.crates-io]\n' >> "$HOME/.cargo/config.toml"
-          for crate in orbel orbel-check orbel-console; do
+          for crate in orbel orbel-check orbel-console orbel-macros; do
             printf '%s = { path = "%s" }\n' "$crate" "$GITHUB_WORKSPACE/$crate" >> "$HOME/.cargo/config.toml"
           done
           version=$(cargo pkgid --package orbel | sed 's/.*[#@]//')
@@ -191,7 +191,7 @@ jobs:
 
       - name: No duplicated code in the crates
         run: >-
-          tools/jscpd/node_modules/.bin/jscpd orbel/src orbel-check/src orbel-console/src
+          tools/jscpd/node_modules/.bin/jscpd orbel/src orbel-check/src orbel-console/src orbel-macros/src
           --min-lines 5 --min-tokens 70 --exit-code 1 --no-tips --reporters console
 
   single-commit:

@@ -36,4 +36,8 @@ pub enum RouteError {
          links a page not written as https://..."
     )]
     Deprecation(u32),
+    /// A line names this version, or it is the first one, and [`App::versions`](crate::App::versions) does not open it
+    /// to the domains.
+    #[error("version {0} is not open: write `.versions({0})` in the function `configure`")]
+    Closed(u32),
 }

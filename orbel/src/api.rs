@@ -67,6 +67,7 @@ pub struct Api {
     pub(crate) config: Arc<Config>,
     pub(crate) openapi: Arc<Value>,
     pub(crate) endpoints: Arc<[Endpoint]>,
+    pub(crate) pending: Arc<[String]>,
     pub(crate) readiness: Readiness,
     pub(crate) seeds: Arc<Seeds>,
 }
@@ -88,6 +89,13 @@ impl Api {
     #[must_use]
     pub fn endpoints(&self) -> &[Endpoint] {
         &self.endpoints
+    }
+
+    /// The entries of the domains that answer nobody, such as `users::routes_v2`: [`App::versions`] does not open their
+    /// version yet.
+    #[must_use]
+    pub fn pending(&self) -> &[String] {
+        &self.pending
     }
 
     /// The tables of the API.
@@ -138,8 +146,7 @@ impl App {
     ///
     /// The first route that can never answer as it is written, or the first version whose deprecation makes no sense.
     pub fn build(mut self) -> Result<Api, RouteError> {
-        let paths = Paths::new(&self.routes)?;
-        self.routes.iter().try_for_each(Route::check)?;
+        let paths = self.checked()?;
         self.routes = self.deprecations.announce(self.routes)?;
         let Document { openapi, inputs, kinds } = document(&self.config, &self.routes)?;
         self.routes = self.routes.into_iter().map(|route| completed(&openapi, route)).collect();
@@ -155,9 +162,19 @@ impl App {
             config: Arc::new(self.config),
             openapi,
             endpoints,
+            pending: self.versions.pending.into(),
             readiness,
             seeds: self.seeds.into(),
         })
+    }
+
+    /// The paths of the routes, once each of them can answer as it is written.
+    fn checked(&self) -> Result<Paths, RouteError> {
+        self.versions.check()?;
+        let paths = Paths::new(&self.routes)?;
+        self.routes.iter().try_for_each(Route::check)?;
+
+        Ok(paths)
     }
 
     fn readiness(&self) -> Readiness {
