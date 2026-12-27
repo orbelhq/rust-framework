@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-27
+
 ### Changed
 
 - Rust 1.98 or later is required, and the strict rules pin Rust 1.98.1. Its Clippy also refuses the `async` of a method of
