@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- Rust 1.98 or later is required, and the strict rules pin Rust 1.98.1. Its Clippy also refuses the `async` of a method of
+  a trait that awaits nothing. `UPGRADE.md` tells what to change.
+
+### Fixed
+
+- A project no longer fails to compile on macOS 27, with the error `mis-aligned LINKEDIT`: Rust 1.97 could write
+  libraries that this system refuses.
+
 ## [1.6.1] - 2026-12-26
 
 ### Fixed

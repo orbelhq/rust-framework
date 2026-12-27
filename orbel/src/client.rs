@@ -1,3 +1,4 @@
+use std::future::ready;
 use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, FromRequestParts, Request};
@@ -15,8 +16,10 @@ pub struct ClientIp(pub IpAddr);
 impl<S: Sync> FromRequestParts<S> for ClientIp {
     type Rejection = Problem;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Problem> {
-        parts.extensions.get().copied().ok_or_else(|| Problem::internal("the server gave no address of the client"))
+    fn from_request_parts(parts: &mut Parts, _: &S) -> impl Future<Output = Result<Self, Problem>> {
+        let client = parts.extensions.get().copied();
+
+        ready(client.ok_or_else(|| Problem::internal("the server gave no address of the client")))
     }
 }
 

@@ -7,6 +7,21 @@ The three crates move together: write the new version after the `=` of
 `orbel`, `orbel-check` and `orbel-console` in `Cargo.toml`, run `cargo update -p orbel -p orbel-check -p orbel-console`,
 then `cargo xtask check`, which names most of the lines to change.
 
+## From 1.6.1 to 1.7.0
+
+Rust 1.98 or later is required: write `1.98.1` in `rust-toolchain.toml`, `1.98` in the `rust-version` of each `Cargo.toml`,
+and give the image of the `Dockerfile` the same version, `rust:1.98.1-slim-trixie`, with its digest. rustup installs it at
+the next command.
+
+Clippy now refuses the `async` of a method of a trait that awaits nothing, such as an extractor that only reads a header.
+Give its answer ready, `ready` being that of `std::future`:
+
+```rust
+fn from_request_parts(parts: &mut Parts, _: &S) -> impl Future<Output = Result<Self, Problem>> {
+    ready(Ok(Self(parts.headers.get("accept-language").cloned())))
+}
+```
+
 ## From 1.5.2 to 1.6.0
 
 `cargo xtask check` names each line that reaches the storage from a layer that has none. Move the code, not the name:
