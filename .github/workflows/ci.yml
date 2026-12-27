@@ -70,6 +70,31 @@ jobs:
             postgres=postgres://orbel:orbel@127.0.0.1:5432/orbel
             mysql=mysql://root:orbel@127.0.0.1:3306/orbel
 
+  # Files, ports and signals differ there, and the developers work on it: what passes on Linux proves Linux alone. The
+  # coverage stays with the job Verify: the lines of PostgreSQL and MySQL need their servers.
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # The lints too: they only read the code that this system compiles.
+      - name: Format, strict rules and lints
+        run: cargo xtask fast
+
+      - name: Tests and examples
+        run: cargo test --workspace --all-features --locked
+
   # A project enables the databases that it uses: the core has no warning with one alone.
   databases:
     name: Databases
