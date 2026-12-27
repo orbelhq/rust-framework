@@ -83,18 +83,24 @@ const MODEL: Role = Role {
 const LAYERS: [Role; 5] = [
     Role {
         name: "domain",
-        never: &["application", "infrastructure", "http", "module"],
+        never: &["application", "infrastructure", "interfaces", "module"],
         reach: Reach::Nothing,
         ..PLAIN
     },
-    Role { name: "application", never: &["infrastructure", "http", "module"], reach: Reach::Ports, ..PLAIN },
-    Role { name: "infrastructure", never: &["http", "module"], knows_http: true, tables: Tables::Adapter, ..PLAIN },
-    Role { name: "http", never: &["infrastructure", "module"], knows_http: true, ..PLAIN },
+    Role { name: "application", never: &["infrastructure", "interfaces", "module"], reach: Reach::Ports, ..PLAIN },
+    Role {
+        name: "infrastructure",
+        never: &["interfaces", "module"],
+        knows_http: true,
+        tables: Tables::Adapter,
+        ..PLAIN
+    },
+    Role { name: "interfaces", never: &["infrastructure", "module"], knows_http: true, ..PLAIN },
     Role { name: "module", knows_http: true, tables: Tables::Binds, ..PLAIN },
 ];
 /// The file that declares the domain, and exports what the others use.
 pub(crate) const EXPORTS: Role =
-    Role { name: "exports", never: &["handlers", "response", "infrastructure", "http"], ..PLAIN };
+    Role { name: "exports", never: &["handlers", "response", "infrastructure", "interfaces"], ..PLAIN };
 /// A middleware of `src/bootstrap/middleware/`, which holds for every domain.
 pub(crate) const MIDDLEWARE: Role = Role { name: "middleware", knows_http: true, ..PLAIN };
 /// What sets the API in `src/bootstrap/`: the core, the seeds and the migrations, without the domains.

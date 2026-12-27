@@ -40,7 +40,7 @@ fn served(files: &[(&str, &str)]) -> Result<String, Box<dyn Error>> {
 /// The file that holds an entry of a case, and what the domain exports of it.
 fn entry(written: &str) -> (String, String) {
     let Some((kind, version)) = written.split_once(':') else {
-        return (written.replace("interfaces", "http").replace("controller", "handlers"), String::new());
+        return (written.replace("controller", "handlers"), String::new());
     };
     let name = if version == "1" { String::from("routes") } else { format!("routes_v{}", version.replace('V', "")) };
 
@@ -116,8 +116,9 @@ fn says_what_to_write_in_place_of_what_it_refuses() -> Test {
     let unversioned = "`users::routes_v1` names no version: write `routes` for version 1, `routes_v2` for version 2";
 
     assert_eq!(served(&[("users.rs", ""), ("users/handlers/list.rs", "")])?, nobody);
+    assert_eq!(served(&[("users.rs", ""), ("users/http/handlers.rs", "")])?, nobody);
     // Without `src/users.rs`, rustc reads nothing of the folder.
-    assert_eq!(served(&[("users/http/routes.rs", "")])?, nobody);
+    assert_eq!(served(&[("users/interfaces/routes.rs", "")])?, nobody);
     assert_eq!(served(&[("users.rs", "use routes::{routes, routes_v1};")])?, unversioned);
     assert_eq!(served(&[("my-users.rs", "fn routes() {}")])?, "src/my-users.rs has not the name of a module");
     assert!(served(&[("users.rs", "fn {")])?.starts_with("src/users.rs does not parse: "));

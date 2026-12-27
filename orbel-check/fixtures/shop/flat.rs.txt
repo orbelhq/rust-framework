@@ -236,7 +236,7 @@ fn hidden(app: &web::App) {
     mongodb.pow(2);
     crate::kernel::table!(app); // want: `table` leads to the tables
     table!(app); // want: `table` leads to the tables
-    others::http::routes(); // want: `orders::http` is the entry of another domain
+    others::interfaces::routes(); // want: `orders::interfaces` is the entry of another domain
     others::rows::OrderRows::new(); // want: `OrderRows` leads to the tables
     crate::kernel::sqlx::query("SELECT 1");
     rusqlite::Connection::open("users"); // want: `rusqlite` is storage

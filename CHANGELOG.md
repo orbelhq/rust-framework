@@ -19,6 +19,8 @@ All notable changes to this project are documented in this file. The format foll
   writes the function `api`, and `src/bootstrap/app.rs` has a function `configure` for what the project adds. A domain with
   handlers that exports no `routes`, or an entry that names no version, such as `routes_v1`, does not compile. See
   [UPGRADE.md](UPGRADE.md#from-1x-to-20).
+- **Breaking:** the layer of a domain that faces the client is `interfaces`, no longer `http`. The strict rules refuse the
+  former folder.
 - **Breaking:** `orbel version new` writes `.versions(2)` in `src/bootstrap/app.rs`, in place of a copy of the domains, and
   `orbel make resource` serves its domain from version 1. `orbel make api` opens the version of each path that it reads,
   where every other domain answers too, and refuses one under `/v0`.

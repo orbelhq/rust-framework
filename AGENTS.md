@@ -141,8 +141,8 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) before your first change, and keep it tr
   service, the params that it takes and its model.
 - A domain may have layers instead: `domain`, which is pure (the standard library without its input, its output and its
   clocks, and `thiserror`, which only derives), `application`, which reaches the system by the ports of the domain,
-  `infrastructure`, which queries the tables, `http`, which calls the use cases and never a port, and `module.rs`, which
-  binds them.
+  `infrastructure`, which queries the tables, `interfaces`, which calls the use cases and never a port, and `module.rs`,
+  which binds them.
   `src/bootstrap/` names no domain, but for its `webhooks`, routes out of every version, and its errors. The same check
   holds them.
 - `orbel::project!()` finds the domains of a project in `src/`, when its crate is compiled: one with handlers and no

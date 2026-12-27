@@ -34,7 +34,7 @@ pub(crate) type Finding = (usize, String);
 
 /// Finds where a file reads the tables by a value whose type it does not name.
 pub(crate) fn misuses(place: &Place<'_>, file: &syn::File) -> Vec<Finding> {
-    if !place.role.tables.is_given() && place.role.name != "http" {
+    if !place.role.tables.is_given() && place.role.name != "interfaces" {
         return Vec::new();
     }
 

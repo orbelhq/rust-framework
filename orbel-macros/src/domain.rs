@@ -8,8 +8,9 @@ use syn::{Error, Item, UseTree};
 
 use crate::project::refusal;
 
-/// What answers the requests in the folder of a domain: its handlers, or its layer of HTTP.
-const ANSWERS: [&str; 4] = ["handlers.rs", "handlers", "http.rs", "http"];
+/// What answers the requests in the folder of a domain: its handlers, or its layer `interfaces`, that version 1 named
+/// `http`.
+const ANSWERS: [&str; 6] = ["handlers.rs", "handlers", "interfaces.rs", "interfaces", "http.rs", "http"];
 
 /// A module of `src/`, with what it exports for the API: `routes` for version 1, `routes_v2` for version 2.
 pub(crate) struct Domain {

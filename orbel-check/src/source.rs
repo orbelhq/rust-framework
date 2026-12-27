@@ -34,6 +34,7 @@ fn check(path: &str, place: Option<Place<'_>>, text: &str) -> Vec<Violation> {
     let mut checker = Checker::new(path, place);
     checker.layout(text);
     checker.target();
+    checker.folder();
 
     match syn::parse_file(text) {
         Ok(file) => checker.file(&file),

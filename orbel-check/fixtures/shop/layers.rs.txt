@@ -1,8 +1,8 @@
 //@ src/orders.rs
 mod application;
 mod domain;
-mod http;
 mod infrastructure;
+mod interfaces;
 mod module;
 mod service;
 
@@ -84,14 +84,14 @@ impl Prices for FixedPrices {
 use orbel::{App, Routes, Storage};
 
 use super::infrastructure::{FixedPrices, SqlOrders};
-use super::{http, service::OrderService};
+use super::{interfaces, service::OrderService};
 use crate::users::UserService;
 
 pub(crate) fn routes(app: &App) -> Routes {
     let users = UserService::new(app.storage());
     let orders = bound(app.storage());
 
-    http::routes(SqlOrders::new(app.storage()).most(3), users)
+    interfaces::routes(SqlOrders::new(app.storage()).most(3), users)
 }
 
 fn bound(storage: &Storage) -> SqlOrders {
@@ -122,7 +122,7 @@ impl OrderService {
         Self { orders: SqlOrders::new(storage), rows: OrderRows::new(storage) }
     }
 }
-//@ src/orders/http.rs
+//@ src/orders/interfaces.rs
 use orbel::{Extension, Path, Routes, State, get};
 
 use super::application::show_order;

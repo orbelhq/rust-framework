@@ -74,7 +74,7 @@ fn keeps_each_layer_to_its_role() -> io::Result<()> {
         ("src/orders/domain/order.rs", include_str!("../../fixtures/layers-domain.expected")),
         ("src/orders/application/pay.rs", include_str!("../../fixtures/layers-application.expected")),
         ("src/orders/infrastructure/orders.rs", include_str!("../../fixtures/layers-infrastructure.expected")),
-        ("src/orders/http/handlers.rs", include_str!("../../fixtures/layers-http.expected")),
+        ("src/orders/interfaces/handlers.rs", include_str!("../../fixtures/layers-interfaces.expected")),
         ("src/orders/module.rs", include_str!("../../fixtures/layers-module.expected")),
     ];
 
@@ -82,6 +82,19 @@ fn keeps_each_layer_to_its_role() -> io::Result<()> {
         assert_eq!(report_in(file, uses)?, expected, "{file}");
     }
 
+    Ok(())
+}
+
+#[test]
+fn refuses_the_former_folder_of_the_layer_interfaces() -> io::Result<()> {
+    let renamed = "1: the folder `http` of a domain is its layer `interfaces`: rename it to `interfaces`\n";
+
+    assert_eq!(report_in("src/orders/http/routes.rs", "")?, renamed);
+    assert_eq!(report_in("src/orders/http.rs", "")?, renamed);
+    assert_eq!(report_in("src/orders/infrastructure/http.rs", "")?, "");
+    assert_eq!(report_in("src/users/http.rs", "")?, "");
+    assert_eq!(report_in("src/reports/http.rs", "")?, "");
+    assert_eq!(report_in("src/bootstrap/http.rs", "")?, "");
     Ok(())
 }
 

@@ -62,6 +62,13 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The former folder of a layer.
+    pub(super) fn folder(&mut self) {
+        if let Some(message) = self.place.as_ref().and_then(Place::misplaced) {
+            self.flag(1, message.to_owned());
+        }
+    }
+
     /// The name of a target that Cargo finds by itself, such as `tests/utils.rs`, which no `mod` names.
     pub(super) fn target(&mut self) {
         let name = Path::new(self.path).file_stem().unwrap_or_default().to_string_lossy();

@@ -7,10 +7,12 @@ use crate::role::{EXPORTS, MIDDLEWARE, Role, SEEDS, SETTINGS, START, Tables, imp
 /// The files that make a module of `src/` a domain: flat, or in layers.
 const ENTRIES: [&str; 3] = ["routes.rs", "service.rs", "module.rs"];
 /// What a domain keeps for itself: another one calls its service or its use cases.
-const PRIVATE: [&str; 7] = ["routes", "jobs", "handlers", "response", "module", "infrastructure", "http"];
+const PRIVATE: [&str; 7] = ["routes", "jobs", "handlers", "response", "module", "infrastructure", "interfaces"];
+/// The folder that the layer `interfaces` had in version 1.
+const FORMER: &str = "http";
 /// What the settings of the API take of a domain: its routes out of every version, which only the project can place.
 const WEBHOOKS: &str = "webhooks";
-/// Where a file of a project sits: `src/users/service.rs`, `src/orders/http/handlers.rs` or `src/bootstrap/app.rs`.
+/// Where a file of a project sits: `src/users/service.rs`, `src/orders/interfaces/routes.rs` or `src/bootstrap/app.rs`.
 #[derive(Debug, Clone)]
 pub(crate) struct Place<'project> {
     pub(crate) project: &'project Project,
@@ -27,6 +29,14 @@ impl<'project> Place<'project> {
         role.tables = project.tables(&module, role.tables);
 
         Some(Self { project, role, module })
+    }
+
+    /// Why the file is not in its place: the rules of the layers do not read the former folder of one.
+    pub(crate) fn misplaced(&self) -> Option<&'static str> {
+        let [domain, layer, ..] = self.module.as_slice() else { return None };
+
+        (layer == FORMER && self.project.layered.contains(domain))
+            .then_some("the folder `http` of a domain is its layer `interfaces`: rename it to `interfaces`")
     }
 
     /// Why the file does not use this path. What an import that is refused brings is refused once, where it is
@@ -212,8 +222,17 @@ fn text(part: Component<'_>) -> String {
 
 /// The modules of `src/` that are domains.
 pub(crate) fn domains(source: &Path) -> Vec<String> {
+    folders_with(source, &ENTRIES)
+}
+
+/// The domains in layers: a module binds them.
+pub(crate) fn layered(source: &Path) -> Vec<String> {
+    folders_with(source, &["module.rs"])
+}
+
+fn folders_with(source: &Path, files: &[&str]) -> Vec<String> {
     let entries = fs::read_dir(source).into_iter().flatten().flatten();
-    let folders = entries.filter(|entry| ENTRIES.iter().any(|name| entry.path().join(name).is_file()));
+    let folders = entries.filter(|entry| files.iter().any(|name| entry.path().join(name).is_file()));
 
     folders.map(|folder| folder.file_name().to_string_lossy().into_owned()).filter(|name| name != "bootstrap").collect()
 }

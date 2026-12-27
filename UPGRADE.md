@@ -48,6 +48,16 @@ pub(crate) fn configure(app: App) -> App {
 - Rename the function of the routes without a version to `webhooks`: `routes` is served under each version.
 - `App::version` stays, for an API whose domains have no folder, such as that of a test.
 
+In a domain in layers, the folder `http` is now `interfaces`, the name that it has in every language. A flat domain changes
+nothing, nor do the paths of the API.
+
+1. Rename `src/<domain>/http.rs` to `interfaces.rs`, and the folder `src/<domain>/http/` to `interfaces/`.
+2. Write `mod interfaces;` in `src/<domain>.rs`, and `interfaces` in every path that named `http`: `super::http`,
+   `crate::<domain>::http`.
+
+The strict rules refuse the former name in a domain in layers, whose files would leave the rules of the layers. Inside a layer, such
+as `infrastructure/http.rs` for the client of another API, it is free.
+
 ## From 1.6.1 to 1.7.0
 
 Rust 1.98 or later is required: write `1.98.1` in `rust-toolchain.toml`, `1.98` in the `rust-version` of each `Cargo.toml`,

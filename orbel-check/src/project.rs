@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::crates::Crates;
 use crate::leads::Leads;
 use crate::outline::{Outline, Sort, Unit};
-use crate::place::{domains, module, role};
+use crate::place::{domains, layered, module, role};
 use crate::role::Tables;
 use crate::scope::Scopes;
 use crate::storage::opens;
@@ -17,6 +17,8 @@ pub(crate) struct Project {
     pub(crate) leads: Leads,
     /// The modules that are domains.
     pub(crate) domains: Vec<String>,
+    /// The domains in layers.
+    pub(crate) layered: Vec<String>,
     /// What each item does with the tables, as its file does.
     types: BTreeMap<Vec<String>, Tables>,
     /// The macros that lead to the tables: a file may name one without an import.
@@ -48,7 +50,7 @@ impl Project {
             units.extend(outline.units.into_iter().map(|unit| (unit, tables)));
         }
 
-        Self { scopes, domains, ..Self::default() }.with(units)
+        Self { scopes, domains, layered: layered(&root.join("src")), ..Self::default() }.with(units)
     }
 
     /// Reads the items, once every module is known.
