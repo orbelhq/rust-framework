@@ -2,6 +2,7 @@
 
 use std::convert::Infallible;
 use std::error::Error;
+use std::future::ready;
 
 use orbel::axum::extract::FromRequestParts;
 use orbel::axum::http::request::Parts;
@@ -73,8 +74,8 @@ struct Shop;
 impl<S: Sync> FromRequestParts<S> for Shop {
     type Rejection = Infallible;
 
-    async fn from_request_parts(_: &mut Parts, _: &S) -> std::result::Result<Self, Infallible> {
-        Ok(Self)
+    fn from_request_parts(_: &mut Parts, _: &S) -> impl Future<Output = std::result::Result<Self, Infallible>> {
+        ready(Ok(Self))
     }
 }
 

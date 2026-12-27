@@ -143,7 +143,7 @@ The guide on [orbelhq.com](https://orbelhq.com) covers PHP and Go today. For Rus
 
 ## Requirements
 
-Rust 1.97 or later.
+Rust 1.98 or later.
 
 ## Versions and Support
 

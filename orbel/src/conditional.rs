@@ -2,6 +2,7 @@ mod tag;
 
 use std::convert::Infallible;
 use std::fmt::Display;
+use std::future::ready;
 use std::io;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -156,11 +157,11 @@ impl Precondition {
 impl<S: Sync> FromRequestParts<S> for Precondition {
     type Rejection = Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> std::result::Result<Self, Infallible> {
+    fn from_request_parts(parts: &mut Parts, _: &S) -> impl Future<Output = std::result::Result<Self, Infallible>> {
         let headers = &parts.headers;
         let compared = parts.extensions.get().cloned().unwrap_or_default();
 
-        Ok(Self { if_match: list(headers, &IF_MATCH), if_none_match: list(headers, &IF_NONE_MATCH), compared })
+        ready(Ok(Self { if_match: list(headers, &IF_MATCH), if_none_match: list(headers, &IF_NONE_MATCH), compared }))
     }
 }
 

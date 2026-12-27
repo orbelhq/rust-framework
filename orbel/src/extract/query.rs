@@ -1,3 +1,6 @@
+use std::future::{poll_fn, ready};
+use std::task::Poll;
+
 use axum::extract::FromRequestParts;
 use http::StatusCode;
 use http::request::Parts;
@@ -19,10 +22,13 @@ pub struct Query<T>(pub T);
 impl<T: DeserializeOwned + JsonSchema + 'static, S: Sync> FromRequestParts<S> for Query<T> {
     type Rejection = Problem;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
-        let contract = Contracts::find::<T>(&parts.extensions)?;
+    fn from_request_parts(parts: &mut Parts, _: &S) -> impl Future<Output = Result<Self>> {
+        // Read when the future runs: a value that it held would have to be `Send`.
+        poll_fn(|_| {
+            let contract = Contracts::find::<T>(&parts.extensions)?;
 
-        contract.read_query(parts.uri.query().unwrap_or_default()).map(Self)
+            Poll::Ready(contract.read_query(parts.uri.query().unwrap_or_default()).map(Self))
+        })
     }
 }
 
@@ -37,13 +43,13 @@ impl<T: JsonSchema + 'static> Describe for Query<T> {
 impl<S: Sync> FromRequestParts<S> for Paging {
     type Rejection = Problem;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
-        paging(parts.uri.query().unwrap_or_default()).ok_or_else(|| {
+    fn from_request_parts(parts: &mut Parts, _: &S) -> impl Future<Output = Result<Self>> {
+        ready(paging(parts.uri.query().unwrap_or_default()).ok_or_else(|| {
             let detail =
                 format!("Use page between 1 and {} and per_page between 1 and {}.", Self::MAX_NUMBER, Self::MAX_SIZE);
 
             Problem::new(StatusCode::BAD_REQUEST, detail)
-        })
+        }))
     }
 }
 

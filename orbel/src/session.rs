@@ -9,6 +9,8 @@ mod owner;
 mod store;
 
 use std::fmt;
+use std::future::poll_fn;
+use std::task::Poll;
 
 use axum::extract::FromRequestParts;
 use hmac::digest::Key;
@@ -87,12 +89,19 @@ impl<T> Session<T> {
 impl<T: DeserializeOwned, S: Sync> FromRequestParts<S> for Session<T> {
     type Rejection = Problem;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
-        let found = parts.extensions.get::<Session<Value>>().cloned();
-        let Session { token, owner, values } = found
-            .ok_or_else(|| Problem::internal("a route whose handler takes a `Session` needs `require_session`"))?;
+    fn from_request_parts(parts: &mut Parts, _: &S) -> impl Future<Output = Result<Self>> {
+        // Read when the future runs: a value that it held would have to be `Send`.
+        poll_fn(|_| {
+            let found = parts.extensions.get::<Session<Value>>().cloned();
+            let Session { token, owner, values } = found
+                .ok_or_else(|| Problem::internal("a route whose handler takes a `Session` needs `require_session`"))?;
 
-        Ok(Self { token, owner, values: serde_json::from_value(values).map_err(|error| outdated(&error))? })
+            Poll::Ready(Ok(Self {
+                token,
+                owner,
+                values: serde_json::from_value(values).map_err(|error| outdated(&error))?,
+            }))
+        })
     }
 }
 

@@ -10,6 +10,8 @@ use super::Operation;
 /// Implement it for your own extractors and answers, next to the traits of Axum:
 ///
 /// ```
+/// use std::future::ready;
+///
 /// use axum::extract::FromRequestParts;
 /// use axum::http::request::Parts;
 /// use orbel::openapi::{Describe, Operation};
@@ -21,10 +23,10 @@ use super::Operation;
 /// impl<S: Sync> FromRequestParts<S> for Language {
 ///     type Rejection = Problem;
 ///
-///     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Problem> {
+///     fn from_request_parts(parts: &mut Parts, _: &S) -> impl Future<Output = Result<Self, Problem>> {
 ///         let header = parts.headers.get("accept-language").and_then(|value| value.to_str().ok());
 ///
-///         Ok(Self(header.map(str::to_owned)))
+///         ready(Ok(Self(header.map(str::to_owned))))
 ///     }
 /// }
 ///
