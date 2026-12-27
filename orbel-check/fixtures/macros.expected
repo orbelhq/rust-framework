@@ -1,0 +1,15 @@
+16: `data` uses the vague word `data`: name the role
+16: `item` uses the vague word `item`: name the role
+15: `hidden`: nesting depth 3 is over the limit of 2
+17: the attribute `allow` is refused: fix the cause instead
+18: `tmp` uses the vague word `tmp`: name the role
+23: `crowded`: cyclomatic complexity 6 is over the limit of 5
+28: `long`: parameters 4 is over the limit of 3
+28: `helper` uses the vague word `helper`: name the role
+32: `macro_rules!` is refused: the strict rules cannot read what it holds
+36: `macro_rules!` is refused: the strict rules cannot read what it holds
+40: `_unused` hides an unused item: use it or delete it
+44: `macro_rules!` is refused: the strict rules cannot read what it holds
+48: `macro_rules!` is refused: the strict rules cannot read what it holds
+52: `macro_rules!` is refused: the strict rules cannot read what it holds
+60: `macro_rules!` is refused: the strict rules cannot read what it holds

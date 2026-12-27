@@ -1,21 +1,70 @@
 [workspace]
-members = ["orbel", "orbel-check", "xtask"]
+members = ["orbel", "orbel-check", "orbel-console", "xtask"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "1.7.0"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.98"
 license = "MIT"
 repository = "https://github.com/orbelhq/rust-framework"
 readme = "README.md"
 authors = ["Orbel contributors"]
 
 [workspace.dependencies]
-orbel-check = { path = "orbel-check" }
+# crates.io reads the version, this repository the path: change it with that of the workspace.
+orbel = { version = "=1.7.0", path = "orbel", default-features = false }
+orbel-console = { version = "=1.7.0", path = "orbel-console" }
+orbel-check = { version = "=1.7.0", path = "orbel-check" }
+async-trait = "0.1.92"
+axum = { version = "0.8.9", default-features = false, features = ["json", "multipart", "tokio"] }
+axum-server = { version = "0.9.2", default-features = false }
+base64 = "0.23.1"
+bytes = "1.12.2"
+clap = { version = "4.6.10", features = ["derive"] }
+crc = "3.4.0"
+dotenvy = "0.15.7"
+flate2 = "1.1"
+form_urlencoded = "1.2.3"
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+getrandom = { version = "0.4.4", features = ["std"] }
+heck = "0.5.0"
+hmac = "0.13.0"
+http = "1.6.0"
+infer = { version = "0.22.0", default-features = false }
+ipnet = "2.12.3"
+jsonschema = { version = "0.67.0", default-features = false }
+matchit = "0.8.4"
+mime = "0.3.18"
+minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "macros", "serde"] }
+percent-encoding = "2.3.2"
+pluralizer = "0.6.0"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+rmcp = { version = "3.16.0", default-features = false, features = ["base64", "server", "transport-io"] }
+schemars = "1.2.3"
+# The features of `orbel` add the databases to sea-query, sea-query-sqlx and sqlx.
+sea-query = { version = "1.0.2", default-features = false, features = ["thread-safe", "with-json", "with-time"] }
+sea-query-sqlx = { version = "0.9.1", features = ["with-json", "with-time"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+serde_path_to_error = "0.1.20"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["migrate", "runtime-tokio", "time"] }
 syn = { version = "3.0.10", features = ["full", "visit", "parsing", "printing"] }
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+time = { version = "0.3.55", default-features = false, features = ["formatting", "macros", "serde"] }
+tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "net", "rt", "signal", "sync", "time"] }
+tokio-io-timeout = "1.2.1"
 toml = "1.2.3"
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = [
+    "catch-panic", "compression-gzip", "cors", "normalize-path", "request-id", "set-header", "trace",
+] }
+tower-sessions-core = "0.15.0"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["ansi", "fmt"] }
+walkdir = "3.1.1"
 
 # Pinned by orbel-check (config/lints.toml): every package sets `[lints] workspace = true`.
 [workspace.lints.rust]
@@ -42,6 +91,7 @@ mod_module_files = "deny"
 panic = "deny"
 print_stderr = "deny"
 print_stdout = "deny"
+string_slice = "deny"
 todo = "deny"
 unimplemented = "deny"
 unreachable = "deny"

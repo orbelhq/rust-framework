@@ -15,7 +15,78 @@ struct Hidden;
 fn skipped() {}
 
 macro_rules! opaque {
-    () => {};
+    ($($name:ident)*) => { $($name)* };
 }
 
 const TEXT: &str = include!("text.rs");
+
+#[rustfmt::skip]
+fn unformatted() {}
+
+#[cfg_attr(test, rustfmt::skip)]
+#[coverage(off)]
+fn uncovered() {}
+
+#[cfg(not(coverage))]
+fn unmeasured() {}
+
+#[cfg(any())]
+fn never_built() {}
+
+#[cfg(all(test, not(any(unix, false))))]
+fn never_built_either() {}
+
+#[cfg_attr(nightly, derive(Debug))]
+struct Conditional;
+
+#[rustfmt::skip::macros(html)]
+#[cfg_attr(test, cfg(any()))]
+#[cfg_attr(test, cfg_attr(test, allow(unused)))]
+fn doubly_hidden() {}
+
+#[r#allow(unused)]
+#[r#cfg_attr(test, r#ignore)]
+fn raw() {}
+
+use std::include as embed;
+
+#[cfg(not(feature = "json"))]
+fn without_a_feature() {}
+
+#[cfg(not(any(unix, test)))]
+fn untested() {}
+
+/// ```rust,ignore
+/// example();
+/// ```
+fn skipped_example() {}
+
+fn in_a_macro() {
+    matches!({ #[allow(unused)] let first = 1; first }, 1 if true);
+}
+
+thread_local! { #[allow(dead_code)] static COUNT: u8 = 1; }
+
+#[cfg(version(unix))]
+#[doc = concat!("a", "b")]
+fn at_a_version() {}
+
+/// ~~~rust ignore
+/// ~~~
+fn skipped_example_again() {}
+
+/**
+ * ````ignore
+ */
+fn skipped_example_too() {}
+
+#[cfg(not(feature = "xml"))]
+trait Read {
+    fn read(&self);
+}
+
+#[cfg(not(test))]
+impl Read for u8 {}
+
+#[cfg(all(not(feature = "xml"), test))]
+impl Read for u16 {}

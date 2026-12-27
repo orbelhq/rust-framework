@@ -1,0 +1,151 @@
+name: Mutation
+
+# cargo-mutants changes the code (a mutant) and checks that a test fails. A pull request is refused when its tests let
+# too many mutants of its own lines live. The whole code is mutated once a week, which shows the weak tests.
+on:
+  pull_request:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Each mutant is linked with every test: nothing reads their debug information.
+  CARGO_PROFILE_DEV_DEBUG: none
+  # The servers of ci.yml, for the lines of PostgreSQL and MySQL.
+  TEST_DATABASES: >-
+    postgres=postgres://orbel:orbel@127.0.0.1:5432/orbel
+    mysql=mysql://root:orbel@127.0.0.1:3306/orbel
+
+jobs:
+  changes:
+    name: Mutants of the changed lines (${{ matrix.shard }}/8)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    services: &databases
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: orbel
+          POSTGRES_USER: orbel
+          POSTGRES_PASSWORD: orbel
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: orbel
+          MYSQL_USER: orbel
+          MYSQL_PASSWORD: orbel
+          MYSQL_ROOT_PASSWORD: orbel
+        ports: ['3306:3306']
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - &rust
+        name: Rust
+        run: rustup toolchain install
+
+      # The binary that its author publishes, checked against the checksum of the action.
+      - &tools
+        name: cargo-mutants
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: none
+
+      # 2: a mutant lived, 3: a mutant never ended. Any other failure is one of the run.
+      - name: Mutants of the changed lines
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          SHARD: ${{ matrix.shard }}/8
+        run: |
+          git diff "origin/$BASE_REF...HEAD" > "$RUNNER_TEMP/changes.diff"
+          cargo mutants --in-diff "$RUNNER_TEMP/changes.diff" --shard "$SHARD" --sharding round-robin || code=$?
+          [[ "${code:-0}" =~ ^[023]$ ]]
+
+      # A shard without a mutant writes no file.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: |
+            mutants.out/outcomes.json
+            mutants.out/missed.txt
+          if-no-files-found: ignore
+          overwrite: true
+
+  # The check that the branch requires: it judges the mutants of all the shards together.
+  mutation:
+    name: Mutation
+    needs: changes
+    # A skipped check would count as passed: it also runs, and fails, after a shard that failed.
+    if: github.event_name == 'pull_request' && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard ended
+        env:
+          RESULT: ${{ needs.changes.result }}
+        run: test "$RESULT" = success
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-*
+          path: shards
+
+      - name: The tests catch 85 % of them at least
+        run: |
+          mkdir -p shards
+          find shards -name missed.txt -exec cat {} +
+          find shards -name outcomes.json -exec cat {} + | jq --slurp '
+            {caught: (map(.caught + .timeout) | add // 0), missed: (map(.missed) | add // 0)}' > total.json
+          jq --raw-output '"\(.missed) of \(.caught + .missed) mutants lived"' total.json
+          jq --exit-status '.caught * 100 >= (.caught + .missed) * 85' total.json
+
+  weekly:
+    name: Mutants of the whole code (${{ matrix.shard }}/16)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    services: *databases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - *rust
+
+      - *tools
+
+      # It informs and blocks nothing: see the exit codes above.
+      - name: Mutants that the tests let live
+        env:
+          SHARD: ${{ matrix.shard }}/16
+        run: |
+          cargo mutants --shard "$SHARD" || code=$?
+          [[ "${code:-0}" =~ ^[023]$ ]]
+          {
+            jq --raw-output '"\(.caught) caught, \(.missed) missed, \(.timeout) without an end"' mutants.out/outcomes.json
+            echo '```'
+            cat mutants.out/missed.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

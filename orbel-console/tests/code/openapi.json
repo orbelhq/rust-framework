@@ -1,0 +1,79 @@
+{
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/people": { "post": { "requestBody": { "$ref": "#/components/requestBodies/Person" } }, "get": {} },
+    "/v1/gauges": {
+      "post": { "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Gauge" } } } } }
+    },
+    "/v1/people/{id}": { "patch": {} },
+    "/v1/authors": {
+      "post": { "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Author" } } } } }
+    },
+    "/health": { "get": {} }
+  },
+  "components": {
+    "requestBodies": {
+      "Person": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Person" } } } }
+    },
+    "schemas": {
+      "Gauge": {
+        "type": "object",
+        "properties": {
+          "ratios": { "type": "array", "items": { "type": "number" }, "example": [1, 2] },
+          "floor": { "type": "integer", "example": 2.0 },
+          "phone": { "type": "integer", "maximum": 34000000000, "example": 33612345678 },
+          "stage": {
+            "type": "string",
+            "enum": ["draft", "sent to the customer", "accepted by the customer", "refused by the customer", "archived", "ส่งถึงลูกค้าแล้ว ส่งถึงลูกค้าแล้ว ส่งถึงลูกค้าแล้ว ส่งถึงลูกค้าแล้ว ส่งถึงลูกค้าแล้ว "]
+          },
+          "note": { "type": "string", "example": "a page\f of a text" }
+        }
+      },
+      "Author": {
+        "type": "object",
+        "required": ["name", "country", "language"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "bio": { "type": ["string", "null"] },
+          "country": { "type": ["string", "null"], "minLength": 2, "maxLength": 2, "example": "SN" },
+          "active": { "type": "boolean", "default": true },
+          "language": { "type": "string", "default": "fr" },
+          "rate": { "type": "number", "default": 2 },
+          "stage": { "type": "string", "enum": ["draft", "ready"], "default": "draft" },
+          "signature": { "type": "string", "default": "" },
+          "notice": { "type": "string", "default": "All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read. All the texts of this author are free to read." },
+          "level": { "type": ["integer", "null"], "default": 3 },
+          "roles": { "type": "array", "items": { "type": "string" }, "default": ["writer"] },
+          "marks": { "type": "array", "items": { "type": ["integer", "null"] }, "default": [1, null] },
+          "links": { "type": "array", "items": { "type": "string" }, "default": [] },
+          "options": { "type": "object", "default": { "theme": "dark", "size": 2 } },
+          "extras": { "type": "object", "default": {} }
+        }
+      },
+      "Person": {
+        "type": "object",
+        "required": ["id", "email", "age", "height", "active", "tags", "address", "code"],
+        "properties": {
+          "id": { "type": "integer" },
+          "email": { "type": "string", "format": "email", "maxLength": 254, "description": "Where to write" },
+          "site": { "type": ["string", "null"], "format": "uri" },
+          "born_on": { "type": "string", "format": "date" },
+          "code": { "type": "string", "minLength": 60, "maxLength": 80 },
+          "age": { "type": "integer", "format": "int32", "minimum": 18, "exclusiveMaximum": 150 },
+          "height": { "type": "number", "minimum": 0.5, "maximum": 0.9 },
+          "rank": { "type": "integer", "multipleOf": 7 },
+          "active": { "type": "boolean" },
+          "status": { "type": "string", "enum": ["draft", "in review"] },
+          "tags": { "type": "array", "items": { "type": "string" }, "minItems": 2 },
+          "scores": { "type": "array", "items": { "type": ["number", "null"], "maximum": 3 } },
+          "address": {
+            "type": "object",
+            "required": ["city"],
+            "properties": { "city": { "type": "string", "minLength": 1 } }
+          },
+          "options": { "type": "object", "nullable": true }
+        }
+      }
+    }
+  }
+}

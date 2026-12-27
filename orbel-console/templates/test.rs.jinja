@@ -1,0 +1,84 @@
+{%- set change = fields[changed] -%}
+//! The routes of the {{ names.many }}, as a client calls them.
+
+use std::error::Error;
+
+use orbel::StatusCode;
+use orbel::header::IF_MATCH;
+use orbel::testing::Client;
+use serde_json::{Value, json};
+
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
+
+fn first() -> Value {
+    json!({
+{%- for field in fields %}
+        "{{ field.name }}": {{ field.samples[0] }},
+{%- endfor %}
+    })
+}
+
+fn change() -> Value {
+    json!({ "{{ change.name }}": {{ change.samples[1] }} })
+}
+
+/// A client of an API of its own, where one was created.
+async fn api_with_one() -> Result<Client, Box<dyn Error + Send + Sync>> {
+    let client = Client::new({{ library }}::api).await?;
+    let created = client.post("/v{{ version }}/{{ names.path }}", &first()).await?;
+
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(created.header("location"), Some("/v{{ version }}/{{ names.path }}/1"));
+    Ok(client)
+}
+
+#[tokio::test]
+async fn shows_and_lists_{{ names.module }}() -> Test {
+    let client = api_with_one().await?;
+    let shown = client.get("/v{{ version }}/{{ names.path }}/1").await?.at("/data")?;
+
+    assert_eq!(shown.get("{{ fields[0].name }}"), first().get("{{ fields[0].name }}"));
+    assert_eq!(client.get("/v{{ version }}/{{ names.path }}?sort=-id").await?.at("/data")?, json!([shown]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn changes_only_the_fields_sent() -> Test {
+    let client = api_with_one().await?;
+    let changed = client.patch("/v{{ version }}/{{ names.path }}/1", &change()).await?;
+
+    assert_eq!(changed.at("/data/{{ change.name }}")?, json!({{ change.samples[1] }}));
+    assert_eq!(client.patch("/v{{ version }}/{{ names.path }}/1", &json!({})).await?.body(), changed.body());
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_write_on_a_version_that_the_client_did_not_read() -> Test {
+    let client = api_with_one().await?;
+    let tag = client.get("/v{{ version }}/{{ names.path }}/1").await?.header("etag").unwrap_or_default().parse()?;
+    let reader = client.clone().with_header(IF_MATCH, tag);
+    client.patch("/v{{ version }}/{{ names.path }}/1", &change()).await?;
+    let refused = reader.delete("/v{{ version }}/{{ names.path }}/1").await?;
+
+    assert_eq!(refused.status(), StatusCode::{{ "PRECONDITION_FAILED" if change.samples[0] != change.samples[1] else "NO_CONTENT" }});
+    Ok(())
+}
+
+#[tokio::test]
+async fn forgets_a_deleted_{{ names.file }}() -> Test {
+    let client = api_with_one().await?;
+
+    assert_eq!(client.delete("/v{{ version }}/{{ names.path }}/1").await?.status(), StatusCode::NO_CONTENT);
+    assert_eq!(client.get("/v{{ version }}/{{ names.path }}/1").await?.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn names_the_field_that_is_wrong() -> Test {
+    let wrong = json!({ "{{ change.name }}": {{ "[]" if change.rust is startingwith("serde_json") else "{}" }} });
+    let refused = api_with_one().await?.patch("/v{{ version }}/{{ names.path }}/1", &wrong).await?;
+
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.at("/errors/{{ change.name }}")?.is_array());
+    Ok(())
+}

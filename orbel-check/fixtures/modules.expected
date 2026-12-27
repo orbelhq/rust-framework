@@ -1,4 +1,4 @@
-1: module `open` is public below the crate root: re-export its façade
-2: module `shared` is public below the crate root: re-export its façade
-5: a public glob re-export: a façade names each item it exports
-6: a public glob re-export: a façade names each item it exports
+1: module `open` is public below the crate root: re-export what the others use
+2: module `shared` is public below the crate root: re-export what the others use
+5: a public glob re-export: name each item that the module exports
+6: a public glob re-export: name each item that the module exports

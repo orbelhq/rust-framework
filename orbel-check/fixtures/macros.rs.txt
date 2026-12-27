@@ -1,0 +1,62 @@
+macro_rules! on_engine {
+    ($link:expr, |$source:ident| $run:expr) => {
+        match $link {
+            #[cfg(feature = "sqlite")]
+            Link::Sqlite($source) => $run,
+            #[cfg(feature = "mysql")]
+            Link::MySql($source) => $run,
+        }
+    };
+    ($link:expr) => { drop($link) };
+}
+
+pub(crate) use on_engine;
+
+macro_rules! hidden {
+    ($data:expr, [$item:ident]) => (
+        #[allow(unused)]
+        let tmp = $data;
+        if $item { if $item { if $item { return } } }
+    )
+}
+
+macro_rules! crowded {
+    ($left:expr) => {
+        $left && $left && $left && $left && $left && $left
+    };
+    ($left:expr, $right:expr) => {
+        fn long(helper: u8, second: u8, third: u8, fourth: u8) {}
+    };
+}
+
+macro_rules! repeated {
+    ($($name:ident),*) => { vec![$($name),*] };
+}
+
+macro_rules! partial {
+    ($name:ident) => { $name => 1 };
+}
+
+macro_rules! _unused {
+    () => {};
+}
+
+macro_rules! quiet {
+    ($lint:ident) => { #[$lint(dead_code)] fn quieted() {} };
+}
+
+macro_rules! called {
+    ($name:ident) => { $name!("text.rs") };
+}
+
+macro_rules! whole {
+    ($function:item) => { $function };
+}
+
+macro_rules! compared {
+    ($left:expr, [$right:expr]) => { $crate::same($left != $right, "$") };
+}
+
+macro_rules! lone {
+    ($left:expr) => { $left + $ 1 };
+}

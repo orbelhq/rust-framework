@@ -21,6 +21,28 @@ jobs:
     name: Verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # A backtrace still names each line, and the target folder that is linked and cached is half the size.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    # The servers of tests/databases.rs, whose password protects nothing.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: orbel
+          POSTGRES_USER: orbel
+          POSTGRES_PASSWORD: orbel
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: orbel
+          MYSQL_USER: orbel
+          MYSQL_PASSWORD: orbel
+          MYSQL_ROOT_PASSWORD: orbel
+        ports: ['3306:3306']
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,12 +52,147 @@ jobs:
       - name: Rust
         run: rustup toolchain install
 
+      # The compiled dependencies, by Cargo.lock and version of Rust; the crates of the repository are always rebuilt.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # The binaries that their authors publish, checked against the checksums of the action.
       - name: Tools of the check
-        run: cargo install --locked cargo-audit@0.23.0 cargo-llvm-cov@0.9.4
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-audit@0.23.0,cargo-llvm-cov@0.9.4
+          fallback: none
 
       # The same command as on a laptop and in the pre-push hook.
       - name: cargo xtask check
         run: cargo xtask check
+        env:
+          TEST_DATABASES: >-
+            postgres=postgres://orbel:orbel@127.0.0.1:5432/orbel
+            mysql=mysql://root:orbel@127.0.0.1:3306/orbel
+
+  # Files, ports and signals differ there, and the developers work on it: what passes on Linux proves Linux alone. The
+  # coverage stays with the job Verify: the lines of PostgreSQL and MySQL need their servers.
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # The lints too: they only read the code that this system compiles.
+      - name: Format, strict rules and lints
+        run: cargo xtask fast
+
+      - name: Tests and examples
+        run: cargo test --workspace --all-features --locked
+
+  # A project enables the databases that it uses: the core has no warning with one alone.
+  databases:
+    name: Databases
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: The core with one database alone
+        run: |
+          for database in sqlite postgres mysql; do
+            cargo clippy --package orbel --package orbel-console --lib --no-default-features \
+              --features "orbel/$database,orbel-console/$database" --locked -- -D warnings
+          done
+
+  # The first projects of a core: the skeleton and its examples hold with this one before it is published. On a pull
+  # request only: the branch of the skeleton follows once the core is on crates.io.
+  skeleton:
+    name: Skeleton
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      SKELETON: https://github.com/orbelhq/rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: rustup toolchain install
+
+      # A change that breaks the skeleton comes with a branch of the same name there.
+      - name: The skeleton
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          found=$(git ls-remote --heads "$SKELETON" "refs/heads/$BRANCH")
+          if [ -n "$found" ]; then
+            git clone --depth 1 --branch "$BRANCH" "$SKELETON" "$RUNNER_TEMP/skeleton"
+          else
+            echo "The skeleton has no branch $BRANCH: this is its default one."
+            git clone --depth 1 "$SKELETON" "$RUNNER_TEMP/skeleton"
+          fi
+
+      # The settings of Cargo on this machine give the crates of this repository: a manifest that did would be refused.
+      - name: The core of this repository in the skeleton
+        run: |
+          printf '[patch.crates-io]\n' >> "$HOME/.cargo/config.toml"
+          for crate in orbel orbel-check orbel-console; do
+            printf '%s = { path = "%s" }\n' "$crate" "$GITHUB_WORKSPACE/$crate" >> "$HOME/.cargo/config.toml"
+          done
+          version=$(cargo pkgid --package orbel | sed 's/.*[#@]//')
+          cd "$RUNNER_TEMP/skeleton"
+          sed -i -E "/^orbel/s/\"=[^\"]+\"/\"=$version\"/" Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ runner.temp }}/skeleton
+
+      - name: The skeleton with this core
+        working-directory: ${{ runner.temp }}/skeleton
+        run: |
+          cargo xtask fast
+          cargo test --workspace --locked
+
+      - name: Its examples with this core
+        working-directory: ${{ runner.temp }}/skeleton
+        run: sh scripts/examples.sh fast
+
+  duplication:
+    name: Duplication
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # jscpd and its dependencies come from tools/jscpd/package-lock.json, checked against their integrity hashes.
+      - name: Install jscpd from its lockfile
+        run: npm ci --prefix tools/jscpd --ignore-scripts --no-audit --no-fund
+
+      - name: No duplicated code in the crates
+        run: >-
+          tools/jscpd/node_modules/.bin/jscpd orbel/src orbel-check/src orbel-console/src
+          --min-lines 5 --min-tokens 70 --exit-code 1 --no-tips --reporters console
 
   single-commit:
     name: Single commit

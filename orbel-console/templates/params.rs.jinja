@@ -1,0 +1,42 @@
+{%- macro typed(field) %}{{ "Option<" ~ field.rust ~ ">" if field.optional else field.rust }}{% endmacro -%}
+{#- A `Patch` takes the `null` that an `Option` refuses. #}
+{%- macro given(field) %}{{ "Patch<" ~ field.rust ~ ">" if field.nullable else typed(field) }}{% endmacro -%}
+{%- if fields | selectattr("optional") | list %}use orbel::Patch;
+{% endif -%}
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// What a request that creates {{ names.one }} must give.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CreateParams {
+{%- for field in fields %}
+{%- if field.nullable and not field.required %}
+    #[serde(default)]
+{%- endif %}
+{%- if field.rules %}
+    #[schemars({{ field.rules | join(", ") }})]
+{%- endif %}
+    pub(crate) {{ field.ident }}: {{ given(field) }},
+{%- endfor %}
+}
+
+/// What a change of {{ names.one }} may give: only the fields sent change.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct UpdateParams {
+{%- for field in fields %}
+{%- if field.optional %}
+    #[serde(default)]
+{%- endif %}
+{%- if field.rules %}
+    #[schemars({{ field.rules | join(", ") }})]
+{%- endif %}
+    pub(crate) {{ field.ident }}: {{ "Patch" if field.optional else "Option" }}<{{ field.rust }}>,
+{%- endfor %}
+}
+
+/// How a list of {{ names.many }} is sorted: `?sort=-id`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ListParams {
+    #[schemars(extend("enum" = ["id", "-id"]))]
+    pub(crate) sort: Option<String>,
+}

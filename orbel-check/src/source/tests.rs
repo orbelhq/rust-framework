@@ -1,13 +1,27 @@
 use std::path::Path;
+use std::{fs, io};
 
 use super::{check, violations};
+use crate::place::Place;
+use crate::project::Project;
 
 /// The violations of a fixture read from `path`, one `line: message` per line.
 fn report(path: &str, text: &str) -> String {
-    check(path, text)
+    report_at(path, None, text)
+}
+
+pub(super) fn report_at(path: &str, place: Option<Place<'_>>, text: &str) -> String {
+    check(path, place, text)
         .iter()
         .flat_map(|violation| [violation.line.to_string(), format!(": {}\n", violation.message)])
         .collect()
+}
+
+/// Writes a file of a project, and its folder.
+pub(super) fn write(file: &Path, text: &str) -> io::Result<()> {
+    file.parent().map_or(Ok(()), fs::create_dir_all)?;
+
+    fs::write(file, text)
 }
 
 #[test]
@@ -34,6 +48,19 @@ fn refuses_attributes_and_macros_that_hide_code_from_the_rules() {
 }
 
 #[test]
+fn reads_the_rules_of_a_macro_as_functions() {
+    let expected = include_str!("../../fixtures/macros.expected");
+    assert_eq!(report("src/macros.rs", include_str!("../../fixtures/macros.rs.txt")), expected);
+}
+
+#[test]
+fn refuses_the_vague_name_of_a_target() {
+    let expected = "1: the file `utils` uses the vague word `utils`: name the role\n";
+
+    assert_eq!(report("tests/utils.rs", ""), expected);
+}
+
+#[test]
 fn keeps_modules_private_below_the_crate_root() {
     let expected = include_str!("../../fixtures/modules.expected");
     assert_eq!(report("src/users.rs", include_str!("../../fixtures/modules.rs.txt")), expected);
@@ -46,20 +73,15 @@ fn lets_a_crate_root_publish_its_modules() {
 }
 
 #[test]
-fn keeps_the_application_layer_away_from_http_and_the_interface_layer() {
-    let expected = include_str!("../../fixtures/application.expected");
-    assert_eq!(report("src/users/application.rs", include_str!("../../fixtures/application.rs.txt")), expected);
+fn limits_the_parameters_of_a_function() {
+    let expected = include_str!("../../fixtures/parameters.expected");
+    assert_eq!(report("src/point.rs", include_str!("../../fixtures/parameters.rs.txt")), expected);
 }
 
 #[test]
-fn lets_other_layers_use_http() {
-    assert_eq!(report("src/users/interface.rs", include_str!("../../fixtures/application.rs.txt")), "");
-}
-
-#[test]
-fn limits_the_parameters_of_a_constructor() {
-    let expected = include_str!("../../fixtures/constructors.expected");
-    assert_eq!(report("src/point.rs", include_str!("../../fixtures/constructors.rs.txt")), expected);
+fn counts_no_line_of_a_function_that_only_lists_routes() {
+    let expected = include_str!("../../fixtures/lists.expected");
+    assert_eq!(report("src/users/routes.rs", include_str!("../../fixtures/lists.rs.txt")), expected);
 }
 
 #[test]
@@ -77,7 +99,7 @@ fn reports_a_file_that_does_not_parse() {
 
 #[test]
 fn reports_a_file_that_cannot_be_read() {
-    let found = violations(Path::new("."), "missing.rs");
+    let found = violations(Path::new("."), &Project::default(), "missing.rs");
     assert_eq!(found.len(), 1);
     assert!(found.iter().all(|violation| violation.message.starts_with("cannot be read: ")));
 }
