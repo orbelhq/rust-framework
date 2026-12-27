@@ -4,6 +4,7 @@ use std::env;
 use std::path::Path;
 
 use proc_macro::TokenStream;
+use syn::Error;
 
 mod domain;
 mod project;
@@ -30,5 +31,5 @@ pub fn project(_: TokenStream) -> TokenStream {
     let folder = env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default();
     let code = project::api(&Path::new(&folder).join("src"));
 
-    code.unwrap_or_else(|refusal| refusal.to_compile_error()).into()
+    code.unwrap_or_else(Error::into_compile_error).into()
 }
