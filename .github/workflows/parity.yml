@@ -1,0 +1,15 @@
+name: Parity
+
+# The same concepts in every language: the table and its check are in orbelhq/.github, folder parity/.
+on:
+  push:
+    branches: [main, '[0-9]+.x']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: Parity
+    uses: orbelhq/.github/.github/workflows/parity.yml@main

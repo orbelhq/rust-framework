@@ -1,0 +1,51 @@
+[package]
+name = "orbel-console"
+description = "The orbel command of an API: its routes, its database and its cache"
+keywords = ["api", "cli", "framework", "migrations"]
+categories = ["command-line-utilities", "web-programming::http-server"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+
+[features]
+default = ["sqlite"]
+# The databases of the project, as those of `orbel`.
+sqlite = ["orbel/sqlite"]
+postgres = ["orbel/postgres"]
+mysql = ["orbel/mysql"]
+# The command `orbel mcp`, for the AI agents that write the project.
+mcp = ["dep:rmcp"]
+
+[dependencies]
+clap.workspace = true
+heck.workspace = true
+jsonschema.workspace = true
+minijinja.workspace = true
+orbel.workspace = true
+orbel-check.workspace = true
+pluralizer.workspace = true
+rmcp = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+syn.workspace = true
+time = { workspace = true, features = ["parsing"] }
+walkdir.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+rmcp = { workspace = true, features = ["client", "transport-child-process"] }
+sqlx = { workspace = true, features = ["macros"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[[test]]
+name = "mcp"
+harness = false
+
+[lints]
+workspace = true

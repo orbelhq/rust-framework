@@ -2,7 +2,12 @@
 
 ## Supported versions
 
-No version is released yet.
+| Version | Security fixes |
+| --- | --- |
+| 1.x | Until 2028-12-23 |
+| 0.x | No |
+
+See [RELEASES.md](RELEASES.md) for the full support policy.
 
 ## Reporting a vulnerability
 

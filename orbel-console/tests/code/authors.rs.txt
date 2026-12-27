@@ -1,0 +1,45 @@
+//! What `openapi.json` says of a field that is `null` or left out.
+
+use std::error::Error;
+
+use orbel::StatusCode;
+use orbel::testing::Client;
+use serde_json::{Value, json};
+
+type Test = Result<(), Box<dyn Error + Send + Sync>>;
+
+#[tokio::test]
+async fn takes_null_and_what_is_left_out() -> Test {
+    let client = Client::new(my_api::api).await?;
+    let input = json!({ "name": "Awa", "bio": null, "country": null, "language": "wo", "marks": [1, null] });
+    let author = client.post("/v1/authors", &input).await?.at("/data")?;
+
+    assert_eq!(author.get("country"), Some(&Value::Null));
+    assert_eq!(author.get("rate"), Some(&Value::Null));
+    assert_eq!(author.get("marks"), Some(&json!([1, null])));
+    // The order of the fields is that of the document.
+    assert!(author.to_string().starts_with(r#"{"id":1,"name":"Awa","bio":null,"country":null,"active":null"#));
+    Ok(())
+}
+
+#[tokio::test]
+async fn clears_only_a_field_that_takes_null() -> Test {
+    let client = Client::new(my_api::api).await?;
+    client.post("/v1/authors", &json!({ "name": "Awa", "bio": "A poet", "country": "SN", "language": "wo" })).await?;
+    let cleared = client.patch("/v1/authors/1", &json!({ "bio": null })).await?;
+    let refused = client.patch("/v1/authors/1", &json!({ "name": null })).await?;
+
+    assert_eq!(cleared.at("/data/bio")?, Value::Null);
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    Ok(())
+}
+
+#[tokio::test]
+async fn asks_for_a_required_field_that_takes_null() -> Test {
+    let client = Client::new(my_api::api).await?;
+    let refused = client.post("/v1/authors", &json!({ "name": "Awa", "language": "wo" })).await?;
+
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.at("/errors/country")?.is_array());
+    Ok(())
+}

@@ -1,0 +1,217 @@
+//@ src/orders.rs
+mod application;
+mod domain;
+mod http;
+mod infrastructure;
+mod module;
+mod service;
+
+pub(crate) use module::routes;
+pub(crate) use service::OrderService;
+//@ src/orders/rows.rs
+use orbel::{Storage, Table};
+
+pub(crate) struct OrderRows {
+    table: Table<u8>,
+}
+//@ src/orders/domain.rs
+pub(crate) struct Order {
+    pub(crate) id: String,
+}
+
+pub(crate) trait Orders: Clone {
+    fn find(&self, id: &str) -> Order;
+}
+
+pub(crate) trait Prices: 'static {
+    const MOST: u32 = 1;
+
+    fn price(&self) -> u32;
+}
+
+pub(crate) trait AllOrders: Orders {
+    fn all(&self) -> Vec<Order>;
+}
+
+fn read(orders: crate::kernel::Shelf<u8>) {} // want: `kernel` is not for the layer domain
+//@ src/orders/application.rs
+use super::domain::{Order, Orders};
+
+pub(crate) async fn show_order(orders: &impl Orders, id: &str) -> Order {
+    orders.find(id)
+}
+
+fn opened(app: &crate::kernel::Application) {
+    app.storage(); // want: `storage()` is storage
+    crate::kernel::Hits::new(); // want: `Hits` leads to the tables
+    table!(app); // want: `table` leads to the tables
+}
+//@ src/orders/infrastructure.rs
+use orbel::{Storage, Table};
+
+use super::domain::{Order, Orders, Prices};
+
+#[derive(Clone)]
+pub(crate) struct SqlOrders {
+    pub(crate) table: Table<u8>,
+    most: u32,
+}
+
+impl SqlOrders {
+    pub(crate) fn new(storage: &Storage) -> Self {
+        Self { table: Table::new(storage), most: 1 }
+    }
+
+    pub(crate) fn most(self, most: u32) -> Self {
+        Self { most, ..self }
+    }
+}
+
+impl Orders for SqlOrders {
+    fn find(&self, id: &str) -> Order {
+        self.table.find(id)
+    }
+}
+
+pub(crate) struct FixedPrices;
+
+impl Prices for FixedPrices {
+    fn price(&self) -> u32 {
+        1
+    }
+}
+//@ src/orders/module.rs
+use orbel::{App, Routes, Storage};
+
+use super::infrastructure::{FixedPrices, SqlOrders};
+use super::{http, service::OrderService};
+use crate::users::UserService;
+
+pub(crate) fn routes(app: &App) -> Routes {
+    let users = UserService::new(app.storage());
+    let orders = bound(app.storage());
+
+    http::routes(SqlOrders::new(app.storage()).most(3), users)
+}
+
+fn bound(storage: &Storage) -> SqlOrders {
+    SqlOrders::new(storage)
+}
+
+fn opened(app: &App) {
+    SqlOrders::new(app.storage()).table.find(1); // want: only given here
+    let orders = SqlOrders::new(app.storage());
+    orders.find("1"); // want: only given here
+    bound(app.storage()).find("1"); // want: only given here
+    orbel::Table::<u8>::new(app.storage()); // want: `Table` is storage
+    FixedPrices.price();
+}
+//@ src/orders/service.rs
+use orbel::Storage;
+
+use super::infrastructure::SqlOrders;
+use super::rows::OrderRows;
+
+pub(crate) struct OrderService {
+    orders: SqlOrders,
+    rows: OrderRows,
+}
+
+impl OrderService {
+    pub(crate) fn new(storage: &Storage) -> Self {
+        Self { orders: SqlOrders::new(storage), rows: OrderRows::new(storage) }
+    }
+}
+//@ src/orders/http.rs
+use orbel::{Extension, Path, Routes, State, get};
+
+use super::application::show_order;
+use super::domain::{AllOrders, Order, Orders, Prices};
+
+pub(crate) fn routes<O: Orders>(orders: O) -> Routes {
+    Routes::new([get("/orders/{id}", show::<O>)]).with_state(orders)
+}
+
+async fn show<O: Orders>(State(orders): State<O>, Path(id): Path<String>) -> Order {
+    let known = [id].iter().find(|known| known.is_empty());
+    let same = orders.clone();
+
+    show_order(&same, &id).await
+}
+
+async fn opened<O>(State(orders): State<O>, prices: impl Prices) -> Order
+where
+    O: Orders,
+{
+    let same = &orders;
+    same.clone().find("1"); // want: `find` is a port on the tables
+    Orders::find(&orders, "1"); // want: `find` is a port on the tables
+    O::find(&orders, "1"); // want: `find` is a port on the tables
+    <O>::find(&orders, "1"); // want: `find` is a port on the tables
+    prices.price();
+    orders.find("1") // want: `find` is a port on the tables
+}
+
+fn every(orders: &dyn AllOrders) {
+    orders.all(); // want: `all` is a port on the tables
+    orders.find("1"); // want: `find` is a port on the tables
+}
+
+struct Api<O: Orders> {
+    orders: O,
+}
+
+impl<O: Orders> Api<O> {
+    fn show(&self) -> Order {
+        self.orders.find("1") // want: `find` is a port on the tables
+    }
+}
+
+fn turned<O: Orders + 'static>(orders: O, all: &[Order]) {
+    Some(&orders).map(|given| given.find("1")); // want: `find` is a port on the tables
+    crate::kernel::with(&orders, |given| given.find("1")); // want: `find` is a port on the tables
+    Some(&orders).unwrap().find("1"); // want: `find` is a port on the tables
+    all.iter().find(|order| order.id.is_empty());
+}
+
+fn other<O: IntoIterator>(orders: O) {
+    orders.find("1");
+}
+
+mod inner {
+    use super::Orders as Rows;
+
+    struct Held<O: Rows> {
+        kept: O,
+    }
+
+    impl<O: Rows> Held<O> {
+        fn show(&self) {
+            self.kept.find("1"); // want: `find` is a port on the tables
+        }
+    }
+}
+
+trait Known: Orders {
+    fn known(&self) -> Order {
+        self.find("1") // want: `find` is a port on the tables
+    }
+
+    fn same<T: Orders>(orders: T) -> Order {
+        Self::find(&orders, "1") // want: `find` is a port on the tables
+    }
+}
+
+trait Shown {
+    fn shown(&self) -> Order;
+}
+
+impl<T: Orders> Shown for T {
+    fn shown(&self) -> Order {
+        self.find("1") // want: `find` is a port on the tables
+    }
+}
+//@ src/parcels.rs
+mod service;
+//@ src/parcels/service.rs
+use orbel::Table;

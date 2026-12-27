@@ -3,18 +3,16 @@ use std::path::Path;
 
 use crate::files;
 use crate::pins;
+use crate::project::Project;
 use crate::source;
 use crate::violation::Violation;
 
-/// Checks the pinned configuration and every Rust file of the repository at `root`, prints each violation, and
-/// tells whether there was none.
-pub(crate) fn passes(root: &Path) -> bool {
-    let report = match violations(root) {
-        Ok(found) => lines(&found),
-        Err(error) => format!("The strict rules could not list the files: {error}\n"),
-    };
-
-    print(&report) && report.is_empty()
+/// Checks the pinned configuration and every Rust file of the repository at `root`: 0, or 1 with each violation.
+pub(crate) fn report(root: &Path) -> (i32, String) {
+    match violations(root) {
+        Ok(found) => (found.len().min(1).try_into().unwrap_or(1), lines(&found)),
+        Err(error) => (1, format!("The strict rules could not list the files: {error}")),
+    }
 }
 
 /// Writes `text` to the standard output, and tells whether it could.
@@ -28,41 +26,44 @@ fn lines(found: &[Violation]) -> String {
 }
 
 fn violations(root: &Path) -> io::Result<Vec<Violation>> {
-    let mut found = pins::violations(root);
+    let files = files::checked_files(root)?;
+    let project = Project::of(root, &files);
+    let code = files.iter().filter(|path| files::is_code(path));
 
-    for path in files::rust_files(root)? {
-        found.extend(source::violations(root, &path));
-    }
-
-    Ok(found)
+    Ok(pins::violations(root, &files)
+        .into_iter()
+        .chain(code.flat_map(|path| source::violations(root, &project, path)))
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use std::error::Error;
-    use std::process::Command;
 
-    use super::passes;
+    use super::report;
+    use crate::command::command;
     use crate::scratch;
 
     #[test]
     fn passes_on_this_repository() {
-        assert!(passes(&scratch::repository()));
+        assert_eq!(report(&scratch::repository()), (0, String::new()));
     }
 
     #[test]
     fn prints_each_violation_of_a_repository() -> Result<(), Box<dyn Error>> {
         let folder = scratch::folder("strict-repository")?;
-        let initialised = Command::new("git").args(["init", "--quiet"]).current_dir(&folder).status()?;
+        let initialised = command("git", &folder).args(["init", "--quiet"]).status()?;
 
         assert!(initialised.success());
-        assert!(!passes(&folder));
+        let (code, violations) = report(&folder);
+
+        assert_eq!((code, violations.lines().count()), (1, 6));
         Ok(())
     }
 
     #[test]
     fn fails_outside_a_repository() -> Result<(), Box<dyn Error>> {
-        assert!(!passes(&scratch::folder("strict")?));
+        assert_eq!(report(&scratch::folder("strict")?).0, 1);
         Ok(())
     }
 }

@@ -1,0 +1,11 @@
+use orbel::{App, Storage};
+use crate::users;
+use crate::users::routes;
+use crate::users::UserService;
+use crate::users::handlers::list;
+use crate::orders::http::handlers;
+use crate::database::seeds;
+
+fn routes(app: App) -> App {
+    app.version(1, users::routes).version(1, crate::orders::routes).seeds(seeds::users).with(users::User::new())
+}

@@ -1,0 +1,233 @@
+fn routes(app: &App) -> Routes {
+    Routes::new([
+        get("/a", handlers::list),
+        get("/b", handlers::list),
+        get("/c", handlers::list),
+        get("/d", handlers::list),
+        get("/e", handlers::list),
+        get("/f", handlers::list),
+        get("/g", handlers::list),
+        get("/h", handlers::list),
+        get("/i", handlers::list),
+        get("/j", handlers::list),
+        get("/k", handlers::list),
+        get("/l", handlers::list),
+        get("/m", handlers::list),
+        get("/n", handlers::list),
+        get("/o", handlers::list),
+        get("/p", handlers::list),
+        get("/q", handlers::list),
+        get("/r", handlers::list),
+        get("/s", handlers::list),
+        get("/t", handlers::list),
+    ])
+    .with_state(UserService::new(app.storage()))
+}
+
+fn qualified(app: &App) -> orbel::Routes {
+    Routes::new([
+        get("/a", handlers::list),
+        get("/b", handlers::list),
+        get("/c", handlers::list),
+        get("/d", handlers::list),
+        get("/e", handlers::list),
+        get("/f", handlers::list),
+        get("/g", handlers::list),
+        get("/h", handlers::list),
+        get("/i", handlers::list),
+        get("/j", handlers::list),
+        get("/k", handlers::list),
+        get("/l", handlers::list),
+        get("/m", handlers::list),
+        get("/n", handlers::list),
+        get("/o", handlers::list),
+        get("/p", handlers::list),
+        get("/q", handlers::list),
+        get("/r", handlers::list),
+        get("/s", handlers::list),
+        get("/t", handlers::list),
+    ])
+}
+
+fn with_a_step(app: &App) -> Routes {
+    let app = app.clone();
+    Routes::new([
+        get("/a", handlers::list),
+        get("/b", handlers::list),
+        get("/c", handlers::list),
+        get("/d", handlers::list),
+        get("/e", handlers::list),
+        get("/f", handlers::list),
+        get("/g", handlers::list),
+        get("/h", handlers::list),
+        get("/i", handlers::list),
+        get("/j", handlers::list),
+        get("/k", handlers::list),
+        get("/l", handlers::list),
+        get("/m", handlers::list),
+        get("/n", handlers::list),
+        get("/o", handlers::list),
+        get("/p", handlers::list),
+        get("/q", handlers::list),
+        get("/r", handlers::list),
+        get("/s", handlers::list),
+        get("/t", handlers::list),
+    ])
+}
+
+fn with_a_closure(app: &App) -> Routes {
+    Routes::new([
+        get("/a", handlers::list),
+        get("/b", handlers::list),
+        get("/c", handlers::list),
+        get("/d", handlers::list),
+        get("/e", handlers::list),
+        get("/f", handlers::list),
+        get("/g", handlers::list),
+        get("/h", handlers::list),
+        get("/i", handlers::list),
+        get("/j", handlers::list),
+        get("/k", handlers::list),
+        get("/l", handlers::list),
+        get("/m", handlers::list),
+        get("/n", handlers::list),
+        get("/o", handlers::list),
+        get("/p", handlers::list),
+        get("/q", handlers::list),
+        get("/r", handlers::list),
+        get("/s", handlers::list),
+        get("/t", handlers::list),
+        get("/u", || 1),
+    ])
+}
+
+fn with_a_choice(app: &App) -> Routes {
+    Routes::new([
+        get("/a", handlers::list),
+        get("/b", handlers::list),
+        get("/c", handlers::list),
+        get("/d", handlers::list),
+        get("/e", handlers::list),
+        get("/f", handlers::list),
+        get("/g", handlers::list),
+        get("/h", handlers::list),
+        get("/i", handlers::list),
+        get("/j", handlers::list),
+        get("/k", handlers::list),
+        get("/l", handlers::list),
+        get("/m", handlers::list),
+        get("/n", handlers::list),
+        get("/o", handlers::list),
+        get("/p", handlers::list),
+        get("/q", handlers::list),
+        get("/r", handlers::list),
+        get("/s", handlers::list),
+        get("/t", handlers::list),
+        get("/u", is_open || is_admin),
+    ])
+}
+
+fn names(app: &App) -> [Name; 20] {
+    [
+        get("/a", handlers::list),
+        get("/b", handlers::list),
+        get("/c", handlers::list),
+        get("/d", handlers::list),
+        get("/e", handlers::list),
+        get("/f", handlers::list),
+        get("/g", handlers::list),
+        get("/h", handlers::list),
+        get("/i", handlers::list),
+        get("/j", handlers::list),
+        get("/k", handlers::list),
+        get("/l", handlers::list),
+        get("/m", handlers::list),
+        get("/n", handlers::list),
+        get("/o", handlers::list),
+        get("/p", handlers::list),
+        get("/q", handlers::list),
+        get("/r", handlers::list),
+        get("/s", handlers::list),
+        get("/t", handlers::list),
+    ]
+}
+
+fn answers_nothing(app: &App) {
+    drop([
+        get("/a", handlers::list),
+        get("/b", handlers::list),
+        get("/c", handlers::list),
+        get("/d", handlers::list),
+        get("/e", handlers::list),
+        get("/f", handlers::list),
+        get("/g", handlers::list),
+        get("/h", handlers::list),
+        get("/i", handlers::list),
+        get("/j", handlers::list),
+        get("/k", handlers::list),
+        get("/l", handlers::list),
+        get("/m", handlers::list),
+        get("/n", handlers::list),
+        get("/o", handlers::list),
+        get("/p", handlers::list),
+        get("/q", handlers::list),
+        get("/r", handlers::list),
+        get("/s", handlers::list),
+        get("/t", handlers::list),
+    ])
+}
+
+fn few() -> &'static Routes {
+    &ROUTES
+}
+
+async fn later(app: &App) -> Routes {
+    Routes::new([
+        get("/a", handlers::list),
+        get("/b", handlers::list),
+        get("/c", handlers::list),
+        get("/d", handlers::list),
+        get("/e", handlers::list),
+        get("/f", handlers::list),
+        get("/g", handlers::list),
+        get("/h", handlers::list),
+        get("/i", handlers::list),
+        get("/j", handlers::list),
+        get("/k", handlers::list),
+        get("/l", handlers::list),
+        get("/m", handlers::list),
+        get("/n", handlers::list),
+        get("/o", handlers::list),
+        get("/p", handlers::list),
+        get("/q", handlers::list),
+        get("/r", handlers::list),
+        get("/s", handlers::list),
+        get("/t", handlers::list),
+    ])
+}
+
+fn with_a_function(app: &App) -> Routes {
+    fn inner() {}
+    Routes::new([
+        get("/a", handlers::list),
+        get("/b", handlers::list),
+        get("/c", handlers::list),
+        get("/d", handlers::list),
+        get("/e", handlers::list),
+        get("/f", handlers::list),
+        get("/g", handlers::list),
+        get("/h", handlers::list),
+        get("/i", handlers::list),
+        get("/j", handlers::list),
+        get("/k", handlers::list),
+        get("/l", handlers::list),
+        get("/m", handlers::list),
+        get("/n", handlers::list),
+        get("/o", handlers::list),
+        get("/p", handlers::list),
+        get("/q", handlers::list),
+        get("/r", handlers::list),
+        get("/s", handlers::list),
+        get("/t", handlers::list),
+    ])
+}

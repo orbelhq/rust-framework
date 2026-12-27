@@ -1,0 +1,5 @@
+1: `Storage` is storage, which only the service or the infrastructure of a domain uses
+4: `users::UserService` is not for the list of the domains: it takes `users::routes`
+5: `users::handlers` is not for the list of the domains: it takes `users::routes`
+6: `orders::http` is not for the list of the domains: it takes `orders::routes`
+10: `users::User` is not for the list of the domains: it takes `users::routes`

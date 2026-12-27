@@ -1,0 +1,93 @@
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+use std::process::{Command, ExitStatus};
+
+use orbel::{App, Config};
+use orbel_console::{Console, Outcome};
+use tempfile::TempDir;
+
+pub(crate) type Test = Result<(), Box<dyn Error + Send + Sync>>;
+
+/// The lints of every project, which `orbel-check` pins with the first files.
+const LINTS: &str = include_str!("../../../orbel-check/config/lints.toml");
+
+const FILES: [(&str, &str); 9] = [
+    ("clippy.toml", include_str!("../../../orbel-check/config/clippy-config.toml")),
+    ("rustfmt.toml", include_str!("../../../orbel-check/config/rustfmt-config.toml")),
+    ("rust-toolchain.toml", include_str!("../../../orbel-check/config/toolchain.toml")),
+    (".cargo/config.toml", include_str!("../../../orbel-check/config/cargo-config.toml")),
+    ("xtask/src/main.rs", include_str!("../../../orbel-check/config/xtask.rs")),
+    ("src/lib.rs", LIBRARY),
+    ("src/bootstrap.rs", BOOTSTRAP),
+    ("src/bootstrap/app.rs", APP),
+    ("src/bootstrap/routes.rs", ROUTES),
+];
+
+const LIBRARY: &str = "//! An API.\n\nmod bootstrap;\n\npub use bootstrap::api;\n";
+
+const BOOTSTRAP: &str = "//! What starts the API.\n\nmod app;\nmod routes;\n\npub use routes::api;\n";
+
+const APP: &str = r#"use orbel::{App, Config};
+
+/// What every domain shares.
+pub(super) fn app(config: Config) -> App {
+    App::new(config).migrations(sqlx::migrate!("src/database/migrations"))
+}
+"#;
+
+const ROUTES: &str = "use orbel::{App, Config};
+
+use super::app::app;
+
+/// The API: the domains of each version.
+#[must_use]
+pub fn api(config: Config) -> App {
+    app(config)
+}
+";
+
+/// A project named `my-api`, with the dependencies that the code of a domain needs.
+pub(crate) fn project() -> Result<TempDir, Box<dyn Error + Send + Sync>> {
+    let folder = tempfile::tempdir()?;
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../orbel");
+    let manifest = include_str!("Cargo.toml.txt").replace("=VERSION", concat!("=", env!("CARGO_PKG_VERSION")));
+    let manifest = manifest.replace("CORE", &core.display().to_string());
+    write(&folder, "Cargo.toml", &(manifest + &LINTS.replace("\n[", "\n[workspace.lints.")))?;
+    FILES.into_iter().try_for_each(|(path, code)| write(&folder, path, code))?;
+
+    Ok(folder)
+}
+
+pub(crate) fn write(project: &TempDir, path: &str, code: &str) -> std::io::Result<()> {
+    let path = project.path().join(path);
+    fs::create_dir_all(path.parent().unwrap_or_else(|| project.path()))?;
+
+    fs::write(path, code)
+}
+
+pub(crate) fn read(project: &TempDir, path: &str) -> std::io::Result<String> {
+    fs::read_to_string(project.path().join(path))
+}
+
+/// The outcome of the `orbel` command of the project for this line.
+pub(crate) async fn orbel(project: &TempDir, line: &[&str]) -> Outcome {
+    Console::new(App::new).call(project.path(), Config::default(), line).await
+}
+
+/// Whether cargo succeeds in the project, and what it says, with the crates that this repository has already fetched.
+pub(crate) fn cargo(project: &TempDir, line: &[&str]) -> Result<(bool, String), Box<dyn Error + Send + Sync>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    fs::copy(root.join("Cargo.lock"), project.path().join("Cargo.lock"))?;
+    let mut cargo = Command::new("cargo");
+    cargo.args(line).current_dir(project.path()).env("CARGO_TARGET_DIR", root.join("target/made"));
+    // The coverage of this repository does not measure the project.
+    cargo.env_remove("RUSTFLAGS").env_remove("CARGO_ENCODED_RUSTFLAGS").env_remove("RUSTC_WRAPPER");
+    let done = cargo.output()?;
+
+    Ok((done.status.success(), String::from_utf8(done.stdout)? + &String::from_utf8(done.stderr)?))
+}
+
+pub(crate) fn git(project: &TempDir, line: &[&str]) -> std::io::Result<ExitStatus> {
+    Command::new("git").args(line).current_dir(project.path()).env_remove("GIT_DIR").status()
+}

@@ -4,8 +4,13 @@
   "enforcement": "active",
   "bypass_actors": [
     {
-      "actor_id": 5,
-      "actor_type": "RepositoryRole",
+      "actor_id": 16049399,
+      "actor_type": "User",
+      "bypass_mode": "always"
+    },
+    {
+      "actor_id": 20245644,
+      "actor_type": "User",
       "bypass_mode": "always"
     }
   ],
@@ -50,6 +55,22 @@
         "required_status_checks": [
           {
             "context": "Verify",
+            "integration_id": 15368
+          },
+          {
+            "context": "Databases",
+            "integration_id": 15368
+          },
+          {
+            "context": "Mutation",
+            "integration_id": 15368
+          },
+          {
+            "context": "Duplication",
+            "integration_id": 15368
+          },
+          {
+            "context": "Parity / Check",
             "integration_id": 15368
           },
           {

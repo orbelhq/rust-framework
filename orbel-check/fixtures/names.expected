@@ -17,3 +17,4 @@
 29: `util` uses the vague word `util`: name the role
 34: `ITEM_LIMIT` uses the vague word `item`: name the role
 35: `Temp` uses the vague word `temp`: name the role
+46: `_legacy` hides an unused item: use it or delete it

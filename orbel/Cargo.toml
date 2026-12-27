@@ -1,6 +1,6 @@
 [package]
 name = "orbel"
-description = "A micro-framework for JSON APIs"
+description = "A framework for JSON APIs, organised by business domain"
 keywords = ["api", "framework", "http", "json", "web"]
 categories = ["web-programming::http-server"]
 version.workspace = true
@@ -10,6 +10,69 @@ license.workspace = true
 repository.workspace = true
 readme.workspace = true
 authors.workspace = true
+
+[features]
+default = ["sqlite"]
+# The databases that `DATABASE_URL` may name: at least one.
+sqlite = ["sqlx/sqlite", "sea-query/backend-sqlite", "sea-query-sqlx/sqlx-sqlite"]
+postgres = ["dep:crc", "sqlx/postgres", "sqlx/tls-rustls", "sea-query/backend-postgres", "sea-query-sqlx/sqlx-postgres"]
+mysql = ["sqlx/mysql", "sqlx/tls-rustls", "sea-query/backend-mysql", "sea-query-sqlx/sqlx-mysql"]
+# The routes as tools of AI agents, at `POST /mcp`.
+mcp = []
+# The page of the documentation, at `GET /docs` in debug.
+docs = []
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+axum-server.workspace = true
+base64.workspace = true
+# The lock of the migrations of PostgreSQL.
+crc = { workspace = true, optional = true }
+dotenvy.workspace = true
+form_urlencoded.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+http.workspace = true
+infer.workspace = true
+ipnet.workspace = true
+jsonschema.workspace = true
+matchit.workspace = true
+mime.workspace = true
+percent-encoding.workspace = true
+schemars = { workspace = true, features = ["derive"] }
+sea-query.workspace = true
+sea-query-sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+sha2.workspace = true
+sqlx = { workspace = true, features = ["derive"] }
+tempfile.workspace = true
+thiserror.workspace = true
+time = { workspace = true, features = ["parsing", "serde-well-known"] }
+tokio.workspace = true
+tokio-io-timeout.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tower-sessions-core.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+bytes.workspace = true
+flate2.workspace = true
+sqlx = { workspace = true, features = ["macros"] }
+tower-http = { workspace = true, features = ["fs"] }
+tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
+
+[[test]]
+name = "log_collector"
+harness = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true

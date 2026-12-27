@@ -56,20 +56,32 @@ impl Iterator for Countdown {
 }
 
 impl Countdown {
-    /// Two parameters are the limit of a constructor.
+    /// A constructor takes three parameters at most, as any function.
     pub fn new(left: u32, step: u32) -> Self {
         Self { left: left * step }
     }
 
-    /// A method that returns `Self` is not a constructor.
+    /// `self` is no parameter.
     pub fn scaled(&self, factor: u32, offset: u32, floor: u32) -> Self {
         Self { left: (self.left * factor + offset).max(floor) }
     }
 }
 
 #[derive(Debug)]
-#[cfg_attr(test, derive(Clone))]
+#[cfg_attr(all(test, not(windows)), derive(Clone))]
+#[cfg(any(feature = "json", target_os = "linux"))]
 struct Record {
     #[doc = "allow is only a word here"]
     title: String,
 }
+
+/// What the feature `xml` adds.
+#[cfg(feature = "xml")]
+trait Xml: Clone {}
+
+/// Nothing without it.
+#[cfg(not(feature = "xml"))]
+trait Xml {}
+
+#[cfg(not(feature = "xml"))]
+impl<T> Xml for T {}

@@ -1,0 +1,354 @@
+//@ src/users.rs
+mod handlers;
+mod jobs;
+mod params;
+mod response;
+mod routes;
+mod rows;
+mod service;
+mod user;
+
+pub(crate) use jobs::jobs;
+pub(crate) use routes::routes;
+pub(crate) use service::UserService;
+pub(crate) use rows::UserRows; // want: `UserRows` leads to the tables
+//@ src/users/user.rs
+use orbel::{Model, StoreError, Values};
+use sqlx::{FromRow, Row};
+
+#[derive(Debug, Clone, sqlx::Type)]
+pub(crate) enum Status {
+    Active,
+}
+
+pub(crate) struct User {
+    id: i64,
+    pool: sqlx::PgPool, // want: `sqlx` is storage
+}
+
+impl<'row> FromRow<'row, sqlx::sqlite::SqliteRow> for User {
+    fn from_row(row: &'row sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        row.try_get("id")
+    }
+}
+
+impl User {
+    async fn all(app: &orbel::App) { // want: `App` is of HTTP
+        app.storage().pool(); // want: `storage()` is storage
+        orbel::Table::<Self>::new(app).select(); // want: `Table` is storage
+    }
+}
+
+fn stored() {
+    rusqlite::Connection::open("users"); // want: `rusqlite` is storage
+}
+
+impl Model for User {
+    const TABLE: &'static str = "users";
+
+    fn id(&self) -> &i64 {
+        &self.id
+    }
+}
+//@ src/users/rows.rs
+use orbel::{Storage, Table};
+
+use super::user::User;
+use crate::orders::rows::OrderRows; // want: `OrderRows` leads to the tables
+
+pub(crate) struct UserRows {
+    table: Table<User>,
+}
+
+impl UserRows {
+    pub(crate) fn new(storage: &Storage) -> Self {
+        Self { table: Table::new(storage) }
+    }
+
+    pub(super) async fn found(&self) -> User {
+        self.table.find(1).await
+    }
+}
+
+pub(crate) struct Between {
+    rows: UserRows,
+}
+
+pub(crate) trait Reads {
+    fn read(&self) -> User;
+}
+
+impl Reads for Between {
+    fn read(&self) -> User {
+        self.rows.found()
+    }
+}
+
+pub(crate) trait Shows {}
+
+impl Shows for Table<User> {}
+
+pub(crate) type Found = Vec<UserRows>;
+
+pub(crate) struct Total(pub(crate) u32);
+
+impl User {
+    fn stored(table: &Table<User>) {} // want: `Table` is storage
+}
+//@ src/users/params.rs
+use orbel::*;
+
+pub(crate) struct CreateParams {
+    table: Table<u8>, // want: `Table` is storage
+    name: Option<String>,
+}
+//@ src/users/response.rs
+use crate::kernel::Shelf; // want: `Table` is storage
+use crate::kernel::StoreError;
+
+pub(crate) struct UserResponse {
+    shelf: Shelf<u8>,
+}
+//@ src/users/routes.rs
+use orbel::{App, Routes, get};
+
+use super::handlers;
+use super::rows::Total;
+use super::service::UserService;
+
+pub(crate) fn routes(app: &App) -> Routes {
+    Routes::new([get("/users", handlers::list)]).with_state(UserService::new(app.storage()))
+}
+
+pub(crate) fn others(app: &App) -> Routes {
+    let service = UserService::new(&app.storage().replica());
+    let rows = super::rows::UserRows::new(app.storage()); // want: `UserRows` leads to the tables
+    Routes::new([]).with_state(app.storage()) // want: only given here
+}
+
+fn opened(app: &App) {
+    app.storage().pool(); // want: only given here
+    sqlx::query("SELECT 1").fetch_one(app.storage().pool()); // want: storage
+    let storage: &orbel::Storage = app.storage(); // want: `Storage` is storage
+}
+
+struct Held<T> {
+    inner: T,
+}
+
+fn stepped(app: &App, one: bool) {
+    let storage = if one { app.storage() } else { app.storage() };
+    storage.pool(); // want: only given here
+    let storage = match one {
+        _ => (app.storage()),
+    };
+    storage.pool(); // want: only given here
+    let storage = unsafe { app.storage() };
+    storage.pool(); // want: only given here
+}
+
+fn bared(app: &App) {
+    let counted = {
+        1;
+    };
+    let storage = { app.storage() };
+    (*storage).pool(); // want: only given here
+    let storage = 1;
+    storage.pow(2);
+}
+
+async fn turned(app: &App) {
+    for storage in [app.storage()] {
+        storage.pool(); // want: only given here
+    }
+    [app.storage()][0].pool(); // want: only given here
+    let mut later = None;
+    later = Some(app.storage()); // want: only given here
+    later?.pool(); // want: only given here
+    let Some(taken) = Some(app.storage()) else { return }; // want: only given here
+    taken.pool(); // want: only given here
+    async { app.storage() }.await.pool(); // want: only given here
+}
+
+fn wrapped(app: &App) {
+    Held { inner: app.storage() }.inner.pool(); // want: only given here
+    crate::kernel::with(app.storage(), |storage| storage.pool()); // want: only given here
+    crate::kernel::Keep(app.storage()).0.pool(); // want: only given here
+    let read = |storage| 1;
+    read(app.storage()); // want: only given here
+    let service = UserService::new(app.storage());
+    crate::kernel::with(service, |service| service.find(1));
+}
+//@ src/users/jobs.rs
+use super::service::UserService;
+use orbel::Table; // want: `Table` is storage
+use crate::kernel::Opened; // want: `Opened` leads to the tables
+
+pub(crate) fn jobs(app: &crate::kernel::Application) {
+    UserService::new(app.storage());
+    app.storage().begin(); // want: only given here
+}
+//@ src/users/handlers.rs
+use core::cmp::Ordering;
+use orbel as web;
+use orbel::{Extension, Path, State};
+
+use crate::kernel::*; // want: `Opened` leads to the tables
+use crate::prelude::*; // want: `Opened` leads to the tables
+use crate::kernel::Either; // want: `Either` leads to the tables
+use crate::kernel::Shared; // want: `Shared` leads to the tables
+use crate::kernel::POOLS; // want: `POOLS` leads to the tables
+use crate::kernel::SHARED as POOL; // want: `SHARED` leads to the tables
+use super::rows::{Between, Total}; // want: `Between` leads to the tables
+use super::rows::Found; // want: `Found` leads to the tables
+use super::rows::Reads; // want: `Reads` leads to the tables
+use super::rows::Shows; // want: `Shows` leads to the tables
+use super::service::UserService;
+use super::user::User;
+use crate::kernel::Clock;
+use crate::kernel::Audit; // want: `Audit` leads to the tables
+use crate::kernel::counted;
+use crate::kernel::deep; // want: `deep` leads to the tables
+use crate::kernel::printed; // want: `printed` leads to the tables
+use crate::kernel::Hits; // want: `Hits` leads to the tables
+use crate::kernel::Shelf; // want: `Table` is storage
+use crate::kernel::storage_of; // want: `storage_of` leads to the tables
+use crate::orders as others;
+
+pub(crate) async fn list(State(service): State<UserService>, Path(id): Path<i64>) -> web::Result<u8> {
+    let shelf: Shelf<User> = service.shelf();
+    service.find(id).await.storage_room();
+    Clock.storage_of();
+    Total(3)
+}
+
+async fn opened(State(app): State<web::App>, Extension(hits): Extension<Hits>) {
+    web::Table::<User>::new(app.storage()); // want: storage
+    Hits::new(1);
+    app.storage().pool(); // want: `storage()` is storage
+    web::App::storage(&app); // want: `App` is storage
+    <web::App>::storage(&app); // want: `storage` is storage
+}
+
+fn hidden(app: &web::App) {
+    let mongodb = counted();
+    plain_text::read(mongodb);
+    mongodb.pow(2);
+    crate::kernel::table!(app); // want: `table` leads to the tables
+    table!(app); // want: `table` leads to the tables
+    others::http::routes(); // want: `orders::http` is the entry of another domain
+    others::rows::OrderRows::new(); // want: `OrderRows` leads to the tables
+    crate::kernel::sqlx::query("SELECT 1");
+    rusqlite::Connection::open("users"); // want: `rusqlite` is storage
+    database::PgPool::connect("users"); // want: `sqlx` is storage
+    sessions_store::Store::new(); // want: `sessions_store` is storage
+}
+//@ src/users/service.rs
+use std::ops::Deref;
+
+use orbel::{Check, Page, Storage, StoreError, Table};
+
+use super::params::CreateParams;
+use super::rows::UserRows;
+use super::user::User;
+use crate::kernel::Body; // want: `Json` is of HTTP
+use crate::orders::OrderService;
+use crate::orders::rows::OrderRows; // want: `OrderRows` leads to the tables
+
+pub(crate) use super::rows::Between; // want: `use` gives `Between`
+
+pub(crate) type Rows = Table<User>; // want: `Rows` gives `Table`
+
+pub(crate) struct UserService {
+    table: Table<User>,
+    rows: UserRows,
+    pub(super) shelf: Table<User>, // want: `shelf` gives `Table`
+    orders: OrderService,
+}
+
+pub(crate) struct Kept(pub(crate) UserRows); // want: `field` gives `UserRows`
+
+pub(crate) enum Held {
+    One(Table<User>), // want: gives `Table`
+    None,
+}
+
+pub(crate) const OPEN: fn(&Storage) -> Table<User> = Table::new; // want: `OPEN` gives `Storage`
+
+pub(crate) static POOL: std::sync::LazyLock<sqlx::PgPool> = open(); // want: `POOL` gives `PgPool`
+
+impl UserService {
+    pub(crate) fn new(storage: &Storage) -> Self {
+        Self { table: Table::new(storage), rows: UserRows::new(storage), orders: OrderService::new(storage) }
+    }
+
+    pub(crate) async fn find(&self, id: i64) -> Result<User, StoreError> {
+        self.table.find(id).await
+    }
+
+    pub(crate) async fn change(&self, rule: impl FnOnce(&mut User)) -> Result<Page<User>, sqlx::Error> {
+        self.table.change(rule)
+    }
+
+    fn own(&self) -> &Table<User> {
+        &self.table
+    }
+
+    pub(crate) fn table(&self) -> &Table<User> { // want: `table` gives `Table`
+        &self.table
+    }
+
+    pub(crate) fn with<T>(&self, read: impl FnOnce(&Table<User>) -> T) -> T { // want: `with` gives `Table`
+        read(&self.table)
+    }
+
+    pub(crate) fn within<F: Fn(&UserRows)>(&self, read: F) { // want: `within` gives `UserRows`
+        read(&self.rows)
+    }
+
+    pub(crate) fn by(&self, read: fn(&Table<User>)) {} // want: `by` gives `Table`
+
+    pub(crate) fn fill(&self, into: &mut Option<Table<User>>) {} // want: `fill` gives `Table`
+}
+
+impl Deref for UserService {
+    type Target = Table<User>; // want: `Target` gives `Table`
+
+    fn deref(&self) -> &Table<User> { // want: `deref` gives `Table`
+        &self.table
+    }
+}
+
+impl AsRef<Table<User>> for UserService { // want: `AsRef` gives `Table`
+    fn as_ref(&self) -> &Table<User> { // want: `as_ref` gives `Table`
+        &self.table
+    }
+}
+
+impl<'text> Named<'text> for UserService {}
+
+impl From<&Storage> for UserService {
+    fn from(storage: &Storage) -> Self {
+        Self::new(storage)
+    }
+}
+
+impl From<CreateParams> for User {
+    fn from(params: CreateParams) -> Self {
+        Self { id: 0 }
+    }
+}
+
+pub(crate) fn opened(storage: &Storage) -> Table<User> { // want: `opened` gives `Table`
+    Table::new(storage)
+}
+
+mod inner {
+    use orbel::Table as Shelf;
+
+    pub(crate) fn shelf() -> Shelf<u8> {} // want: `shelf` gives `Shelf`
+}
+
+pub(crate) trait Opens {
+    fn open(&self) -> Table<User>; // want: `open` gives `Table`
+}

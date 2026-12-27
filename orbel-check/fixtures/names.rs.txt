@@ -42,3 +42,11 @@ impl Iterator for UserData {
         None
     }
 }
+
+const fn _legacy() {}
+
+const _: () = assert!(1 > 0);
+
+fn guarded() {
+    let _held = lock();
+}

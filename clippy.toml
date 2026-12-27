@@ -1,4 +1,5 @@
 # Pinned by orbel-check: the strict rules refuse any other content.
-too-many-lines-threshold = 20
-too-many-arguments-threshold = 4
+# The strict rules limit the lines and the parameters of a function: they tell a list of routes and an extractor apart.
+too-many-lines-threshold = 300
+too-many-arguments-threshold = 16
 disallowed-names = ["data", "item", "items", "temp", "tmp", "helper", "helpers", "manager", "managers", "util", "utils", "foo", "bar", "baz"]
