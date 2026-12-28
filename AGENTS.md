@@ -58,7 +58,7 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
 | Tell, don't ask | The object that has the data decides. Do not read its state to decide for it |
 | Command-query separation | A method changes something or answers. Never both, unless atomicity needs it: say why |
 | Composition over inheritance | A struct holds what it uses. No `Deref` that imitates a parent class |
-| Least privilege | Everything is private, then `pub(crate)`, until somebody needs it. What a project can call is small, listed and documented |
+| Least privilege | Everything is private, then `pub(crate)`, until somebody needs it. What a project can call is small, and listed |
 | Fail fast | A wrong setting stops the start. A wrong value is refused where it enters. No error is swallowed |
 | Least astonishment | The name says everything that the method does, side effects included |
 | Boy scout rule | Leave the code that you touch cleaner. The rest goes in another pull request |
@@ -91,10 +91,11 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
 - Plain English, whole words: `quantity`, not `qty`. No `get_` before the name of a field: `order.id()`. `as_`, `to_`
   and `into_` say what a conversion costs. The same thing has the same name everywhere.
 - Never Manager, Helper, Util, Common, Misc, Data, Impl, Base, nor a number that separates two versions.
-- The code explains itself. Before you write a comment, look for a better name. A comment says a reason that the code
-  cannot show, in one short and direct sentence.
-- One sentence on each public name, that says what the name does not, and an `# Errors` section when it can fail. No
-  documentation file that nobody asked for.
+- The code explains itself: no comment by default, in the tests too. Before you write one, look for a better name. Keep
+  it only for a reason that the code cannot show, and that a reader would get wrong without it. It is one short, precise
+  sentence, in plain and correct English.
+- Rust wants one sentence on each name that a project can use: it says what the name does not, with an `# Errors`
+  section when it can fail. Nothing on what is `pub(crate)`. No documentation file that nobody asked for.
 
 ## Tests
 - Write the test first, and see it fail for the right reason. A corrected bug keeps the test that shows it.
@@ -114,7 +115,7 @@ cargo test --locked --workspace --all-features
 Correct the cause of the first refusal, then start again until `check: OK`. A tool cannot judge the rest, so read your
 own diff before you give it:
 
-1. Can a line, a type or a parameter go away without losing anything?
+1. Can a line, a comment, a type or a parameter go away without losing anything?
 2. Does each name, function, crate and RFC really exist? Where did you see it?
 3. Does each principle above hold? Name the one that you doubt.
 4. What does it cost with 1,000 times more rows?
