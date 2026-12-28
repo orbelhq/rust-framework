@@ -8,6 +8,8 @@ Thank you for helping. This guide is for the core of Orbel for Rust.
   and give an example of an API that meets it.
 - **Report a bug.** Open an issue too, with the smallest example that shows it.
 - **Send a change.** Open an issue before you write the code, so that we agree on the design first.
+  The [shared guide](https://github.com/orbelhq/.github/blob/main/CONTRIBUTING.md#send-a-change) then gives the steps,
+  from your fork to the merge.
 
 All issues go to php-framework, whatever the language. For a security problem, never open a public issue: follow the
 [security policy](https://github.com/orbelhq/rust-framework/security/policy).
