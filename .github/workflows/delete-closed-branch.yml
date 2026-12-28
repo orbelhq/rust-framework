@@ -1,0 +1,15 @@
+# GitHub deletes the branch of a merged pull request by itself. This does the same for one closed without a merge.
+name: Delete closed branch
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  delete:
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: orbelhq/.github/.github/workflows/delete-closed-branch.yml@main
