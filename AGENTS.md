@@ -25,7 +25,7 @@ column are refused too, by the CI or by the reader.
 | 200 lines in a file | It has two reasons to change: the second gets its own module | A module that only holds the rest |
 | 100 characters in a line, comments and texts included | Name a part of it, or write a shorter sentence | A name cut short |
 
-A struct has no limit of fields. `self` is not counted as a parameter. Blank lines and comments do not count in the
+A struct has no limit of fields. `self` is not counted as a parameter. Blank lines and comments do not count towards the
 length of a function or a file. The unit tests of a file have their own 200 lines.
 
 No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configuration or `#[ignore]`.
@@ -40,7 +40,8 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
 - `macros/` is the small crate of the derives, `migrations/` the tables of the core, `tests/` the tests seen from
   outside. Unit tests stay in the file that they test.
 - Each capability has its own errors. Outside `domain`, none of them is a refusal of the business, such as a conflict. A
-  capability uses another one only when the list in the tests allows it: the first code brings that list.
+  capability uses another one only when the list in the tests allows it. The first pull request with code adds that
+  list.
 - The core knows no business, and never the skeleton.
 - The standard library first, then a well-known crate, then our code. A new dependency is a decision: ask.
 
@@ -95,6 +96,9 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
 ## Names and comments
 - Plain English, whole words: `quantity`, not `qty`. No `get_` before the name of a field: `order.id()`. `as_`, `to_`
   and `into_` say what a conversion costs. The same thing has the same name everywhere.
+- No name is invented. Take the first word that fits: the one of a standard, then of the language, then of the business
+  (here, the words of DDD), otherwise a common word that says what the thing does. Replace a name that needs an
+  explanation. A name that a project writes or receives never changes without a decision: ask.
 - Never Manager, Helper, Util, Common, Misc, Data, Impl, Base, nor a number that separates two versions.
 - A number that means something is a constant with a name. A condition with several parts is a function with a name.
 - No parameter that is true or false and chooses what a function does: write two functions, each with its name.
