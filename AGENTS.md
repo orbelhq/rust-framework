@@ -23,6 +23,7 @@ column are refused too, by the CI or by the reader.
 | 2 levels of nesting | Send the abnormal case out first, or name the inner block | The same nesting hidden in closures |
 | 10 paths, cognitive complexity of 15 | A `match`, an enum, or one function for each case | A long condition moved to a variable |
 | 200 lines in a file | It has two reasons to change: the second gets its own module | A module that only holds the rest |
+| 100 characters in a line, comments and texts included | Name a part of it, or write a shorter sentence | A name cut short |
 
 A struct has no limit of fields. `self`, the blank lines and the comments are not counted. The unit tests of a file
 have their own 200 lines.
