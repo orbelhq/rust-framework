@@ -25,8 +25,8 @@ column are refused too, by the CI or by the reader.
 | 200 lines in a file | It has two reasons to change: the second gets its own module | A module that only holds the rest |
 | 100 characters in a line, comments and texts included | Name a part of it, or write a shorter sentence | A name cut short |
 
-A struct has no limit of fields. `self`, the blank lines and the comments are not counted. The unit tests of a file
-have their own 200 lines.
+A struct has no limit of fields. `self` is not counted as a parameter. Blank lines and comments do not count in the
+length of a function or a file. The unit tests of a file have their own 200 lines.
 
 No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configuration or `#[ignore]`.
 
@@ -40,7 +40,7 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
 - `macros/` is the small crate of the derives, `migrations/` the tables of the core, `tests/` the tests seen from
   outside. Unit tests stay in the file that they test.
 - Each capability has its own errors. Outside `domain`, none of them is a refusal of the business, such as a conflict. A
-  capability uses another one only when the list in the tests allows it.
+  capability uses another one only when the list in the tests allows it: the first code brings that list.
 - The core knows no business, and never the skeleton.
 - The standard library first, then a well-known crate, then our code. A new dependency is a decision: ask.
 
@@ -89,7 +89,7 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
 - No `f64` for an amount. No `serde_json::Value` that travels: read the unknown value at the edge, and give it a type
   there.
 - Methods of the same theme stay together. When a type has several families of them, each one has its own `impl` block,
-  with one theme. This never hides a type that is too big: that one becomes several types.
+  with one theme. This never excuses a type that is too big: that one becomes several types.
 - SQL is a fixed text, and each value a parameter. It runs on SQLite, MySQL and PostgreSQL.
 
 ## Names and comments
