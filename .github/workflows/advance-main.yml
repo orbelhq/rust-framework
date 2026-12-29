@@ -1,0 +1,19 @@
+# `main` prepares the next major version. This moves it to the last commit of `4.x`, until it has a change of its own.
+name: Advance main
+
+on:
+  push:
+    branches: [4.x]
+
+permissions: {}
+
+# One run at a time, so that two quick merges do not race.
+concurrency:
+  group: advance-main
+
+jobs:
+  advance:
+    name: Advance main
+    permissions:
+      contents: write
+    uses: orbelhq/.github/.github/workflows/advance-main.yml@b343331a2801e119ced0556c59ece99c41a028ba
