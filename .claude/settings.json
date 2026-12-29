@@ -1,0 +1,15 @@
+{
+    "hooks": {
+        "Stop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "cd \"$CLAUDE_PROJECT_DIR\" && ../.github/checks/before-stop 4.x '! test -f Cargo.toml || { ../.github/checks/rust/check && cargo test --locked --workspace --all-features; }'",
+                        "timeout": 600
+                    }
+                ]
+            }
+        ]
+    }
+}

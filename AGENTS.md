@@ -7,6 +7,8 @@ you, stop and say so: it changes for everyone, or not at all.
 ## Never invent
 - The rules of Orbel 4.0 decide what the core does, and your task names those that it builds. What they do not say does
   not exist: ask. If you cannot read them, ask.
+- Before you propose or write a name or a behavior that a project will see, follow the skill `challenge-api`
+  (`.agents/skills/challenge-api/SKILL.md`), each time, even when nobody asks.
 - Open the source or the official documentation before you use a function, an option, an RFC or a package. Never write
   one from memory.
 - Say what you ran and what it answered. What you did not run is "not checked", never "it works".
@@ -128,15 +130,7 @@ git clone https://github.com/orbelhq/.github ../.github
 ../.github/checks/coverage rust
 ```
 
-Correct the cause of the first refusal, then start again until `check: OK`. A tool cannot judge the rest, so read your
-own diff before you give it:
-
-1. Can a line, a comment, a type or a parameter go away without losing anything?
-2. Does each name, function, crate and RFC really exist? Where did you see it?
-3. Does each principle above hold? Name the one that you doubt.
-4. What does it cost with 1,000 times more rows?
-5. Did you go around a limit instead of improving the design?
-6. Is each new name clear alone? Give the new names, without the code, to an agent that does not know your work, and ask
-   what each one does. Replace a name that it gets wrong.
+Correct the cause of the first refusal, then start again until `check: OK`. A tool cannot judge the rest, so follow the
+skill `review-change` (`.agents/skills/review-change/SKILL.md`) before you give your change.
 
 Then say what changed, what you ran, and what remains uncertain. Merging and publishing belong to a maintainer.
