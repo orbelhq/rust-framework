@@ -13,18 +13,12 @@
 > This repository holds the core of Orbel for Rust. To build an API, go to the
 > [skeleton](https://github.com/orbelhq/rust).
 
-Orbel is an open source framework for JSON APIs that run in production. You only write what your business does, one
-domain at a time. The core does the difficult work, so your project stays short and easy to read. Orbel gives you:
+Orbel is an open source framework for JSON APIs that run in production. It is for people and teams who want to spend
+their time on their business, not on the technical part of an API, whether they write the code or an AI agent does.
 
-- Endpoints declared in one line, with who can call them.
-- Validation of every request, and clear errors in a single format.
-- SQLite, MySQL and PostgreSQL, without changing your code.
-- Background jobs, after an event or at a set time.
-- Sign-in, roles and rate limiting.
-- File uploads, and messages by email, SMS and push.
-- Logs, metrics and traces.
-- API documentation generated from your code, in the OpenAPI format.
-- One command that checks that your code follows your rules.
+A project says what its business allows and refuses. The core is the part behind it: it turns each request into a call
+to that code, and the result into an answer. People install it and never edit it, so a correction made here reaches
+every project that updates.
 
 Orbel is also made for [PHP](https://github.com/orbelhq/php-framework), [Go](https://github.com/orbelhq/go-framework),
 [Node.js](https://github.com/orbelhq/node-framework) and [Kotlin](https://github.com/orbelhq/kotlin-framework).

@@ -36,11 +36,11 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
 - `src/lib.rs` says what a project can use, and nothing else. The rest is `pub(crate)`.
 - `src/domain/` is what the business of a project uses. It knows only Rust: no database, no HTTP, no clock, no
   chance, and nothing else of the core.
-- `src/<capability>/` is the rest: `action`, `routing`, `validation`, `http`, `persistence`, `jobs`, `security`,
+- `src/<capability>/` is the rest: `application`, `routing`, `validation`, `http`, `persistence`, `jobs`, `security`,
   `observability`, `files`, `notifications`, `app`, `extension`, `config`, `command`, `testing`. A module is a file,
   `jobs.rs`, then a folder of the same name beside it when it grows. A new capability is a decision: ask.
-- `macros/` is the small crate of the derives, `migrations/` the tables of the core, `tests/` the tests seen from
-  outside. Unit tests stay in the file that they test.
+- `macros/` is the small crate of the derives, `migrations/` the models of the tables that `orbel` copies into a
+  project, `tests/` the tests seen from outside. Unit tests stay in the file that they test.
 - Each capability has its own errors. Outside `domain`, none of them is a refusal of the business, such as a conflict. A
   capability uses another one only when the list in the tests allows it. The first pull request with code adds that
   list.
