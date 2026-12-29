@@ -135,5 +135,7 @@ own diff before you give it:
 3. Does each principle above hold? Name the one that you doubt.
 4. What does it cost with 1,000 times more rows?
 5. Did you go around a limit instead of improving the design?
+6. Is each new name clear alone? Give the new names, without the code, to an agent that does not know your work, and ask
+   what each one does. Replace a name that it gets wrong.
 
 Then say what changed, what you ran, and what remains uncertain. Merging and publishing belong to a maintainer.
