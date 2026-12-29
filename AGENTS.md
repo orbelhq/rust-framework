@@ -23,6 +23,7 @@ column are refused too, by the CI or by the reader.
 | 2 levels of nesting | Send the abnormal case out first, or name the inner block | The same nesting hidden in closures |
 | 10 paths, cognitive complexity of 15 | A `match`, an enum, or one function for each case | A long condition moved to a variable |
 | 200 lines in a file | It has two reasons to change: the second gets its own module | A module that only holds the rest |
+| 100 characters in a line, comments and texts included | Name a part of it, or write a shorter sentence | A name cut short |
 
 A struct has no limit of fields. `self`, the blank lines and the comments are not counted. The unit tests of a file
 have their own 200 lines.
@@ -38,6 +39,8 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
   `jobs.rs`, then a folder of the same name beside it when it grows. A new capability is a decision: ask.
 - `macros/` is the small crate of the derives, `migrations/` the tables of the core, `tests/` the tests seen from
   outside. Unit tests stay in the file that they test.
+- Each capability has its own errors. Outside `domain`, none of them is a refusal of the business, such as a conflict. A
+  capability uses another one only when the list in the tests allows it.
 - The core knows no business, and never the skeleton.
 - The standard library first, then a well-known crate, then our code. A new dependency is a decision: ask.
 
@@ -85,6 +88,8 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
   across an `.await`.
 - No `f64` for an amount. No `serde_json::Value` that travels: read the unknown value at the edge, and give it a type
   there.
+- Methods of the same theme stay together. When a type has several families of them, each one has its own `impl` block,
+  with one theme. This never hides a type that is too big: that one becomes several types.
 - SQL is a fixed text, and each value a parameter. It runs on SQLite, MySQL and PostgreSQL.
 
 ## Names and comments
