@@ -48,7 +48,7 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
 | Open/closed | A new database or provider is a new type behind the same trait, not one more `if` in five files |
 | Liskov substitution | A type keeps every promise of its trait: no "not supported", no caller that asks which one it has |
 | Interface segregation | A trait has only the methods that its caller calls |
-| Dependency inversion | `New` receives what it needs. No global or thread-local state |
+| Dependency inversion | `new` receives what it needs. No global or thread-local state |
 | Don't repeat yourself, single source of truth | A rule, a number or a name is written once. The rest reads it |
 | Rule of three | Two pieces that look alike may stay apart. The third time, name what they share |
 | Keep it simple | You can follow a request from its route to the database by reading the code |
