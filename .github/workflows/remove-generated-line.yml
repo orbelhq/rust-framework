@@ -1,0 +1,14 @@
+# Claude Code signs the description of each pull request that it opens or edits, and no setting of its own prevents it.
+name: Remove generated line
+
+on:
+  pull_request:
+    types: [opened, edited]
+
+permissions: {}
+
+jobs:
+  remove:
+    permissions:
+      pull-requests: write
+    uses: orbelhq/.github/.github/workflows/remove-generated-line.yml@57de9daaac573d5682eae0bf3272bac3d5514a99
