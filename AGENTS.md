@@ -44,6 +44,7 @@ No `#[allow]`, `#[expect]`, `let _ =` in the place of an error, local configurat
 - Each capability has its own errors. Outside `domain`, none of them is a refusal of the business, such as a conflict. A
   capability uses another one only when the list in the tests allows it. The first pull request with code adds that
   list.
+- A file has one subject, the one of its name. No file holds a bit of everything.
 - The core knows no business, and never the skeleton.
 - The standard library first, then a well-known crate, then our code. A new dependency is a decision: ask.
 
